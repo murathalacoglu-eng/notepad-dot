@@ -9,6 +9,7 @@ use eframe::egui::{
     text::{CCursor, CCursorRange},
 };
 use std::{
+    collections::VecDeque,
     ops::Range,
     sync::{Arc, Weak},
     time::Duration,
@@ -17,10 +18,57 @@ use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Default)]
 pub(crate) struct Multi {
+    history: History,
     ranges: Vec<Range<usize>>,
     cursors: Vec<CCursorRange>,
     source: Weak<String>,
     pub(crate) notice: Option<&'static str>,
+}
+
+// TextEdit owns text history. Keep only the companion selections here, keyed
+// by the text transition and the primary selection restored by TextEdit.
+#[derive(Default)]
+struct History {
+    entries: VecDeque<[Snapshot; 2]>,
+    position: usize,
+    pending: Option<(bool, egui::Id)>,
+}
+
+struct Snapshot {
+    revision: egui::Id,
+    primary: (usize, usize),
+    selections: Vec<(Range<usize>, bool)>,
+}
+
+impl History {
+    fn record(&mut self, before: Snapshot, after: Snapshot) {
+        self.entries.truncate(self.position);
+        self.entries.push_back([before, after]);
+        // Match egui's default undo limit. No document copies are retained.
+        if self.entries.len() > 100 {
+            self.entries.pop_front();
+        }
+        self.position = self.entries.len();
+    }
+
+    fn restored(&mut self, id: egui::Id, text: &str, cursor: CCursorRange) -> Option<&Snapshot> {
+        let (redo, from) = self.pending.take()?;
+        let index = if redo {
+            self.position
+        } else {
+            self.position.checked_sub(1)?
+        };
+        let pair = self.entries.get(index)?;
+        let target = &pair[usize::from(redo)];
+        if pair[usize::from(!redo)].revision != from
+            || target.revision != egui::Id::new((id, text))
+            || target.primary != (cursor.primary.index, cursor.secondary.index)
+        {
+            return None;
+        }
+        self.position = index + usize::from(redo);
+        Some(target)
+    }
 }
 
 fn bytes(text: &str, range: CCursorRange) -> Range<usize> {
@@ -141,6 +189,25 @@ impl Multi {
         !self.ranges.is_empty()
     }
 
+    fn clear_selection(&mut self) {
+        self.ranges.clear();
+        self.cursors.clear();
+        self.source = Weak::new();
+    }
+
+    fn snapshot(&self, id: egui::Id, text: &str, first: CCursorRange) -> Snapshot {
+        Snapshot {
+            revision: egui::Id::new((id, text)),
+            primary: (first.primary.index, first.secondary.index),
+            selections: self
+                .ranges
+                .iter()
+                .zip(&self.cursors)
+                .map(|(r, c)| (r.clone(), c.primary.index < c.secondary.index))
+                .collect(),
+        }
+    }
+
     fn set(
         &mut self,
         ctx: &egui::Context,
@@ -163,7 +230,7 @@ impl Multi {
         text: &Arc<String>,
         mut ranges: Vec<(Range<usize>, bool)>,
     ) {
-        *self = Self::default();
+        self.clear_selection();
         if ranges.len() > MAX_CURSORS {
             self.notice = Some(tr!(
                 "Too many cursors (max 10,000)",
@@ -327,14 +394,20 @@ impl Multi {
         };
         let state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
         let mut undo = state.undoer();
+        let before = self.snapshot(id, text, first);
         undo.add_undo(&(first, text.as_str().to_owned()));
         *text = Arc::new(out);
         self.set(ctx, id, text, next);
         let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
-        undo.add_undo(&(
-            state.cursor.char_range().unwrap_or_default(),
-            text.as_str().to_owned(),
-        ));
+        let primary = state.cursor.char_range().unwrap_or_default();
+        let after = self.snapshot(id, text, primary);
+        if before.revision != after.revision || before.primary != after.primary {
+            self.history.record(before, after);
+        }
+        let current = (primary, text.as_str().to_owned());
+        // A new edit after undo must also invalidate TextEdit's redo branch.
+        undo.feed_state(ctx.input(|i| i.time), &current);
+        undo.add_undo(&current);
         state.set_undoer(undo);
         state.store(ctx, id);
     }
@@ -346,18 +419,39 @@ impl Multi {
         text: &mut Arc<String>,
         eol: EndOfLine,
     ) -> bool {
+        self.history.pending = None;
+        if !self.history.entries.is_empty() && ctx.memory(|m| m.has_focus(id)) {
+            let direction = ctx.input(|i| {
+                i.events.iter().find_map(|event| match event {
+                    Event::Key {
+                        key: key @ (Key::Z | Key::Y),
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if modifiers.command && !modifiers.alt => {
+                        Some(*key == Key::Y || modifiers.shift)
+                    }
+                    _ => None,
+                })
+            });
+            if let Some(redo) = direction {
+                self.history.pending = Some((redo, egui::Id::new((id, text.as_str()))));
+                // Let TextEdit apply its own undo/redo, then restore in paint.
+                return false;
+            }
+        }
         if !self.active() {
             return false;
         }
         if !self.source.ptr_eq(&Arc::downgrade(text)) {
-            *self = Self::default();
+            self.clear_selection();
             return false;
         }
         // egui can clear keyboard focus before the editor sees Escape.
         if ctx.memory(|m| m.focused().is_none_or(|focused| focused == id))
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape))
         {
-            *self = Self::default();
+            self.clear_selection();
             ctx.memory_mut(|m| m.request_focus(id));
             return false;
         }
@@ -392,7 +486,7 @@ impl Multi {
                             events.push(Input::Exit);
                             return true;
                         }
-                        Key::Z | Key::Y | Key::A if modifiers.command => {
+                        Key::A if modifiers.command => {
                             events.push(Input::Exit);
                             return true;
                         }
@@ -407,7 +501,7 @@ impl Multi {
         let initial = Arc::downgrade(text);
         for event in events {
             if matches!(event, Input::Exit) {
-                *self = Self::default();
+                self.clear_selection();
                 break;
             }
             if let Input::Move(key, mods) = event {
@@ -427,6 +521,21 @@ impl Multi {
         before: Option<CCursorRange>,
     ) {
         let ctx = ui.ctx();
+        if self.history.pending.is_some() && edit.response.changed() {
+            self.clear_selection();
+            if let Some(primary) = edit.state.cursor.char_range()
+                && let Some(snapshot) = self.history.restored(edit.response.id, text, primary)
+                && !snapshot.selections.is_empty()
+            {
+                let selections = snapshot.selections.clone();
+                if selections
+                    .iter()
+                    .all(|(r, _)| text.get(r.clone()).is_some())
+                {
+                    self.set_directed(ctx, edit.response.id, text, selections);
+                }
+            }
+        }
         if edit.response.is_pointer_button_down_on()
             && ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary))
         {
@@ -453,7 +562,7 @@ impl Multi {
                 }
                 self.set(ctx, edit.response.id, text, ranges);
             } else {
-                *self = Self::default();
+                self.clear_selection();
             }
         }
         if !self.active() {

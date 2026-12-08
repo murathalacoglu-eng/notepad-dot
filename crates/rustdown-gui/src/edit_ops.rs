@@ -1220,7 +1220,22 @@ mod editor_tests {
         assert_eq!(text(&app), "önce 🌍\r\nönce 2\r\nönce 3");
         input(&mut app, key_event(Key::Z, Modifiers::COMMAND));
         assert_eq!(text(&app), initial);
-        assert!(!app.tab().multi.active());
+        assert!(app.tab().multi.active());
+        input(&mut app, key_event(Key::Y, Modifiers::COMMAND));
+        assert_eq!(text(&app), "önce 🌍\r\nönce 2\r\nönce 3");
+        assert!(app.tab().multi.active());
+        input(&mut app, egui::Event::Text("!".to_owned()));
+        assert_eq!(text(&app), "önce! 🌍\r\nönce! 2\r\nönce! 3");
+        input(&mut app, key_event(Key::Z, Modifiers::COMMAND));
+        input(&mut app, key_event(Key::Z, Modifiers::COMMAND));
+        assert_eq!(text(&app), initial);
+        assert!(app.tab().multi.active());
+        input(&mut app, egui::Event::Text("yeni".to_owned()));
+        assert_eq!(text(&app), "yeni 🌍\r\nyeni 2\r\nyeni 3");
+        input(&mut app, key_event(Key::Y, Modifiers::COMMAND));
+        assert_eq!(text(&app), "yeni 🌍\r\nyeni 2\r\nyeni 3");
+        input(&mut app, key_event(Key::Z, Modifiers::COMMAND));
+        assert_eq!(text(&app), initial);
         focused_with_selection(&ctx, &mut app, 0..initial.chars().count());
         input(
             &mut app,
