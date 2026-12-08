@@ -389,7 +389,7 @@ impl RustdownApp {
         if hwnd != 0 && self.wants_bold_key(ctx) {
             self.windows
                 .bold_key
-                .get_or_insert_with(|| crate::win_ffi::BoldKey::for_editor(hwnd));
+                .get_or_insert_with(|| crate::win_ffi::BoldKey::for_editor(hwnd, ctx));
         } else {
             self.windows.bold_key = None;
         }

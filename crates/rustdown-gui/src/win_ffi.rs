@@ -706,20 +706,29 @@ pub(crate) fn error_box(title: &str, text: &str) {
 
 /// Give Ctrl+B priority only during document editing. A global shortcut
 /// (e.g. Everything's new-window command) can preempt ordinary window input.
-/// Windows invokes the callback on the installing window thread.
+/// Use a dedicated message pump so rendering and modal UI cannot time out the hook.
 mod bold_key {
     use super::{GetAsyncKeyState, GetModuleHandleW, HWND, ptr};
-    use std::cell::Cell;
+    use std::{
+        cell::Cell,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+            mpsc,
+        },
+    };
     use windows_sys::Win32::{
-        Graphics::Gdi::InvalidateRect,
+        System::Threading::GetCurrentThreadId,
         UI::{
             Input::KeyboardAndMouse::{
-                VK_B, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_RCONTROL, VK_RMENU, VK_RSHIFT,
-                VK_RWIN,
+                VK_B, VK_CONTROL, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_RCONTROL, VK_RMENU,
+                VK_RSHIFT, VK_RWIN,
             },
             WindowsAndMessaging::{
-                CallNextHookEx, GetForegroundWindow, HHOOK, KBDLLHOOKSTRUCT, SetWindowsHookExW,
-                UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYUP,
+                CallNextHookEx, GetForegroundWindow, GetMessageW, KBDLLHOOKSTRUCT, MSG,
+                PM_NOREMOVE, PeekMessageW, PostThreadMessageW, SetWindowsHookExW,
+                UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_APP, WM_KEYDOWN, WM_KEYUP, WM_QUIT,
+                WM_SYSKEYUP,
             },
         },
     };
@@ -745,6 +754,11 @@ mod bold_key {
 
     impl Chord {
         fn event(&mut self, key: u32, message: usize) -> bool {
+            let key = if key == u32::from(VK_CONTROL) {
+                u32::from(VK_LCONTROL)
+            } else {
+                key
+            };
             let released = message == WM_KEYUP as usize || message == WM_SYSKEYUP as usize;
             if let Some(index) = MODIFIERS.iter().position(|&vk| u32::from(vk) == key) {
                 if released {
@@ -770,54 +784,84 @@ mod bold_key {
     thread_local! {
         static TARGET: Cell<HWND> = const { Cell::new(ptr::null_mut()) };
         static CHORD: Cell<Chord> = const { Cell::new(Chord { modifiers: 0, held: false }) };
-        static PENDING: Cell<bool> = const { Cell::new(false) };
     }
 
-    pub(crate) struct BoldKey(HHOOK);
+    pub(crate) struct BoldKey {
+        thread_id: u32,
+        pending: Arc<AtomicBool>,
+    }
 
     impl BoldKey {
-        #[allow(unsafe_code)]
-        pub(crate) fn for_editor(window: isize) -> Self {
-            // SAFETY: the callback and module live until process exit.
-            // Seed modifiers already pressed before the editor gained focus.
-            unsafe {
-                let hook = SetWindowsHookExW(
-                    WH_KEYBOARD_LL,
-                    Some(key_event),
-                    GetModuleHandleW(ptr::null()),
-                    0,
-                );
-                if !hook.is_null() {
-                    let mut chord = Chord::default();
-                    for vk in MODIFIERS {
-                        if GetAsyncKeyState(i32::from(vk)) < 0 {
-                            chord.event(u32::from(vk), WM_KEYDOWN as usize);
-                        }
-                    }
-                    CHORD.set(chord);
-                    TARGET.set(window as HWND);
-                }
-                Self(hook)
+        pub(crate) fn for_editor(window: isize, ctx: &eframe::egui::Context) -> Self {
+            let (ready, started) = mpsc::channel();
+            let pending = Arc::new(AtomicBool::new(false));
+            let signal = pending.clone();
+            let ui = ctx.clone();
+            let _ = std::thread::Builder::new()
+                .name("editor-bold".into())
+                .spawn(move || pump(window, &ready, &signal, &ui));
+            Self {
+                thread_id: started.recv().unwrap_or_default(),
+                pending,
             }
         }
 
         pub(crate) fn take_press(&self) -> bool {
-            !self.0.is_null() && PENDING.replace(false)
+            self.pending.swap(false, Ordering::Relaxed)
         }
     }
 
     impl Drop for BoldKey {
         #[allow(unsafe_code)]
         fn drop(&mut self) {
-            if !self.0.is_null() {
-                TARGET.set(ptr::null_mut());
-                PENDING.set(false);
-                CHORD.set(Chord::default());
-                // SAFETY: this guard owns the hook on the window thread.
+            if self.thread_id != 0 {
+                // SAFETY: the worker reports its id only after creating its queue.
                 unsafe {
-                    UnhookWindowsHookEx(self.0);
+                    PostThreadMessageW(self.thread_id, WM_QUIT, 0, 0);
                 }
             }
+        }
+    }
+
+    #[allow(unsafe_code)]
+    fn pump(
+        window: isize,
+        ready: &mpsc::Sender<u32>,
+        pending: &AtomicBool,
+        ctx: &eframe::egui::Context,
+    ) {
+        let mut msg = MSG::default();
+        // SAFETY: this thread owns the queue and hook. The module and callback
+        // live for the process lifetime. No UI thread handles are dereferenced.
+        unsafe {
+            PeekMessageW(&raw mut msg, ptr::null_mut(), 0, 0, PM_NOREMOVE);
+            let hook = SetWindowsHookExW(
+                WH_KEYBOARD_LL,
+                Some(key_event),
+                GetModuleHandleW(ptr::null()),
+                0,
+            );
+            if hook.is_null() {
+                return;
+            }
+            let mut chord = Chord::default();
+            for vk in MODIFIERS {
+                if GetAsyncKeyState(i32::from(vk)) < 0 {
+                    chord.event(u32::from(vk), WM_KEYDOWN as usize);
+                }
+            }
+            CHORD.set(chord);
+            TARGET.set(window as HWND);
+            if ready.send(GetCurrentThreadId()).is_ok() {
+                while GetMessageW(&raw mut msg, ptr::null_mut(), 0, 0) > 0 {
+                    if msg.message == WM_APP {
+                        pending.store(true, Ordering::Relaxed);
+                        ctx.request_repaint();
+                    }
+                }
+            }
+            TARGET.set(ptr::null_mut());
+            UnhookWindowsHookEx(hook);
         }
     }
 
@@ -834,11 +878,10 @@ mod bold_key {
             CHORD.set(chord);
             if consumed {
                 if !was_held && chord.held {
-                    PENDING.set(true);
-                    // SAFETY: wake the foreground window, leaving editing to
-                    // the next frame. A null rectangle invalidates the client.
+                    // SAFETY: post only a command to this worker's own queue.
+                    // Defer repaint until after returning from the callback.
                     unsafe {
-                        InvalidateRect(hwnd, ptr::null(), 0);
+                        PostThreadMessageW(GetCurrentThreadId(), WM_APP, 0, 0);
                     }
                 }
                 return 1;
@@ -855,7 +898,7 @@ mod bold_key {
         let release = WM_KEYUP as usize;
         let b = u32::from(VK_B);
         assert!(!chord.event(b, press));
-        for ctrl in [VK_LCONTROL, VK_RCONTROL] {
+        for ctrl in [VK_LCONTROL, VK_RCONTROL, VK_CONTROL] {
             assert!(!chord.event(u32::from(ctrl), press));
             for other in &MODIFIERS[2..] {
                 assert!(!chord.event(u32::from(*other), press));
