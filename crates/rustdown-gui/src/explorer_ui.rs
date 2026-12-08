@@ -646,12 +646,8 @@ fn paint_file(painter: &Painter, c: Pos2, markdown: bool, color: Color32) {
 }
 
 /// Compact, clockwise labels keep the left strip one icon wide.
-pub(crate) fn sidebar_tabs(
-    ui: &mut egui::Ui,
-    active: Option<SidebarPage>,
-) -> (Option<SidebarPage>, Option<SidebarPage>) {
+pub(crate) fn sidebar_tabs(ui: &mut egui::Ui, active: Option<SidebarPage>) -> Option<SidebarPage> {
     let mut clicked = None;
-    let mut hovered = None;
     let font = tree_font(ui);
     let height = ((ui.available_height() - 6.0) / 2.0).max(27.0);
     ui.spacing_mut().item_spacing.y = 6.0;
@@ -713,18 +709,10 @@ pub(crate) fn sidebar_tabs(
         }
         if response.clicked() {
             clicked = Some(page);
-        } else if response.hovered() && !ui.input(|i| i.pointer.any_down()) {
-            let delay = 0.25 - ui.input(|i| i.pointer.time_since_last_movement());
-            if delay <= 0.0 {
-                hovered = Some(page);
-            } else {
-                ui.ctx()
-                    .request_repaint_after(std::time::Duration::from_secs_f32(delay));
-            }
         }
         response.on_hover_text(title);
     }
-    (clicked, hovered)
+    clicked
 }
 
 pub(crate) fn recent_panel(
@@ -767,7 +755,12 @@ pub(crate) fn recent_panel(
                 let icon = state.icons.get(path);
                 #[cfg(not(windows))]
                 let icon = None;
-                recent_row(ui, path, active == Some(path.as_path()), icon, out);
+                let selected = active.is_some_and(|current| {
+                    current == path
+                        || (cfg!(windows)
+                            && display_path(current).eq_ignore_ascii_case(&display_path(path)))
+                });
+                recent_row(ui, path, selected, icon, out);
             }
             ui.separator();
             ui.horizontal(|ui| {

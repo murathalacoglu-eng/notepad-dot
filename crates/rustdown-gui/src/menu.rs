@@ -513,16 +513,11 @@ impl RustdownApp {
         self.menu_item(ui, tr!("Exit", "Çıkış"), AppCommand::Exit);
     }
 
-    /// File → Recent files: the files that still exist, newest first, and
+    /// File → Recent files: the same history as the sidebar, newest first, and
     /// Clear recent files.
     fn recent_files_menu(&mut self, ui: &mut egui::Ui) {
-        let recent: Vec<std::path::PathBuf> = self
-            .recent_files
-            .iter()
-            .filter(|path| path.exists())
-            .cloned()
-            .collect();
         submenu(ui, tr!("Recent files", "Son dosyalar"), |ui| {
+            let recent = self.recent_files.clone();
             hide_lead_column(ui);
             if recent.is_empty() {
                 ui.add_enabled_ui(false, |ui| {
@@ -534,21 +529,30 @@ impl RustdownApp {
                 });
                 return;
             }
-            for path in recent {
-                let name = path
-                    .file_name()
-                    .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-                let folder = path
-                    .parent()
-                    .and_then(std::path::Path::file_name)
-                    .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-                let label = if folder.is_empty() {
-                    name
-                } else {
-                    format!("{name}  ·  {folder}")
-                };
-                self.menu_item(ui, &label, AppCommand::OpenPath(path));
-            }
+            egui::ScrollArea::vertical()
+                .id_salt("recent_menu_scroll")
+                .max_height((ui.ctx().content_rect().height() * 0.6).min(420.0))
+                .show(ui, |ui| {
+                    for path in recent {
+                        let name = path
+                            .file_name()
+                            .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+                        let folder = path
+                            .parent()
+                            .and_then(std::path::Path::file_name)
+                            .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+                        let label = if folder.is_empty() {
+                            name
+                        } else {
+                            format!("{name}  ·  {folder}")
+                        };
+                        self.menu_item(
+                            ui,
+                            &label,
+                            AppCommand::Explorer(crate::explorer::ExplorerCommand::OpenFile(path)),
+                        );
+                    }
+                });
             separator(ui);
             self.menu_item(
                 ui,

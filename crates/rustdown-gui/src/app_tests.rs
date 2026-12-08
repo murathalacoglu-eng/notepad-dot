@@ -1036,6 +1036,22 @@ fn auto_save_tab(dir: &Path) -> Tab {
 }
 
 #[test]
+fn auto_saved_file_returns_to_the_top_of_recent_files() {
+    let dir = make_temp_dir("notepad-autosave-recent");
+    let mut app = RustdownApp {
+        tabs: vec![auto_save_tab(&dir)],
+        auto_save: true,
+        ..RustdownApp::default()
+    };
+    app.note_recent_file(&dir.join("other.md"));
+    app.tab_mut().auto_save_due_at = Some(Instant::now());
+    app.tick_auto_save(&warm_ctx());
+    assert_eq!(app.recent_files.len(), 2);
+    assert!(app.recent_files[0].ends_with("auto.md"));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn auto_save_fires_after_interval_and_writes_file() {
     let dir = make_temp_dir("rustdown-autosave-fires");
     let ctx = warm_ctx();
@@ -1775,11 +1791,15 @@ fn recent_files_keep_the_newest_first_without_repeats() {
         app.recent_files,
         [PathBuf::from("a.md"), PathBuf::from("b.md")]
     );
-    for index in 0..20 {
+    for index in 0..60 {
         app.note_recent_file(&PathBuf::from(format!("{index}.md")));
     }
-    assert_eq!(app.recent_files.len(), 10);
-    assert_eq!(app.preferences().recent_files.len(), 10);
+    assert_eq!(app.recent_files.len(), 50);
+    assert_eq!(app.recent_files[0], PathBuf::from("59.md"));
+    assert_eq!(app.recent_files[49], PathBuf::from("10.md"));
+    app.note_recent_file(Path::new("25.md"));
+    assert_eq!(app.recent_files[0], PathBuf::from("25.md"));
+    assert_eq!(app.preferences().recent_files.len(), 50);
 }
 
 #[test]

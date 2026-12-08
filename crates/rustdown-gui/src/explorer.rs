@@ -425,14 +425,8 @@ impl RustdownApp {
             .exact_width(30.0)
             .frame(explorer_ui::panel_frame(&ctx.style()))
             .show(ctx, |ui| explorer_ui::sidebar_tabs(ui, active));
-        let (clicked, hovered) = rail.inner;
-        if let Some(page) = clicked {
+        if let Some(page) = rail.inner {
             self.select_sidebar_page(page);
-        } else if self.show_explorer
-            && self.explorer.collapsed
-            && hovered == Some(self.explorer.page)
-        {
-            self.explorer.expand_panel();
         }
         if !self.show_explorer || self.explorer.collapsed {
             return;
@@ -448,7 +442,7 @@ impl RustdownApp {
             .frame(explorer_ui::panel_frame(&ctx.style()))
             .show(ctx, |ui| match self.explorer.page {
                 SidebarPage::Folders => {
-                    explorer_ui::panel_contents(ui, &mut self.explorer, &mut commands)
+                    explorer_ui::panel_contents(ui, &mut self.explorer, &mut commands);
                 }
                 SidebarPage::Recent => explorer_ui::recent_panel(
                     ui,
@@ -567,6 +561,14 @@ mod tests {
             }
         };
         frame(&mut app, vec![]);
+        app.explorer.collapsed = true;
+        for _ in 0..36 {
+            frame(
+                &mut app,
+                vec![egui::Event::PointerMoved(egui::pos2(15.0, 30.0))],
+            );
+        }
+        assert!(app.explorer.collapsed, "hovering must not reopen the pane");
         click(&mut app, egui::pos2(15.0, 124.0));
         assert_eq!(app.explorer.page, SidebarPage::Recent);
         assert!(app.show_explorer && app.explorer.pinned);

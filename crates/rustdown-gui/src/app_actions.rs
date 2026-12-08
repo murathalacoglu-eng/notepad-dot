@@ -46,7 +46,12 @@ impl RustdownApp {
             show_format_toolbar: prefs.show_format_toolbar,
             close_window_with_last_tab: prefs.close_window_with_last_tab,
             window: crate::window_state::WindowState::from_preferences(prefs),
-            recent_files: prefs.recent_files.iter().map(PathBuf::from).collect(),
+            recent_files: prefs
+                .recent_files
+                .iter()
+                .take(Self::RECENT_FILES)
+                .map(PathBuf::from)
+                .collect(),
             zoom: clamped_zoom_factor(prefs.zoom_factor),
             ..Self::default()
         };
@@ -196,7 +201,7 @@ impl RustdownApp {
     }
 
     /// Most files kept in File → Recent files.
-    const RECENT_FILES: usize = 10;
+    const RECENT_FILES: usize = 50;
 
     /// Put `path` first in File → Recent files (and in Windows' recent
     /// documents: the taskbar icon's Jump List).
@@ -603,8 +608,20 @@ impl RustdownApp {
     /// Auto-save every dirty, file-backed tab (not just the active one).
     pub(crate) fn tick_auto_save(&mut self, ctx: &egui::Context) {
         let enabled = self.auto_save;
-        for tab in &mut self.tabs {
+        for index in 0..self.tabs.len() {
+            let tab = &mut self.tabs[index];
+            let dirty = tab.doc.dirty;
             tab.tick_auto_save(ctx, enabled);
+            if dirty
+                && !tab.doc.dirty
+                && !tab.is_draft()
+                && let Some(path) = tab.doc.path.as_deref()
+            {
+                let saved = canonical_path(path);
+                if self.recent_files.first() != Some(&saved) {
+                    self.note_recent_file(&saved);
+                }
+            }
         }
     }
 
