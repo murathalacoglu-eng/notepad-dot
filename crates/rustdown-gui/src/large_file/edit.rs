@@ -1,0 +1,222 @@
+//! Save one edited page by streaming the two untouched ranges verbatim.
+use std::{
+    cell::Cell,
+    fs::{self, File},
+    io::{self, Read, Write as _},
+    path::Path,
+    sync::{Arc, mpsc},
+};
+
+use super::Chunk;
+use crate::{
+    disk::io::{disk_revision, temp_file_suffix},
+    document::TrackedTextBuffer,
+    line_ending::EndOfLine,
+};
+use eframe::egui;
+
+pub(super) fn changed() -> io::Error {
+    io::Error::other(tr!(
+        "File changed. Copy your edits and refresh.",
+        "Dosya değişti. Düzenlediğiniz metni kopyalayıp yenileyin."
+    ))
+}
+
+fn replace_page(path: &Path, chunk: &Chunk, text: &str) -> io::Result<()> {
+    let mut options = File::options();
+    options.read(true);
+    // Deny concurrent writers while copying. Allow our final rename.
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_DELETE, FILE_SHARE_READ};
+        options.share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE);
+    }
+    let mut source = options.open(path)?;
+    if !path.symlink_metadata()?.is_file() || disk_revision(path)? != chunk.revision {
+        return Err(changed());
+    }
+    let tmp = path.with_file_name(format!(".notepaddot-{}.tmp", temp_file_suffix(0)));
+    let mut dest = File::create_new(&tmp)?;
+    let result = (|| {
+        if io::copy(&mut Read::by_ref(&mut source).take(chunk.start), &mut dest)? != chunk.start {
+            return Err(changed());
+        }
+        let mut original = vec![0; chunk.text.len()];
+        source.read_exact(&mut original)?;
+        if original != chunk.text.as_bytes() {
+            return Err(changed());
+        }
+        dest.write_all(text.as_bytes())?;
+        let remaining = chunk.revision.len - chunk.start - chunk.text.len() as u64;
+        if io::copy(&mut Read::by_ref(&mut source).take(remaining), &mut dest)? != remaining {
+            return Err(changed());
+        }
+        dest.sync_all()?;
+        drop(dest);
+        if disk_revision(path)? != chunk.revision {
+            return Err(changed());
+        }
+        fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    result
+}
+
+pub(super) struct Edit {
+    text: Arc<String>,
+    eol: EndOfLine,
+    pending: Option<mpsc::Receiver<io::Result<()>>>,
+    error: Option<String>,
+    focus: bool,
+}
+
+pub(super) enum Action {
+    Stay,
+    Cancel,
+    Saved,
+}
+
+impl Edit {
+    pub(super) fn new(chunk: &Chunk) -> Self {
+        Self {
+            text: Arc::new(chunk.text.clone()),
+            eol: EndOfLine::detect(&chunk.text).unwrap_or(EndOfLine::NEW_DOCUMENT),
+            pending: None,
+            error: None,
+            focus: true,
+        }
+    }
+
+    fn save(&mut self, ctx: &egui::Context, path: &Path, chunk: &Chunk) {
+        let (tx, rx) = mpsc::channel();
+        let repaint = ctx.clone();
+        let file = path.to_owned();
+        let page = chunk.clone();
+        let text = Arc::clone(&self.text);
+        self.error = None;
+        match std::thread::Builder::new().spawn(move || {
+            let _ = tx.send(replace_page(&file, &page, &text));
+            repaint.request_repaint();
+        }) {
+            Ok(_) => self.pending = Some(rx),
+            Err(err) => self.error = Some(err.to_string()),
+        }
+    }
+
+    pub(super) fn show(
+        &mut self,
+        ctx: &egui::Context,
+        path: &Path,
+        chunk: &Chunk,
+        id: u64,
+    ) -> Action {
+        if let Some(rx) = &self.pending {
+            match rx.try_recv() {
+                Ok(Ok(())) => return Action::Saved,
+                Ok(Err(err)) => self.error = Some(err.to_string()),
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(err) => self.error = Some(err.to_string()),
+            }
+            if self.error.is_some() {
+                self.pending = None;
+            }
+        }
+        let mut action = Action::Stay;
+        egui::Modal::new(egui::Id::new(("page_edit", id))).show(ctx, |ui| {
+            let size = ctx.content_rect().size();
+            ui.set_width((size.x * 0.85).min(1000.0));
+            ui.heading(format!(
+                "{} · {}",
+                tr!("Edit section", "Bölümü düzenle"),
+                chunk.number + 1
+            ));
+            ui.weak(crate::explorer_fs::display_path(path));
+            if self.pending.is_some() {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(tr!("Saving…", "Kaydediliyor…"));
+                });
+                return;
+            }
+            let seq = Cell::new(0);
+            let mut buffer = TrackedTextBuffer {
+                text: &mut self.text,
+                seq: &seq,
+                line_ending: self.eol,
+            };
+            egui::ScrollArea::vertical()
+                .max_height(size.y * 0.6)
+                .show(ui, |ui| {
+                    let response = ui.add(
+                        egui::TextEdit::multiline(&mut buffer)
+                            .id_salt((id, chunk.number, chunk.revision.modified))
+                            .font(egui::TextStyle::Monospace)
+                            .desired_rows(15)
+                            .desired_width(f32::INFINITY),
+                    );
+                    if std::mem::take(&mut self.focus) {
+                        response.request_focus();
+                    }
+                });
+            if let Some(error) = &self.error {
+                ui.colored_label(ui.visuals().error_fg_color, error);
+            }
+            ui.horizontal(|ui| {
+                let dirty = *self.text != chunk.text;
+                let save = ui
+                    .add_enabled(dirty, egui::Button::new(tr!("Save", "Kaydet")))
+                    .clicked();
+                let cancel = if dirty {
+                    tr!("Discard changes", "Değişiklikleri at")
+                } else {
+                    tr!("Cancel", "İptal")
+                };
+                if ui.button(cancel).clicked() {
+                    action = Action::Cancel;
+                } else if dirty
+                    && (save
+                        || ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S)))
+                {
+                    self.save(ctx, path, chunk);
+                }
+            });
+        });
+        action
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        explorer_fs::test_temp_dir,
+        large_file::{PAGE, read_chunk},
+    };
+
+    #[test]
+    fn stream_save_preserves_neighbouring_bytes_and_rejects_stale_edits() -> io::Result<()> {
+        let dir = test_temp_dir("edit-large");
+        let path = dir.join("log.txt");
+        let prefix = "x".repeat(PAGE as usize - 1);
+        let middle = "📝".to_owned() + &"y".repeat(PAGE as usize - 4);
+        let tail = "\r\nson\n";
+        fs::write(&path, format!("{prefix}{middle}{tail}"))?;
+        let page = read_chunk(&path, 1)?;
+        assert_eq!(page.text, middle);
+        replace_page(&path, &page, "yeni bölüm")?;
+        let expected = format!("{prefix}yeni bölüm{tail}");
+        assert_eq!(fs::read(&path)?, expected.as_bytes());
+        assert!(replace_page(&path, &page, "overwrite").is_err());
+        assert_eq!(fs::read(&path)?, expected.as_bytes());
+        let last = read_chunk(&path, 1)?;
+        replace_page(&path, &last, &"a".repeat(PAGE as usize + 10))?;
+        let first = read_chunk(&path, 0)?;
+        replace_page(&path, &first, "")?;
+        assert_eq!(fs::read(&path)?, vec![b'a'; PAGE as usize + 10]);
+        assert_eq!(fs::read_dir(&dir)?.count(), 1);
+        fs::remove_dir_all(dir)
+    }
+}

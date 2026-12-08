@@ -267,6 +267,7 @@ fn is_text_path(path: &Path) -> bool {
     };
     win_file_assoc::TEXT_EXTENSIONS
         .iter()
+        .chain(&win_file_assoc::EDIT_ONLY)
         .any(|ext| name[dot..].eq_ignore_ascii_case(ext))
 }
 

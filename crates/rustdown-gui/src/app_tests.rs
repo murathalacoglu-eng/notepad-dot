@@ -220,6 +220,9 @@ fn document_stats_and_path_helpers() {
     for name in [
         "notes.txt",
         "app.LOG",
+        "work.BAT",
+        "app.cmd",
+        "example.reg",
         ".env",
         "dev.env",
         "a.ini",

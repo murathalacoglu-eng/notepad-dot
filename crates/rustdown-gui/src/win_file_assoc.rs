@@ -68,6 +68,8 @@ pub(crate) const TEXT_EXTENSIONS: &[&str] = &[
     ".gitattributes",
     ".editorconfig",
 ];
+/// Edit-only verbs leave Windows' Run / Merge actions intact.
+pub(crate) const EDIT_ONLY: [&str; 3] = [".bat", ".cmd", ".reg"];
 const CLASSES: &str = r"Software\Classes";
 const REGISTERED_APPLICATIONS: &str = r"Software\RegisteredApplications";
 #[cfg(not(windows))]
@@ -175,6 +177,13 @@ impl Names {
         }
     }
 
+    fn edit_key(&self, ext: &str) -> String {
+        format!(
+            r"{CLASSES}\SystemFileAssociations\{ext}\shell\{}.edit",
+            self.registered_name
+        )
+    }
+
     fn prog_id_key(&self) -> String {
         format!(r"{CLASSES}\{}", self.prog_id)
     }
@@ -248,6 +257,17 @@ fn register_ops(names: &Names, display_name: &str, exe: &str) -> Vec<RegOp> {
     ops.push(set(format!(r"{app}\DefaultIcon"), "", &icon));
     ops.push(set(format!(r"{app}\shell\open\command"), "", &command));
     for (ext, _) in names.extensions() {
+        ops.push(set(format!(r"{app}\SupportedTypes"), ext, ""));
+    }
+    for ext in EDIT_ONLY {
+        let verb = names.edit_key(ext);
+        ops.push(set(
+            &verb,
+            "",
+            tr!("Edit with Notepad.", "Notepad. ile düzenle"),
+        ));
+        ops.push(set(&verb, "Icon", &icon));
+        ops.push(set(format!(r"{verb}\command"), "", &command));
         ops.push(set(format!(r"{app}\SupportedTypes"), ext, ""));
     }
     // Capabilities + RegisteredApplications: listed in Settings → Default apps.
@@ -355,6 +375,11 @@ fn unregister_ops(names: &Names, exe: &str) -> Vec<RegOp> {
         });
         ops.push(RegOp::DeleteKeyIfEmpty { key: open_with });
         ops.push(RegOp::DeleteKeyIfEmpty { key: ext_key });
+    }
+    for ext in EDIT_ONLY {
+        ops.push(RegOp::DeleteTree {
+            key: names.edit_key(ext),
+        });
     }
     ops.push(RegOp::DeleteTree {
         key: applications_key(exe),
@@ -696,6 +721,16 @@ mod tests {
                 sz(&format!(r"{app}\SupportedTypes"), ext, ""),
                 sz(&associations, ext, &text_prog_id),
             ]);
+        }
+        for ext in [".bat", ".cmd", ".reg"] {
+            let verb = format!(r"Software\Classes\SystemFileAssociations\{ext}\shell\{id}.edit");
+            expected.extend([
+                sz(&verb, "", "Notepad. ile düzenle"),
+                sz(&verb, "Icon", icon),
+                sz(&format!(r"{verb}\command"), "", command),
+                sz(&format!(r"{app}\SupportedTypes"), ext, ""),
+            ]);
+            assert!(!actual.contains(&sz(&associations, ext, &text_prog_id)));
         }
         assert_eq!(actual.len(), expected.len());
         for op in expected {

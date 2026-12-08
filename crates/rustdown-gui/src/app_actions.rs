@@ -258,6 +258,13 @@ impl RustdownApp {
         let Some(index) = self.tab_index(id) else {
             return;
         };
+        if self.tabs[index]
+            .reader
+            .as_ref()
+            .is_some_and(crate::large_file::Reader::editing)
+        {
+            return;
+        }
         self.tabs[index].flush_draft();
         if self.tabs[index].doc.dirty {
             self.activate_tab(index);
@@ -298,13 +305,21 @@ impl RustdownApp {
         self.on_active_tab_changed();
     }
 
+    pub(crate) fn editing_section(&self) -> bool {
+        self.tab()
+            .reader
+            .as_ref()
+            .is_some_and(crate::large_file::Reader::editing)
+    }
+
     // ── Closing: prompts and window close ───────────────────────────────
 
     /// `true` while a modal prompt (close prompt, Go to line, or the active
     /// tab's question about its changed file) is waiting for an answer; keyboard shortcuts are
     /// ignored.
     pub(crate) fn dialog_open(&self) -> bool {
-        self.shortcuts.open
+        self.editing_section()
+            || self.shortcuts.open
             || self.close_prompt.is_some()
             || self.goto_dialog.is_some()
             || self.quick_open.is_some()
@@ -317,6 +332,9 @@ impl RustdownApp {
     /// the window may close now; otherwise queues a prompt for every dirty
     /// tab (activating the first) and returns `false`.
     pub(crate) fn begin_window_close(&mut self) -> bool {
+        if self.editing_section() {
+            return false;
+        }
         for tab in &mut self.tabs {
             tab.flush_draft();
         }

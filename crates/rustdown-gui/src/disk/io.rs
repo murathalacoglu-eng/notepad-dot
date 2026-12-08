@@ -20,7 +20,7 @@ const ATOMIC_WRITE_MAX_ATTEMPTS: u64 = 10;
 /// Mixes multiple entropy sources (PID, timestamp, thread ID, monotonic
 /// counter, stack address) through a hash so that an attacker cannot
 /// predict the next temp-file name even when observing earlier ones.
-fn temp_file_suffix(attempt: u64) -> u64 {
+pub(crate) fn temp_file_suffix(attempt: u64) -> u64 {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static COUNTER: AtomicU64 = AtomicU64::new(0);

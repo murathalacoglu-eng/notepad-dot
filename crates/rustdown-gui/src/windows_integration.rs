@@ -434,6 +434,9 @@ impl RustdownApp {
     /// request opens a new tab, like launching Notepad again.  Then bring
     /// the window to the front.
     fn open_forwarded_files(&mut self, ctx: &egui::Context) {
+        if self.editing_section() {
+            return;
+        }
         let Some(inbox) = &self.windows.inbox else {
             return;
         };

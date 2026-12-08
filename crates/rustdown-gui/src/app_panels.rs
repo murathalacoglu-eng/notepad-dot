@@ -65,7 +65,7 @@ impl RustdownApp {
     /// save, tabs, zoom, search, format, mode-cycle, etc.).  Skipped when a
     /// dialog is open so that shortcuts do not fire behind modal windows.
     pub(crate) fn handle_keyboard_shortcuts(&mut self, ctx: &egui::Context) {
-        if self.rename_tab.is_some() {
+        if self.editing_section() || self.rename_tab.is_some() {
             return;
         }
         if self.shortcuts.open {

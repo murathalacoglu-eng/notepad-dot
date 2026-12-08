@@ -1,4 +1,4 @@
-//! Read-only random access for large UTF-8 files. Never put a page in Document:
+//! Paged random access for large UTF-8 files. Never put a page in Document:
 //! the save, session and Markdown pipelines must never mistake it for a whole file.
 use std::{
     fs::File,
@@ -7,7 +7,9 @@ use std::{
     sync::mpsc,
 };
 
+use crate::disk::io::{DiskRevision, disk_revision};
 use eframe::egui;
+mod edit;
 
 pub(crate) const THRESHOLD: u64 = 8 * 1024 * 1024;
 const PAGE: u64 = 32 * 1024;
@@ -19,9 +21,11 @@ pub(crate) fn save_as_notice() -> &'static str {
     )
 }
 
+#[derive(Clone)]
 struct Chunk {
     number: u64,
-    len: u64,
+    revision: DiskRevision,
+    start: u64,
     text: String,
 }
 
@@ -29,6 +33,7 @@ pub(crate) struct Reader {
     len: u64,
     target: u64,
     current: Option<Chunk>,
+    edit: Option<edit::Edit>,
     pending: Option<(u64, mpsc::Receiver<io::Result<Chunk>>)>,
     error: Option<io::Error>,
 }
@@ -50,8 +55,9 @@ fn boundary(bytes: &[u8], mut at: usize) -> usize {
 }
 
 fn read_chunk(path: &Path, number: u64) -> io::Result<Chunk> {
+    let revision = disk_revision(path)?;
     let mut file = File::open(path)?;
-    let len = file.metadata()?.len();
+    let len = revision.len;
     let number = number.min(len.saturating_sub(1) / PAGE);
     let offset = number * PAGE;
     let start = offset.saturating_sub(3);
@@ -65,7 +71,15 @@ fn read_chunk(path: &Path, number: u64) -> io::Result<Chunk> {
     let text = std::str::from_utf8(&bytes[from..to])
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?
         .to_owned();
-    Ok(Chunk { number, len, text })
+    if disk_revision(path)? != revision {
+        return Err(edit::changed());
+    }
+    Ok(Chunk {
+        number,
+        revision,
+        start: start + from as u64,
+        text,
+    })
 }
 
 impl Reader {
@@ -74,9 +88,14 @@ impl Reader {
             len,
             target: 0,
             current: None,
+            edit: None,
             pending: None,
             error: None,
         }
+    }
+
+    pub(crate) const fn editing(&self) -> bool {
+        self.edit.is_some()
     }
 
     fn poll(&mut self, ctx: &egui::Context, path: &Path) {
@@ -89,7 +108,7 @@ impl Reader {
             if *requested == self.target {
                 match result {
                     Ok(chunk) => {
-                        self.len = chunk.len;
+                        self.len = chunk.revision.len;
                         self.target = chunk.number;
                         self.current = Some(chunk);
                     }
@@ -120,10 +139,25 @@ impl Reader {
     }
 
     pub(crate) fn show(&mut self, ui: &mut egui::Ui, path: &Path, id: u64, wrap: bool) {
+        if let (Some(edit), Some(chunk)) = (&mut self.edit, &self.current) {
+            match edit.show(ui.ctx(), path, chunk, id) {
+                edit::Action::Stay => {}
+                edit::Action::Cancel => self.edit = None,
+                edit::Action::Saved => {
+                    self.edit = None;
+                    self.current = None;
+                    self.error = None;
+                }
+            }
+            if self.edit.is_none() {
+                ui.ctx().request_repaint();
+            }
+            return;
+        }
         let pages = self.len.div_ceil(PAGE).max(1);
         let mut page = self.target + 1;
         ui.horizontal_wrapped(|ui| {
-            ui.strong(tr!("Large file · Read only", "Büyük dosya · Salt okunur"));
+            ui.strong(tr!("Large file", "Büyük dosya"));
             ui.weak(format!("{:.1} MiB", self.len as f64 / 1_048_576.0));
             if ui.add_enabled(page > 1, egui::Button::new("|<")).clicked() {
                 page = 1;
@@ -144,6 +178,15 @@ impl Reader {
                 .clicked()
             {
                 page = pages;
+            }
+            if let Some(chunk) = &self.current
+                && chunk.number + 1 == page
+                && self.error.is_none()
+                && self.pending.is_none()
+                && ui.button(tr!("Edit section", "Bölümü düzenle")).clicked()
+            {
+                self.edit = Some(edit::Edit::new(chunk));
+                ui.ctx().request_repaint();
             }
             if ui.button(tr!("Refresh", "Yenile")).clicked() {
                 self.current = None;
