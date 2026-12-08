@@ -40,6 +40,7 @@ pub(crate) enum ExplorerCommand {
     CloseFolder,
     /// View → Explorer.
     TogglePanel,
+    ToggleTab(SidebarPage),
     ClearRecent,
     TogglePin,
     /// Show every file, not just Markdown.
@@ -73,6 +74,19 @@ pub(crate) enum SidebarPage {
     #[default]
     Folders,
     Recent,
+    Drafts,
+}
+
+impl SidebarPage {
+    pub(crate) const ALL: [Self; 3] = [Self::Folders, Self::Recent, Self::Drafts];
+
+    pub(crate) fn title(self) -> &'static str {
+        match self {
+            Self::Folders => tr!("Folder tree", explorer_ui::PANEL_TITLE),
+            Self::Recent => tr!("Recent files", "Son dosyalar"),
+            Self::Drafts => tr!("Drafts", "Taslaklar"),
+        }
+    }
 }
 
 /// Explorer settings persisted in `settings.toml` (`[explorer]` table).
@@ -82,6 +96,7 @@ pub struct ExplorerPreferences {
     /// The panel is shown (View → Explorer).
     pub visible: bool,
     pub(crate) page: SidebarPage,
+    pub(crate) hidden_tabs: Vec<SidebarPage>,
     pub pinned: bool,
     /// The open folder; restored at startup if it still exists.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -100,12 +115,84 @@ pub(crate) struct ExplorerState {
     pub(crate) tree: Option<ExplorerTree>,
     pub(crate) show_all_files: bool,
     pub(crate) pinned: bool,
-    page: SidebarPage,
+    pub(crate) page: SidebarPage,
+    hidden_tabs: Vec<SidebarPage>,
+    pub(crate) drafts: DraftList,
     collapsed: bool,
     hide_at: Option<f64>,
     /// Active tab (id and path) the tree last revealed; the tree re-syncs
     /// when either changes.
     synced: Option<(TabId, Option<PathBuf>)>,
+}
+
+#[derive(Default)]
+pub(crate) struct DraftList {
+    pub(crate) files: Vec<PathBuf>,
+    pub(crate) error: Option<std::io::Error>,
+    pending: Option<std::sync::mpsc::Receiver<std::io::Result<Vec<PathBuf>>>>,
+    pub(crate) loaded: bool,
+    next_scan: Option<Instant>,
+}
+
+impl DraftList {
+    fn poll(&mut self, ctx: &egui::Context) {
+        use std::{sync::mpsc, time::Duration};
+        if let Some(rx) = &self.pending {
+            match rx.try_recv() {
+                Ok(Ok(files)) => {
+                    self.files = files;
+                    self.error = None;
+                }
+                Ok(Err(err)) => self.error = Some(err),
+                Err(mpsc::TryRecvError::Empty) => return,
+                Err(err) => self.error = Some(std::io::Error::other(err)),
+            }
+            self.pending = None;
+            self.loaded = true;
+        }
+        let now = Instant::now();
+        if let Some(next) = self.next_scan
+            && next > now
+        {
+            ctx.request_repaint_after(next - now);
+            return;
+        }
+        // Scan only while the pane is open. A slow temp drive must not block typing.
+        let interval = Duration::from_secs(3);
+        self.next_scan = Some(now + interval);
+        ctx.request_repaint_after(interval);
+        let (tx, rx) = mpsc::channel();
+        let repaint = ctx.clone();
+        match std::thread::Builder::new().spawn(move || {
+            let _ = tx.send(list_drafts(&crate::tab::draft_dir()));
+            repaint.request_repaint();
+        }) {
+            Ok(_) => self.pending = Some(rx),
+            Err(err) => self.error = Some(err),
+        }
+    }
+}
+
+fn list_drafts(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) => return Err(err),
+    };
+    let mut files = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        let metadata = match entry.metadata() {
+            Ok(meta) => meta,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(err) => return Err(err),
+        };
+        if metadata.is_file() {
+            files.push((std::cmp::Reverse(metadata.modified().ok()), entry.path()));
+        }
+    }
+    files.sort_unstable();
+    Ok(files.into_iter().map(|(_, path)| path).collect())
 }
 
 impl ExplorerState {
@@ -146,7 +233,22 @@ impl RustdownApp {
                 self.close_folder();
                 self.save_preferences();
             }
+            ExplorerCommand::ToggleTab(page) => {
+                if self.explorer.hidden_tabs.contains(&page) {
+                    self.explorer.hidden_tabs.retain(|&p| p != page);
+                    self.select_sidebar_page(page);
+                } else {
+                    self.explorer.hidden_tabs.push(page);
+                    if self.explorer.page == page {
+                        self.show_explorer = false;
+                    }
+                    self.save_preferences();
+                }
+            }
             ExplorerCommand::TogglePanel => {
+                self.explorer
+                    .hidden_tabs
+                    .retain(|&p| p != SidebarPage::Folders);
                 self.show_explorer = !self.show_explorer
                     || self.explorer.collapsed
                     || self.explorer.page != SidebarPage::Folders;
@@ -223,6 +325,9 @@ impl RustdownApp {
             return;
         }
         self.explorer.page = SidebarPage::Folders;
+        self.explorer
+            .hidden_tabs
+            .retain(|&p| p != SidebarPage::Folders);
         self.explorer.tree = Some(ExplorerTree::new(root));
         self.explorer.synced = None;
         self.explorer.expand_panel();
@@ -242,6 +347,7 @@ impl RustdownApp {
         self.explorer.show_all_files = prefs.show_all_files;
         self.show_explorer = prefs.visible;
         if let Some(folder) = folder {
+            self.explorer.hidden_tabs.clone_from(&prefs.hidden_tabs);
             self.open_folder(folder);
         } else if let Some(root) = prefs.root.as_ref().filter(|root| root.is_dir()) {
             self.open_folder(root);
@@ -249,6 +355,8 @@ impl RustdownApp {
         }
         if folder.is_none() {
             self.explorer.page = prefs.page;
+            self.explorer.hidden_tabs.clone_from(&prefs.hidden_tabs);
+            self.show_explorer &= !prefs.hidden_tabs.contains(&prefs.page);
         }
     }
 
@@ -257,6 +365,7 @@ impl RustdownApp {
         ExplorerPreferences {
             visible: self.show_explorer,
             page: self.explorer.page,
+            hidden_tabs: self.explorer.hidden_tabs.clone(),
             pinned: self.explorer.pinned,
             root: self
                 .explorer
@@ -406,12 +515,25 @@ impl RustdownApp {
             self.explorer.show_all_files,
             AppCommand::Explorer(ExplorerCommand::ToggleShowAllFiles),
         );
+        crate::menu::submenu(ui, tr!("Sidebar tabs", "Sol panel sekmeleri"), |ui| {
+            for page in SidebarPage::ALL {
+                self.menu_toggle(
+                    ui,
+                    page.title(),
+                    !self.explorer.hidden_tabs.contains(&page),
+                    AppCommand::Explorer(ExplorerCommand::ToggleTab(page)),
+                );
+            }
+        });
     }
 
     fn select_sidebar_page(&mut self, page: SidebarPage) {
         let was_open = self.show_explorer && !self.explorer.collapsed && self.explorer.page == page;
         self.show_explorer = !was_open;
         self.explorer.page = page;
+        if page == SidebarPage::Drafts {
+            self.explorer.drafts.next_scan = None;
+        }
         self.explorer.expand_panel();
         self.save_preferences();
     }
@@ -420,11 +542,18 @@ impl RustdownApp {
     pub(crate) fn show_explorer_panel(&mut self, ctx: &egui::Context) {
         self.poll_explorer(ctx);
         let active = (self.show_explorer && !self.explorer.collapsed).then_some(self.explorer.page);
+        let tabs = SidebarPage::ALL
+            .into_iter()
+            .filter(|p| !self.explorer.hidden_tabs.contains(p));
+        let count = tabs.clone().count();
+        if count == 0 {
+            return;
+        }
         let rail = egui::SidePanel::left("explorer_rail")
             .resizable(false)
             .exact_width(30.0)
             .frame(explorer_ui::panel_frame(&ctx.style()))
-            .show(ctx, |ui| explorer_ui::sidebar_tabs(ui, active));
+            .show(ctx, |ui| explorer_ui::sidebar_tabs(ui, active, tabs, count));
         if let Some(page) = rail.inner {
             self.select_sidebar_page(page);
         }
@@ -433,6 +562,8 @@ impl RustdownApp {
         }
         if self.explorer.page == SidebarPage::Folders {
             self.sync_explorer_with_active_tab();
+        } else if self.explorer.page == SidebarPage::Drafts {
+            self.explorer.drafts.poll(ctx);
         }
         let mut commands = Vec::new();
         let panel = egui::SidePanel::left("explorer")
@@ -444,7 +575,7 @@ impl RustdownApp {
                 SidebarPage::Folders => {
                     explorer_ui::panel_contents(ui, &mut self.explorer, &mut commands);
                 }
-                SidebarPage::Recent => explorer_ui::recent_panel(
+                SidebarPage::Recent | SidebarPage::Drafts => explorer_ui::file_list_panel(
                     ui,
                     &mut self.explorer,
                     &self.recent_files,
@@ -521,6 +652,55 @@ mod tests {
         let _ = fs::write(dir.join("notes.txt"), "plain\n");
         let _ = fs::write(dir.join("image.png"), [0x89, b'P', b'N', b'G', 0, 0]);
         dir
+    }
+
+    #[test]
+    fn drafts_include_all_files_without_a_recent_history_limit() -> std::io::Result<()> {
+        let dir = test_temp_dir("all-drafts");
+        assert!(list_drafts(&dir.join("absent"))?.is_empty());
+        fs::create_dir_all(dir.join("folder"))?;
+        for n in 0..52 {
+            fs::write(dir.join(format!("{n}.txt")), "text")?;
+        }
+        let newest = dir.join("taslak");
+        let file = fs::File::create_new(&newest)?;
+        file.set_modified(std::time::SystemTime::now() + Duration::from_secs(30))?;
+        drop(file);
+        let files = list_drafts(&dir)?;
+        assert_eq!(files.len(), 53);
+        assert_eq!(files.first(), Some(&newest));
+        assert!(!files.contains(&dir.join("folder")));
+        fs::remove_file(&newest)?;
+        assert_eq!(list_drafts(&dir)?.len(), 52);
+        fs::remove_dir_all(dir)
+    }
+
+    #[test]
+    fn sidebar_tabs_can_all_be_hidden_and_restored_individually() {
+        let mut app = RustdownApp::default();
+        app.select_sidebar_page(SidebarPage::Drafts);
+        for page in SidebarPage::ALL {
+            run(&mut app, ExplorerCommand::ToggleTab(page));
+            assert_eq!(app.show_explorer, page != SidebarPage::Drafts);
+        }
+        let saved = app.explorer_preferences();
+        assert_eq!(saved.hidden_tabs, SidebarPage::ALL);
+        let mut restored = RustdownApp::default();
+        restored.restore_explorer(&saved, None);
+        assert_eq!(restored.explorer_preferences(), saved);
+        run(
+            &mut restored,
+            ExplorerCommand::ToggleTab(SidebarPage::Drafts),
+        );
+        assert!(restored.show_explorer);
+        assert_eq!(restored.explorer.page, SidebarPage::Drafts);
+        assert_eq!(
+            restored.explorer.hidden_tabs,
+            [SidebarPage::Folders, SidebarPage::Recent]
+        );
+        run(&mut restored, ExplorerCommand::TogglePanel);
+        assert_eq!(restored.explorer.hidden_tabs, [SidebarPage::Recent]);
+        assert_eq!(restored.explorer.page, SidebarPage::Folders);
     }
 
     #[test]
@@ -815,6 +995,7 @@ mod tests {
         let prefs = ExplorerPreferences {
             visible: false,
             page: SidebarPage::Recent,
+            hidden_tabs: vec![SidebarPage::Drafts],
             pinned: true,
             root: Some(dir.clone()),
             show_all_files: true,
@@ -829,6 +1010,7 @@ mod tests {
         let gone = ExplorerPreferences {
             visible: true,
             page: SidebarPage::Folders,
+            hidden_tabs: Vec::new(),
             pinned: false,
             root: Some(dir.join("gone")),
             show_all_files: false,

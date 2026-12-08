@@ -660,15 +660,19 @@ fn paint_file(painter: &Painter, c: Pos2, markdown: bool, color: Color32) {
 }
 
 /// Compact, clockwise labels keep the left strip one icon wide.
-pub(crate) fn sidebar_tabs(ui: &mut egui::Ui, active: Option<SidebarPage>) -> Option<SidebarPage> {
+pub(crate) fn sidebar_tabs(
+    ui: &mut egui::Ui,
+    active: Option<SidebarPage>,
+    tabs: impl Iterator<Item = SidebarPage>,
+    count: usize,
+) -> Option<SidebarPage> {
     let mut clicked = None;
     let font = tree_font(ui);
-    let height = ((ui.available_height() - 6.0) / 2.0).max(27.0);
+    let count = count as f32;
+    let height = ((ui.available_height() - 6.0 * (count - 1.0)) / count).max(27.0);
     ui.spacing_mut().item_spacing.y = 6.0;
-    for (page, title) in [
-        (SidebarPage::Folders, tr!("Folder tree", PANEL_TITLE)),
-        (SidebarPage::Recent, tr!("Recent files", "Son dosyalar")),
-    ] {
+    for page in tabs {
+        let title = page.title();
         let selected = active == Some(page);
         let color = if selected {
             ui.visuals().strong_text_color()
@@ -707,6 +711,7 @@ pub(crate) fn sidebar_tabs(ui: &mut egui::Ui, active: Option<SidebarPage>) -> Op
         let center = Pos2::new(rect.center().x + 1.0, rect.top() + 13.0);
         match page {
             SidebarPage::Folders => paint_folder(painter, center),
+            SidebarPage::Drafts => paint_file(painter, center, false, accent),
             SidebarPage::Recent => {
                 let stroke = Stroke::new(1.5, accent);
                 painter.circle_stroke(center, 6.5, stroke);
@@ -729,7 +734,7 @@ pub(crate) fn sidebar_tabs(ui: &mut egui::Ui, active: Option<SidebarPage>) -> Op
     clicked
 }
 
-pub(crate) fn recent_panel(
+pub(crate) fn file_list_panel(
     ui: &mut egui::Ui,
     state: &mut ExplorerState,
     files: &[std::path::PathBuf],
@@ -744,52 +749,78 @@ pub(crate) fn recent_panel(
             pin_button(ui, state.pinned, out);
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 ui.add_space(ROW_INSET + ROW_LEAD);
-                ui.add(
-                    egui::Label::new(RichText::new(tr!("Recent files", "Son dosyalar")).strong())
-                        .truncate(),
-                );
+                ui.add(egui::Label::new(RichText::new(state.page.title()).strong()).truncate());
             });
         },
     );
-    if files.is_empty() {
+    let drafts = state.page == SidebarPage::Drafts;
+    let files = if drafts {
+        state.drafts.files.as_slice()
+    } else {
+        files
+    };
+    if files.is_empty() || (drafts && state.drafts.error.is_some()) {
         ui.add_space(16.0);
         ui.vertical_centered(|ui| {
-            ui.weak(tr!("No recent files", "Son dosya yok"));
+            if !drafts {
+                ui.weak(tr!("No recent files", "Son dosya yok"));
+            } else if let Some(err) = &state.drafts.error {
+                ui.weak(crate::explorer_fs::listing_error_message(err));
+            } else if !state.drafts.loaded {
+                ui.weak(tr!("Loading…", "Yükleniyor…"));
+            } else {
+                ui.weak(tr!("No drafts", "Taslak yok"));
+            }
         });
         return;
     }
     #[cfg(windows)]
     state.icons.prepare(ui.ctx());
+    let body = tree_font(ui);
+    let small = egui::TextStyle::Small.resolve(ui.style());
+    let height = ui.fonts_mut(|fonts| fonts.row_height(&body) + fonts.row_height(&small)) + 11.0;
     egui::ScrollArea::vertical()
-        .id_salt("recent_files_panel")
+        .id_salt(if drafts {
+            "drafts_panel"
+        } else {
+            "recent_files_panel"
+        })
         .auto_shrink([false, false])
-        .show(ui, |ui| {
-            for path in files {
-                #[cfg(windows)]
-                let icon = state.icons.get(path);
-                #[cfg(not(windows))]
-                let icon = None;
-                let selected = active.is_some_and(|current| {
-                    current == path
-                        || (cfg!(windows)
-                            && display_path(current).eq_ignore_ascii_case(&display_path(path)))
-                });
-                recent_row(ui, path, selected, icon, out);
-            }
-            ui.separator();
-            ui.horizontal(|ui| {
-                ui.add_space(ROW_INSET);
-                if ui
-                    .button(tr!("Clear recent files", "Listeyi temizle"))
-                    .clicked()
-                {
-                    out.push(ExplorerCommand::ClearRecent);
+        .show_rows(
+            ui,
+            height,
+            files.len() + usize::from(!drafts),
+            |ui, range| {
+                for index in range {
+                    let Some(path) = files.get(index) else {
+                        ui.separator();
+                        ui.horizontal(|ui| {
+                            ui.add_space(ROW_INSET);
+                            if ui
+                                .button(tr!("Clear recent files", "Listeyi temizle"))
+                                .clicked()
+                            {
+                                out.push(ExplorerCommand::ClearRecent);
+                            }
+                        });
+                        continue;
+                    };
+                    #[cfg(windows)]
+                    let icon = state.icons.get(path);
+                    #[cfg(not(windows))]
+                    let icon = None;
+                    let selected = active.is_some_and(|current| {
+                        current == path
+                            || (cfg!(windows)
+                                && display_path(current).eq_ignore_ascii_case(&display_path(path)))
+                    });
+                    file_list_row(ui, path, selected, icon, out);
                 }
-            });
-        });
+            },
+        );
 }
 
-fn recent_row(
+fn file_list_row(
     ui: &mut egui::Ui,
     path: &Path,
     selected: bool,

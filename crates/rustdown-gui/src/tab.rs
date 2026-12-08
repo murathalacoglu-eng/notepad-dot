@@ -34,7 +34,7 @@ use crate::{
     search::replace_all_occurrences,
 };
 
-fn draft_dir() -> PathBuf {
+pub(crate) fn draft_dir() -> PathBuf {
     std::env::temp_dir().join("NotepadDot").join("Drafts")
 }
 
