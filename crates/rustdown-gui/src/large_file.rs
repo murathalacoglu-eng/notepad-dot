@@ -227,7 +227,7 @@ mod tests {
         assert_eq!(dirty.doc.text.as_str(), "my edits");
         assert_eq!(std::fs::metadata(&path)?.len(), THRESHOLD);
         let now = std::time::Instant::now();
-        clean.schedule_disk_reload(now - std::time::Duration::from_secs(1));
+        clean.disk.pending_reload_at = Some(now);
         let ctx = egui::Context::default();
         while clean.reader.is_none() && now.elapsed().as_secs() < 10 {
             clean.tick_disk_sync(&ctx);
