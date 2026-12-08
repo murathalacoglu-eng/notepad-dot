@@ -55,6 +55,12 @@ jobs:
         shell: pwsh
         run: installer\package.ps1 -SourceDir target\release -OutDir dist
 
+      - name: Verify installed file associations and edit commands
+        env:
+          TEST_RUNNER: ${{ runner.environment }}
+        shell: pwsh
+        run: installer\test-associations.ps1
+
       - name: Upload build artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:

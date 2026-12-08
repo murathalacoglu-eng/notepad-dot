@@ -198,6 +198,78 @@ mod tests {
     };
 
     #[test]
+    fn ctrl_s_saves_a_section_of_a_gigabyte_file_in_the_background() -> io::Result<()> {
+        use std::io::{Seek as _, SeekFrom};
+        use std::time::{Duration, Instant};
+        let dir = test_temp_dir("gb-edit");
+        let path = dir.join("large.log");
+        let size = 1_u64 << 30;
+        let mut file = File::create(&path)?;
+        file.write_all(b"begin")?;
+        file.seek(SeekFrom::Start(size / 2))?;
+        file.write_all(&vec![b'm'; PAGE as usize])?;
+        file.seek(SeekFrom::Start(size - 3))?;
+        file.write_all(b"end")?;
+        drop(file);
+        let mut app = crate::RustdownApp::default();
+        app.open_path(path.clone());
+        let number = size / 2 / PAGE;
+        let chunk = read_chunk(&path, number)?;
+        let mut edit = Edit::new(&chunk);
+        Arc::make_mut(&mut edit.text).push_str("yeni");
+        let Some(reader) = &mut app.tab_mut().reader else {
+            return Err(io::Error::other("missing viewer"));
+        };
+        reader.target = number;
+        reader.current = Some(chunk);
+        reader.edit = Some(edit);
+        assert!(!app.begin_window_close());
+        let ctx = egui::Context::default();
+        assert!(crate::ui_style::configure_fonts(&ctx).is_ok());
+        let frame = |app: &mut crate::RustdownApp, events| {
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(crate::test_harness::SCREEN),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    app.handle_keyboard_shortcuts(ctx);
+                    app.show_content_panels(ctx);
+                },
+            );
+        };
+        frame(&mut app, Vec::new());
+        frame(
+            &mut app,
+            vec![egui::Event::Key {
+                key: egui::Key::S,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::COMMAND,
+            }],
+        );
+        let start = Instant::now();
+        while app.editing_section() {
+            let edit = app.tab().reader.as_ref().and_then(|r| r.edit.as_ref());
+            assert!(
+                edit.is_some_and(|e| e.pending.is_some()),
+                "save did not start or failed: {:?}",
+                edit.and_then(|e| e.error.as_deref())
+            );
+            assert!(start.elapsed() < Duration::from_secs(90));
+            std::thread::sleep(Duration::from_millis(20));
+            frame(&mut app, Vec::new());
+        }
+        assert_eq!(fs::metadata(&path)?.len(), size + 4);
+        assert!(read_chunk(&path, 0)?.text.starts_with("begin"));
+        assert!(read_chunk(&path, number + 1)?.text.starts_with("yeni"));
+        assert!(read_chunk(&path, u64::MAX)?.text.ends_with("end"));
+        fs::remove_dir_all(dir)
+    }
+
+    #[test]
     fn utf16_pages_preserve_bom_surrogates_and_line_breaks() -> io::Result<()> {
         let dir = test_temp_dir("reg-pages");
         let path = dir.join("file.reg");
