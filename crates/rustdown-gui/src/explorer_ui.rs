@@ -12,7 +12,7 @@ use eframe::egui::{
 };
 
 use crate::{
-    explorer::{ExplorerCommand, ExplorerState},
+    explorer::{ExplorerCommand, ExplorerState, SidebarPage},
     explorer_fs::{display_path, folder_display_name},
     explorer_tree::{ExplorerTree, Row, RowKind, scroll_offset_to_show},
     menu::{self, Mark},
@@ -643,4 +643,218 @@ fn paint_file(painter: &Painter, c: Pos2, markdown: bool, color: Color32) {
             );
         }
     }
+}
+
+/// Compact, clockwise labels keep the left strip one icon wide.
+pub(crate) fn sidebar_tabs(
+    ui: &mut egui::Ui,
+    active: Option<SidebarPage>,
+) -> (Option<SidebarPage>, Option<SidebarPage>) {
+    let mut clicked = None;
+    let mut hovered = None;
+    let font = tree_font(ui);
+    let height = ((ui.available_height() - 6.0) / 2.0).max(27.0);
+    ui.spacing_mut().item_spacing.y = 6.0;
+    for (page, title) in [
+        (SidebarPage::Folders, tr!("Folder tree", PANEL_TITLE)),
+        (SidebarPage::Recent, tr!("Recent files", "Son dosyalar")),
+    ] {
+        let selected = active == Some(page);
+        let color = if selected {
+            ui.visuals().strong_text_color()
+        } else {
+            ui.visuals().text_color()
+        };
+        let mut job = LayoutJob::simple_singleline(title.to_owned(), font.clone(), color);
+        job.wrap = TextWrapping::truncate_at_width((height - 33.0).max(1.0));
+        let text = ui.painter().layout_job(job);
+        let size = vec2(ui.available_width(), (text.size().x + 33.0).min(height));
+        let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, title)
+        });
+        let painter = ui.painter();
+        let visuals = ui.visuals();
+        let accent = crate::ui_style::accent_fill(visuals);
+        if selected || response.hovered() || response.has_focus() {
+            let fill = if selected {
+                visuals.selection.bg_fill.gamma_multiply(0.2)
+            } else {
+                visuals.widgets.hovered.weak_bg_fill
+            };
+            painter.rect_filled(rect.shrink2(vec2(2.0, 0.0)), CORNER, fill);
+        }
+        let stripe = Rect::from_min_size(rect.left_top(), vec2(3.0, rect.height()));
+        painter.rect_filled(
+            stripe,
+            1.5,
+            if selected {
+                accent
+            } else {
+                visuals.widgets.noninteractive.bg_stroke.color
+            },
+        );
+        let center = Pos2::new(rect.center().x + 1.0, rect.top() + 13.0);
+        match page {
+            SidebarPage::Folders => paint_folder(painter, center),
+            SidebarPage::Recent => {
+                let stroke = Stroke::new(1.5, accent);
+                painter.circle_stroke(center, 6.5, stroke);
+                painter.line_segment([center - vec2(0.0, 4.0), center], stroke);
+                painter.line_segment([center, center + vec2(3.0, 1.8)], stroke);
+            }
+        }
+        if rect.height() > 34.0 {
+            let origin = Pos2::new(center.x + text.size().y / 2.0, rect.top() + 25.0);
+            painter.add(
+                egui::epaint::TextShape::new(origin, text, color)
+                    .with_angle(std::f32::consts::FRAC_PI_2),
+            );
+        }
+        if response.clicked() {
+            clicked = Some(page);
+        } else if response.hovered() && !ui.input(|i| i.pointer.any_down()) {
+            let delay = 0.25 - ui.input(|i| i.pointer.time_since_last_movement());
+            if delay <= 0.0 {
+                hovered = Some(page);
+            } else {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_secs_f32(delay));
+            }
+        }
+        response.on_hover_text(title);
+    }
+    (clicked, hovered)
+}
+
+pub(crate) fn recent_panel(
+    ui: &mut egui::Ui,
+    state: &mut ExplorerState,
+    files: &[std::path::PathBuf],
+    active: Option<&Path>,
+    out: &mut Vec<ExplorerCommand>,
+) {
+    ui.allocate_ui_with_layout(
+        vec2(ui.available_width(), HEADER_BUTTON + 4.0),
+        Layout::right_to_left(Align::Center),
+        |ui| {
+            ui.add_space(ROW_INSET);
+            pin_button(ui, state.pinned, out);
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.add_space(ROW_INSET + ROW_LEAD);
+                ui.add(
+                    egui::Label::new(RichText::new(tr!("Recent files", "Son dosyalar")).strong())
+                        .truncate(),
+                );
+            });
+        },
+    );
+    if files.is_empty() {
+        ui.add_space(16.0);
+        ui.vertical_centered(|ui| {
+            ui.weak(tr!("No recent files", "Son dosya yok"));
+        });
+        return;
+    }
+    #[cfg(windows)]
+    state.icons.prepare(ui.ctx());
+    egui::ScrollArea::vertical()
+        .id_salt("recent_files_panel")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            for path in files {
+                #[cfg(windows)]
+                let icon = state.icons.get(path);
+                #[cfg(not(windows))]
+                let icon = None;
+                recent_row(ui, path, active == Some(path.as_path()), icon, out);
+            }
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.add_space(ROW_INSET);
+                if ui
+                    .button(tr!("Clear recent files", "Listeyi temizle"))
+                    .clicked()
+                {
+                    out.push(ExplorerCommand::ClearRecent);
+                }
+            });
+        });
+}
+
+fn recent_row(
+    ui: &mut egui::Ui,
+    path: &Path,
+    selected: bool,
+    icon: Option<egui::TextureId>,
+    out: &mut Vec<ExplorerCommand>,
+) {
+    let body = tree_font(ui);
+    let small = egui::TextStyle::Small.resolve(ui.style());
+    let line = ui.fonts_mut(|fonts| fonts.row_height(&body));
+    let sub = ui.fonts_mut(|fonts| fonts.row_height(&small));
+    let (rect, _) = ui.allocate_exact_size(
+        vec2(ui.available_width(), line + sub + 11.0),
+        Sense::hover(),
+    );
+    let response = ui.interact(rect, ui.id().with(path), Sense::click());
+    let name = folder_display_name(path);
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, &name)
+    });
+    let painter = ui.painter();
+    let visuals = ui.visuals();
+    let highlight = rect.shrink2(vec2(ROW_INSET, 0.0));
+    if selected {
+        painter.rect_filled(
+            highlight,
+            CORNER,
+            visuals.selection.bg_fill.gamma_multiply(0.24),
+        );
+        painter.rect_filled(
+            Rect::from_center_size(highlight.left_center() + vec2(1.5, 0.0), vec2(3.0, line)),
+            1.5,
+            crate::ui_style::accent_fill(visuals),
+        );
+    } else if response.hovered() || response.context_menu_opened() {
+        painter.rect_filled(highlight, CORNER, visuals.widgets.hovered.weak_bg_fill);
+    }
+    let center = highlight.left_center() + vec2(15.0, 0.0);
+    if let Some(texture) = icon {
+        painter.image(
+            texture,
+            Rect::from_center_size(center, Vec2::splat(16.0)),
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+            Color32::WHITE,
+        );
+    } else {
+        paint_file(
+            painter,
+            center,
+            crate::is_markdown_path(path),
+            visuals.weak_text_color(),
+        );
+    }
+    let x = center.x + 15.0;
+    let folder = path.parent().map_or_else(String::new, folder_display_name);
+    for (text, font, color, y) in [
+        (name, body, visuals.text_color(), 5.0),
+        (folder, small, visuals.weak_text_color(), 6.0 + line),
+    ] {
+        let mut job = LayoutJob::simple_singleline(text, font, color);
+        job.wrap = TextWrapping::truncate_at_width((highlight.right() - x - 4.0).max(1.0));
+        painter.galley(Pos2::new(x, rect.top() + y), painter.layout_job(job), color);
+    }
+    if response.clicked() {
+        out.push(ExplorerCommand::OpenFile(path.to_path_buf()));
+    }
+    menu::context_menu(&response, |ui| {
+        menu::hide_lead_column(ui);
+        if item(ui, tr!("Open", "Aç")) {
+            out.push(ExplorerCommand::OpenFile(path.to_path_buf()));
+        }
+        menu::separator(ui);
+        path_items(ui, path, out);
+    });
+    response.on_hover_text(display_path(path));
 }

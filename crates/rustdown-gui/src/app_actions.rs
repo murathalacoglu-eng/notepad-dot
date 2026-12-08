@@ -177,6 +177,7 @@ impl RustdownApp {
         let canonical = canonical_path(&path);
         if let Some(index) = self.tabs.iter().position(|tab| tab.has_path(&canonical)) {
             self.activate_tab(index);
+            self.note_recent_file(&canonical);
             return;
         }
         let mode = self.file_mode(&path);
@@ -401,6 +402,7 @@ impl RustdownApp {
                 if !self.tabs[index].save_doc(false) {
                     return;
                 }
+                self.note_saved_file();
             }
             if !closing_window {
                 self.close_tab_now(index);

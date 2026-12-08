@@ -40,6 +40,7 @@ pub(crate) enum ExplorerCommand {
     CloseFolder,
     /// View → Explorer.
     TogglePanel,
+    ClearRecent,
     TogglePin,
     /// Show every file, not just Markdown.
     ToggleShowAllFiles,
@@ -66,12 +67,21 @@ pub(crate) fn explorer_shortcuts() -> Vec<(KeyboardShortcut, AppCommand)> {
     )]
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum SidebarPage {
+    #[default]
+    Folders,
+    Recent,
+}
+
 /// Explorer settings persisted in `settings.toml` (`[explorer]` table).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ExplorerPreferences {
     /// The panel is shown (View → Explorer).
     pub visible: bool,
+    pub(crate) page: SidebarPage,
     pub pinned: bool,
     /// The open folder; restored at startup if it still exists.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -90,6 +100,7 @@ pub(crate) struct ExplorerState {
     pub(crate) tree: Option<ExplorerTree>,
     pub(crate) show_all_files: bool,
     pub(crate) pinned: bool,
+    page: SidebarPage,
     collapsed: bool,
     hide_at: Option<f64>,
     /// Active tab (id and path) the tree last revealed; the tree re-syncs
@@ -136,11 +147,15 @@ impl RustdownApp {
                 self.save_preferences();
             }
             ExplorerCommand::TogglePanel => {
-                self.show_explorer = !self.show_explorer;
+                self.show_explorer = !self.show_explorer
+                    || self.explorer.collapsed
+                    || self.explorer.page != SidebarPage::Folders;
+                self.explorer.page = SidebarPage::Folders;
                 self.explorer.expand_panel();
                 self.explorer.synced = None;
                 self.save_preferences();
             }
+            ExplorerCommand::ClearRecent => self.execute(AppCommand::ClearRecentFiles, ctx),
             ExplorerCommand::TogglePin => {
                 self.explorer.pinned = !self.explorer.pinned;
                 self.explorer.expand_panel();
@@ -207,6 +222,7 @@ impl RustdownApp {
             ));
             return;
         }
+        self.explorer.page = SidebarPage::Folders;
         self.explorer.tree = Some(ExplorerTree::new(root));
         self.explorer.synced = None;
         self.explorer.expand_panel();
@@ -231,12 +247,16 @@ impl RustdownApp {
             self.open_folder(root);
             self.show_explorer = prefs.visible;
         }
+        if folder.is_none() {
+            self.explorer.page = prefs.page;
+        }
     }
 
     /// Current explorer settings, for `save_preferences`.
     pub(crate) fn explorer_preferences(&self) -> ExplorerPreferences {
         ExplorerPreferences {
             visible: self.show_explorer,
+            page: self.explorer.page,
             pinned: self.explorer.pinned,
             root: self
                 .explorer
@@ -374,7 +394,7 @@ impl RustdownApp {
         self.menu_toggle(
             ui,
             tr!("Explorer", "Dosya gezgini"),
-            self.show_explorer,
+            self.show_explorer && self.explorer.page == SidebarPage::Folders,
             AppCommand::Explorer(ExplorerCommand::TogglePanel),
         );
         self.menu_toggle(
@@ -388,52 +408,68 @@ impl RustdownApp {
         );
     }
 
-    /// The left side panel, shown while `show_explorer` is set.
+    fn select_sidebar_page(&mut self, page: SidebarPage) {
+        let was_open = self.show_explorer && !self.explorer.collapsed && self.explorer.page == page;
+        self.show_explorer = !was_open;
+        self.explorer.page = page;
+        self.explorer.expand_panel();
+        self.save_preferences();
+    }
+
+    /// The narrow tab strip remains available when the pane is closed.
     pub(crate) fn show_explorer_panel(&mut self, ctx: &egui::Context) {
         self.poll_explorer(ctx);
-        if !self.show_explorer {
+        let active = (self.show_explorer && !self.explorer.collapsed).then_some(self.explorer.page);
+        let rail = egui::SidePanel::left("explorer_rail")
+            .resizable(false)
+            .exact_width(30.0)
+            .frame(explorer_ui::panel_frame(&ctx.style()))
+            .show(ctx, |ui| explorer_ui::sidebar_tabs(ui, active));
+        let (clicked, hovered) = rail.inner;
+        if let Some(page) = clicked {
+            self.select_sidebar_page(page);
+        } else if self.show_explorer
+            && self.explorer.collapsed
+            && hovered == Some(self.explorer.page)
+        {
+            self.explorer.expand_panel();
+        }
+        if !self.show_explorer || self.explorer.collapsed {
             return;
         }
-        if self.explorer.collapsed && !self.explorer.pinned {
-            let rail = egui::SidePanel::left("explorer_rail")
-                .resizable(false)
-                .exact_width(28.0)
-                .frame(explorer_ui::panel_frame(&ctx.style()))
-                .show(ctx, |ui| {
-                    explorer_ui::icon_button(
-                        ui,
-                        explorer_ui::Icon::OpenFolder,
-                        tr!("Open Explorer", "Dosya gezginini aç"),
-                    )
-                    .clicked()
-                });
-            if rail.inner
-                || ctx
-                    .pointer_hover_pos()
-                    .is_some_and(|p| rail.response.rect.contains(p))
-            {
-                self.explorer.expand_panel();
-                ctx.request_repaint();
-            }
-            return;
+        if self.explorer.page == SidebarPage::Folders {
+            self.sync_explorer_with_active_tab();
         }
-        self.sync_explorer_with_active_tab();
         let mut commands = Vec::new();
         let panel = egui::SidePanel::left("explorer")
             .resizable(true)
             .default_width(PANEL_DEFAULT_WIDTH)
             .width_range(PANEL_MIN_WIDTH..=PANEL_MAX_WIDTH)
             .frame(explorer_ui::panel_frame(&ctx.style()))
-            .show(ctx, |ui| {
-                explorer_ui::panel_contents(ui, &mut self.explorer, &mut commands);
+            .show(ctx, |ui| match self.explorer.page {
+                SidebarPage::Folders => {
+                    explorer_ui::panel_contents(ui, &mut self.explorer, &mut commands)
+                }
+                SidebarPage::Recent => explorer_ui::recent_panel(
+                    ui,
+                    &mut self.explorer,
+                    &self.recent_files,
+                    self.tabs[self.active].doc.path.as_deref(),
+                    &mut commands,
+                ),
             });
         let (now, interacting) = ctx.input(|i| {
             (
                 i.time,
                 i.pointer.any_down()
-                    || i.pointer
-                        .hover_pos()
-                        .is_some_and(|p| panel.response.rect.expand(5.0).contains(p)),
+                    || i.pointer.hover_pos().is_some_and(|p| {
+                        panel
+                            .response
+                            .rect
+                            .union(rail.response.rect)
+                            .expand(5.0)
+                            .contains(p)
+                    }),
             )
         });
         if let Some(delay) = self
@@ -491,6 +527,67 @@ mod tests {
         let _ = fs::write(dir.join("notes.txt"), "plain\n");
         let _ = fs::write(dir.join("image.png"), [0x89, b'P', b'N', b'G', 0, 0]);
         dir
+    }
+
+    #[test]
+    fn sidebar_switches_on_click_and_reuses_open_tabs() {
+        let ctx = egui::Context::default();
+        assert!(crate::ui_style::configure_fonts(&ctx).is_ok());
+        let dir = sample_dir("sidebar-clicks");
+        let mut app = RustdownApp::default();
+        app.explorer.pinned = true;
+        app.open_folder(&dir);
+        app.open_path(dir.join("a.md"));
+        app.open_path(dir.join("notes.txt"));
+        let frame = |app: &mut RustdownApp, events| {
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(crate::test_harness::SCREEN),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    app.show_explorer_panel(ctx);
+                    egui::CentralPanel::default().show(ctx, |_| {});
+                },
+            );
+        };
+        let click = |app: &mut RustdownApp, pos| {
+            frame(app, vec![egui::Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                frame(
+                    app,
+                    vec![egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    }],
+                );
+            }
+        };
+        frame(&mut app, vec![]);
+        click(&mut app, egui::pos2(15.0, 124.0));
+        assert_eq!(app.explorer.page, SidebarPage::Recent);
+        assert!(app.show_explorer && app.explorer.pinned);
+        let saved = app.explorer_preferences();
+        assert_eq!(saved.page, SidebarPage::Recent);
+        run(&mut app, ExplorerCommand::OpenFile(dir.join("a.md")));
+        assert_eq!(app.tabs.len(), 2);
+        assert_eq!(app.recent_files.len(), 2);
+        assert!(app.recent_files[0].ends_with("a.md"));
+        click(&mut app, egui::pos2(15.0, 30.0));
+        assert_eq!(app.explorer.page, SidebarPage::Folders);
+        assert!(app.explorer.tree.is_some());
+        click(&mut app, egui::pos2(15.0, 30.0));
+        assert!(!app.show_explorer);
+        app.restore_explorer(&saved, None);
+        assert!(app.show_explorer && app.explorer.pinned);
+        assert_eq!(app.explorer.page, SidebarPage::Recent);
+        run(&mut app, ExplorerCommand::ClearRecent);
+        assert!(app.recent_files.is_empty() && dir.join("a.md").is_file());
+        frame(&mut app, vec![]);
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -715,6 +812,7 @@ mod tests {
         let dir = sample_dir("app-prefs");
         let prefs = ExplorerPreferences {
             visible: false,
+            page: SidebarPage::Recent,
             pinned: true,
             root: Some(dir.clone()),
             show_all_files: true,
@@ -728,6 +826,7 @@ mod tests {
 
         let gone = ExplorerPreferences {
             visible: true,
+            page: SidebarPage::Folders,
             pinned: false,
             root: Some(dir.join("gone")),
             show_all_files: false,

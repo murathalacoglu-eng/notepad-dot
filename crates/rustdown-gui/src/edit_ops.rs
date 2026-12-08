@@ -357,6 +357,9 @@ impl RustdownApp {
             if !self.tabs[index].save_doc(false) {
                 return;
             }
+            if let Some(path) = self.tabs[index].doc.path.as_deref() {
+                self.note_recent_file(&crate::tab::canonical_path(path));
+            }
         }
     }
 }
