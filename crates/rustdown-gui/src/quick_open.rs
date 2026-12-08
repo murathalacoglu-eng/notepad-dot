@@ -23,7 +23,7 @@ const SKIPPED_DIRS: [&str; 3] = ["node_modules", "target", "__pycache__"];
 /// Width of the quick open box.
 const WIDTH: f32 = 560.0;
 /// Height of a result row.
-const ROW_HEIGHT: f32 = 26.0;
+const ROW_HEIGHT: f32 = 44.0;
 
 /// What the quick open box asks the app to do.
 #[derive(Debug, PartialEq, Eq)]
@@ -57,8 +57,6 @@ pub(crate) struct QuickOpen {
     query: String,
     /// Index of the highlighted match.
     selected: usize,
-    /// The folder the paths are shown relative to.
-    root: Option<PathBuf>,
     /// Every file to match, open tabs' first.
     files: Vec<Entry>,
     /// Indices into files. Rebuilt only on input or when the scan completes.
@@ -95,7 +93,6 @@ impl QuickOpen {
         let mut dialog = Self {
             query: String::new(),
             selected: 0,
-            root: root.map(Path::to_path_buf),
             files: tab_files
                 .into_iter()
                 .map(|path| Entry::new(path, root))
@@ -120,15 +117,6 @@ impl QuickOpen {
             Err(mpsc::TryRecvError::Empty) => {}
             Err(mpsc::TryRecvError::Disconnected) => self.scan = None,
         }
-    }
-
-    /// `path` as shown: relative to the folder when it is inside it.
-    fn shown_path<'a>(&self, path: &'a Path) -> std::borrow::Cow<'a, str> {
-        self.root
-            .as_deref()
-            .and_then(|root| path.strip_prefix(root).ok())
-            .unwrap_or(path)
-            .to_string_lossy()
     }
 
     fn refresh_results(&mut self) {
@@ -177,7 +165,7 @@ impl QuickOpen {
             .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 72.0))
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.set_width(WIDTH);
+                    ui.set_width(WIDTH.min((ctx.content_rect().width() - 40.0).max(120.0)));
                     // Arrow navigation can move egui focus to a result row.
                     // Restore it before handling text so the first key isn't lost.
                     let input_id = ui.make_persistent_id("quick_open_query");
@@ -228,7 +216,7 @@ impl QuickOpen {
                             for (row, &index) in self.results.iter().enumerate() {
                                 let path = &self.files[index].path;
                                 let selected = row == self.selected;
-                                let response = self.result_row(ui, path, selected);
+                                let response = Self::result_row(ui, path, selected);
                                 if selected && (up || down || edit.changed()) {
                                     response.scroll_to_me(None);
                                 }
@@ -256,12 +244,15 @@ impl QuickOpen {
         }
     }
 
-    /// One match: the file name, then its folder, dimmed.
-    fn result_row(&self, ui: &mut egui::Ui, path: &Path, selected: bool) -> egui::Response {
+    /// One clickable result with the full path below its name.
+    fn result_row(ui: &mut egui::Ui, path: &Path, selected: bool) -> egui::Response {
         let (rect, response) = ui.allocate_exact_size(
             egui::vec2(ui.available_width(), ROW_HEIGHT),
             egui::Sense::click(),
         );
+        if !ui.is_rect_visible(rect) {
+            return response;
+        }
         let visuals = ui.visuals();
         if selected || response.hovered() {
             let fill = if selected {
@@ -271,32 +262,44 @@ impl QuickOpen {
             };
             ui.painter().rect_filled(rect, 4.0, fill);
         }
-        let name = path
-            .file_name()
-            .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-        let shown = self.shown_path(path);
-        let folder = shown
-            .strip_suffix(name.as_str())
-            .unwrap_or_default()
-            .trim_end_matches(['/', '\\']);
+        let name = crate::explorer_fs::folder_display_name(path);
+        let full = if path.is_absolute() {
+            crate::explorer_fs::display_path(path)
+        } else {
+            crate::explorer_fs::display_path(&crate::explorer_fs::normalize_root(path))
+        };
         let font = egui::TextStyle::Body.resolve(ui.style());
         let small = egui::TextStyle::Small.resolve(ui.style());
         let painter = ui.painter();
-        let name_rect = painter.text(
-            rect.left_center() + egui::vec2(8.0, 0.0),
-            egui::Align2::LEFT_CENTER,
-            &name,
-            font,
-            visuals.strong_text_color(),
-        );
-        painter.text(
-            name_rect.right_center() + egui::vec2(10.0, 0.0),
-            egui::Align2::LEFT_CENTER,
-            folder,
-            small,
-            visuals.weak_text_color(),
-        );
-        response
+        let inner = rect.shrink2(egui::vec2(8.0, 3.0));
+        let strong = visuals.strong_text_color();
+        let weak = visuals.weak_text_color();
+        let mut job = egui::text::LayoutJob::simple_singleline(name, font, strong);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(inner.width());
+        let title = painter.layout_job(job);
+        let detail = painter.layout_no_wrap(full.clone(), small.clone(), weak);
+        let top = inner.center().y - (title.size().y + detail.size().y + 1.0) / 2.0;
+        let y = top + title.size().y + 1.0;
+        painter.galley(egui::pos2(inner.left(), top), title, strong);
+        // Keep the distinguishing end of deep paths visible without wrapping.
+        if detail.size().x > inner.width() {
+            let dots = painter.text(
+                egui::pos2(inner.left(), y),
+                egui::Align2::LEFT_TOP,
+                "…",
+                small,
+                weak,
+            );
+            let clip = egui::Rect::from_min_max(dots.right_top(), inner.right_bottom());
+            painter.with_clip_rect(clip).galley(
+                egui::pos2(inner.right() - detail.size().x, y),
+                detail,
+                weak,
+            );
+        } else {
+            painter.galley(egui::pos2(inner.left(), y), detail, weak);
+        }
+        response.on_hover_text(full)
     }
 }
 
@@ -435,6 +438,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn quick_open_places_the_full_path_below_the_name() {
+        let ctx = egui::Context::default();
+        assert!(crate::ui_style::configure_fonts(&ctx).is_ok());
+        crate::ui_style::configure_style(&ctx);
+        let path = std::env::temp_dir().join("Belgeler").join("örnek.md");
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                QuickOpen::result_row(ui, &path, true);
+            });
+        });
+        let name = crate::test_harness::find_text(&output, "örnek.md");
+        let detail =
+            crate::test_harness::find_text(&output, &crate::explorer_fs::display_path(&path));
+        assert!(name.zip(detail).is_some_and(
+            |(name, detail)| name.bottom() <= detail.top() && detail.height() < name.height()
+        ));
+    }
+
+    #[test]
     fn ctrl_p_opens_and_escape_returns_to_the_editor() {
         let ctx = egui::Context::default();
         assert!(crate::ui_style::configure_fonts(&ctx).is_ok());
@@ -474,7 +496,6 @@ mod tests {
             .collect();
         let tab = paths[MAX_FILES - 1].clone();
         let mut dialog = QuickOpen::new(&ctx, None, false, vec![tab.clone()]);
-        dialog.root = Some(root.to_owned());
         dialog.files[0] = Entry::new(tab.clone(), Some(root));
         let (tx, rx) = mpsc::channel();
         dialog.scan = Some(rx);

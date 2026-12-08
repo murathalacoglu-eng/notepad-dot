@@ -52,7 +52,8 @@ fn run(
     writer.flush()?;
     let root = std::env::var_os("SystemRoot").ok_or("SystemRoot")?;
     let mut command = CommandBuilder::new(PathBuf::from(root).join(r"System32\cmd.exe"));
-    command.arg("/D");
+    // Honor the same Command Processor AutoRun settings (including Clink)
+    // as a normal interactive cmd.exe launched by this user.
     command.cwd(dir);
     let mut child = pair.slave.spawn_command(command)?;
     drop(pair.slave);
