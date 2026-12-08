@@ -1,0 +1,68 @@
+name: Package manager test
+
+# Manually verify the Scoop package and the Windows installer.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Published version to test (for example 1.0.1)
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  scoop:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - name: Install with Scoop
+        shell: pwsh
+        run: |
+          Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser -Force
+          Invoke-RestMethod -Uri https://get.scoop.sh -OutFile install-scoop.ps1
+          ./install-scoop.ps1 -RunAsAdmin
+          $env:PATH = "$env:USERPROFILE\scoop\shims;$env:PATH"
+          scoop install "$env:GITHUB_WORKSPACE\bucket\notepaddot.json"
+          $dir = "$env:USERPROFILE\scoop\apps\notepaddot\current"
+          Get-ChildItem $dir | Format-Table Name, Length
+          if (-not (Test-Path "$dir\NotepadDot.exe")) { throw "NotepadDot.exe is missing after the install" }
+          if (-not (Test-Path "$dir\portable.txt")) { throw "portable.txt is missing (settings would not go to data)" }
+          if (-not (Test-Path "$dir\data")) { throw "the persisted data folder is missing" }
+          $v = (Get-Item "$dir\NotepadDot.exe").VersionInfo.ProductVersion
+          Write-Host "installed version: $v"
+          $want = (Get-Content "$env:GITHUB_WORKSPACE\bucket\notepaddot.json" | ConvertFrom-Json).version
+          if ($v -notlike "$want*") { throw "version $v does not match the manifest ($want)" }
+          $out = & "$env:USERPROFILE\scoop\shims\notepaddot.exe" --version 2>&1 | Out-String
+          Write-Host "notepaddot --version: $out"
+          $lnk = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Scoop Apps\Notepad. Markdown.lnk"
+          if (-not (Test-Path $lnk)) { throw "the Start menu shortcut is missing" }
+          scoop uninstall notepaddot
+          if (Test-Path "$dir\NotepadDot.exe") { throw "NotepadDot.exe is still there after the uninstall" }
+
+  installer:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - name: Silent install and uninstall with the setup program
+        shell: pwsh
+        timeout-minutes: 6
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          $setup = Join-Path $env:RUNNER_TEMP "setup.exe"
+          Invoke-WebRequest -Uri "https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v$env:VERSION/NotepadDot-$($env:VERSION)-setup.exe" -OutFile $setup
+          $p = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-" -PassThru
+          if (-not $p.WaitForExit(150000)) { Stop-Process -Id $p.Id -Force; throw "the setup program hangs in silent mode" }
+          Write-Host "setup exit code: $($p.ExitCode)"
+          $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{8DA3FCF4-29F6-4B69-930E-1D9886026B99}_is1"
+          $entry = Get-ItemProperty $key
+          Write-Host "ARP: $($entry.DisplayName) | $($entry.Publisher) | $($entry.DisplayVersion) | $($entry.InstallLocation)"
+          if ($entry.DisplayVersion -ne $env:VERSION) { throw "ARP version $($entry.DisplayVersion) is not $env:VERSION" }
+          $exe = Join-Path $entry.InstallLocation "NotepadDot.exe"
+          if (-not (Test-Path $exe)) { throw "NotepadDot.exe is missing after the install" }
+          $u = Start-Process -FilePath ($entry.UninstallString -replace '"', '') -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES" -PassThru
+          $u.WaitForExit(90000) | Out-Null
+          Start-Sleep 5
+          if (Test-Path $exe) { throw "NotepadDot.exe is still there after the uninstall" }

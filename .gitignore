@@ -1,0 +1,16 @@
+/target
+**/target
+**/*.rs.bk
+.DS_Store
+.pii-blocklist
+rust_out
+# Merge sidecar files created by the app or tests (app id: notepaddot,
+# formerly rustdown)
+**/*.notepaddot-merge*
+**/*.rustdown-merge*
+# Temp files from atomic writes
+**/.notepaddot-tmp-*
+**/.notepaddot-backup-*
+**/.rustdown-tmp-*
+**/.rustdown-backup-*
+/dist
