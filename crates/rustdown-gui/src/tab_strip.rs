@@ -273,6 +273,28 @@ fn tab_button(
         .interact(close_rect, response.id.with("close"), Sense::click())
         .on_hover_text(tr!("Close tab", "Sekmeyi kapat"));
     let response = response.on_hover_text(tab.doc.path_label());
+    crate::menu::context_menu(&response, |ui| {
+        use crate::menu::{self, Mark, Trailing};
+        menu::hide_lead_column(ui);
+        let path = tab.doc.path.as_deref().filter(|path| path.is_file());
+        if menu::menu_row(
+            ui,
+            tr!("Reveal in File Explorer", "Klasörde göster"),
+            Mark::None,
+            &Trailing::Nothing,
+            path.is_some(),
+        )
+        .clicked()
+            && let Some(path) = path
+        {
+            cmds.push(AppCommand::Explorer(
+                crate::explorer::ExplorerCommand::RevealInFileExplorer(crate::tab::canonical_path(
+                    path,
+                )),
+            ));
+            ui.close();
+        }
+    });
 
     if scroll_into_view {
         response.scroll_to_me(None);
@@ -685,6 +707,32 @@ mod tests {
 #[cfg(test)]
 mod draft_tests {
     use super::*;
+    #[test]
+    fn right_clicking_a_background_tab_offers_reveal_without_switching() {
+        let mut app = RustdownApp::default();
+        let mut driver = crate::test_harness::Harness::new();
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        app.open_path(path);
+        app.new_tab();
+        let active = app.tab().id;
+        let output = driver.settle(&mut app);
+        let title = crate::test_harness::find_text(&output, "Cargo.toml");
+        assert!(title.is_some());
+        if let Some(rect) = title {
+            let _ = driver.click_with(&mut app, rect.center(), egui::PointerButton::Secondary);
+        }
+        let output = driver.settle(&mut app);
+        assert!(
+            crate::test_harness::find_text(
+                &output,
+                tr!("Reveal in File Explorer", "Klasörde göster")
+            )
+            .is_some()
+        );
+        assert_eq!(app.tab().id, active);
+        assert!(app.rename_tab.is_none());
+    }
+
     #[test]
     fn double_click_names_an_untitled_tab_without_replacing_existing_files() {
         let mut app = RustdownApp::default();
