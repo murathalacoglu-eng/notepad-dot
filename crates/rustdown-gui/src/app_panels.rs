@@ -108,6 +108,10 @@ impl RustdownApp {
         }
         let mut cmds: Vec<AppCommand> = dropped.into_iter().map(AppCommand::OpenPath).collect();
         cmds.extend(shortcut_cmds);
+        #[cfg(windows)]
+        if self.take_bold_key(ctx) {
+            cmds.push(AppCommand::Format(crate::md_commands::MdCommand::Bold));
+        }
         if formatted_copy {
             cmds.push(AppCommand::CopyFormatted);
         }

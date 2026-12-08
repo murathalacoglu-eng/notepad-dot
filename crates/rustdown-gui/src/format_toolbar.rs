@@ -775,6 +775,29 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn bold_priority_follows_editor_focus_and_custom_bindings() {
+        let ctx = egui::Context::default();
+        let mut app = app_with_text("text");
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            let editor = app.tab().editor_id();
+            ctx.memory_mut(|m| m.request_focus(editor));
+            assert!(app.wants_bold_key(ctx));
+            app.shortcuts.open = true;
+            assert!(!app.wants_bold_key(ctx));
+            app.shortcuts.open = false;
+            ctx.memory_mut(|m| m.request_focus(egui::Id::new("search")));
+            assert!(!app.wants_bold_key(ctx));
+            ctx.memory_mut(|m| m.request_focus(editor));
+            app.shortcuts = crate::shortcuts::Shortcuts::load(
+                &[("Ctrl+B".to_owned(), "Alt+B".to_owned())].into(),
+            );
+            app.shortcuts.sync(ctx);
+            assert!(!app.wants_bold_key(ctx));
+        });
+    }
+
     #[test]
     fn shortcut_runs_format_command() {
         let ctx = egui::Context::default();

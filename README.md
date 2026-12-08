@@ -18,10 +18,12 @@ Türkçe · English · Deutsch · Español · Français · Português · Рус�
 
 ## Using Notepad. · Kullanım
 
+- **Ctrl+B** toggles bold in the focused editor, even when another Windows application has registered the same hotkey. Reassigning Bold disables this priority.
 - **Ctrl + "** opens CMD below the document in its folder. An unsaved tab uses the Explorer folder or your home folder. Press the shortcut again to hide CMD without ending the session. The × button ends it. Open the panel in another folder for a separate session.
 - **Settings → Keyboard shortcuts** lets you search for a command or shortcut. Click a binding and press the new keys. Esc cancels recording. The reset arrow restores one binding. Locked editor shortcuts are shown for reference.
 - **Double-click the title of an untitled tab** and press Enter to name a draft. It is saved under **%TEMP%\NotepadDot\Drafts**. Existing files are never replaced when naming a draft. Windows can clear temporary files, so use Save as for anything you want to keep.
 
+- **Ctrl+B** metin alanında seçili yazıyı kalın yapar veya kalınlığı kaldırır. Başka bir uygulama aynı kısayolu kullanıyorsa düzenleyici önceliklidir. Kalın komutunun kısayolunu değiştirirseniz bu öncelik kalkar.
 - **Ctrl + "** etkin dosyanın klasöründe CMD açar. Adsız sekmede Explorer klasörü veya kullanıcı klasörü kullanılır. Aynı kısayol paneli gizler, × oturumu sonlandırır.
 - **Ayarlar → Klavye kısayolları** ekranında komut adını ya da tuşları arayın. Kısayola tıklayıp yeni tuşlara basın. Esc ile iptal edebilir, sıfırlama okuyla eski atamaya dönebilirsiniz. Kilitli düzenleyici kısayolları bilgi amaçlı gösterilir.
 - **Adsız sekmenin başlık yazısına çift tıklayın**, adını yazıp Enter’a basın. Taslak **%TEMP%\NotepadDot\Drafts** altında otomatik kaydedilir. Windows geçici dosyaları temizleyebileceği için kalıcı belgelerde Farklı kaydet’i kullanın.

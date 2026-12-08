@@ -703,3 +703,125 @@ pub(crate) fn error_box(title: &str, text: &str) {
         )
     };
 }
+
+/// Only needed when a different application owns the system-wide Ctrl+B.
+/// Windows invokes this callback on the installing (window) thread.
+mod bold_key {
+    use super::{GetAsyncKeyState, GetModuleHandleW, HWND, VK_CONTROL, ptr};
+    use std::cell::Cell;
+    use windows_sys::Win32::{
+        Foundation::{ERROR_HOTKEY_ALREADY_REGISTERED, GetLastError},
+        Graphics::Gdi::InvalidateRect,
+        UI::{
+            Input::KeyboardAndMouse::{
+                MOD_CONTROL, RegisterHotKey, UnregisterHotKey, VK_B, VK_LWIN, VK_MENU, VK_RWIN,
+                VK_SHIFT,
+            },
+            WindowsAndMessaging::{
+                CallNextHookEx, GetForegroundWindow, HHOOK, KBDLLHOOKSTRUCT, SetWindowsHookExW,
+                UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYUP,
+            },
+        },
+    };
+
+    thread_local! {
+        static TARGET: Cell<HWND> = const { Cell::new(ptr::null_mut()) };
+        static HELD: Cell<bool> = const { Cell::new(false) };
+        static PENDING: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// A null handle means the normal egui shortcut is sufficient.
+    pub(crate) struct BoldKey(HHOOK);
+
+    impl BoldKey {
+        #[allow(unsafe_code)]
+        pub(crate) fn for_editor(window: isize) -> Self {
+            const PROBE: i32 = 0x4e42;
+            let hwnd = window as HWND;
+            // SAFETY: probe our own live window once per focus gain. Release
+            // any successful registration immediately, before pumping messages.
+            unsafe {
+                if RegisterHotKey(hwnd, PROBE, MOD_CONTROL, u32::from(VK_B)) != 0 {
+                    UnregisterHotKey(hwnd, PROBE);
+                } else if GetLastError() == ERROR_HOTKEY_ALREADY_REGISTERED {
+                    // The callback and module live until process exit.
+                    let hook = SetWindowsHookExW(
+                        WH_KEYBOARD_LL,
+                        Some(key_event),
+                        GetModuleHandleW(ptr::null()),
+                        0,
+                    );
+                    if !hook.is_null() {
+                        TARGET.set(hwnd);
+                    }
+                    return Self(hook);
+                }
+            }
+            Self(ptr::null_mut())
+        }
+
+        pub(crate) fn take_press(&self) -> bool {
+            !self.0.is_null() && PENDING.replace(false)
+        }
+    }
+
+    impl Drop for BoldKey {
+        #[allow(unsafe_code)]
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                TARGET.set(ptr::null_mut());
+                PENDING.set(false);
+                HELD.set(false);
+                // SAFETY: this guard owns the hook on the window thread.
+                unsafe {
+                    UnhookWindowsHookEx(self.0);
+                }
+            }
+        }
+    }
+
+    #[allow(unsafe_code)]
+    fn down(key: u16) -> bool {
+        // SAFETY: query only the current modifier state for a virtual key.
+        unsafe { GetAsyncKeyState(i32::from(key)) < 0 }
+    }
+
+    #[allow(unsafe_code)]
+    unsafe extern "system" fn key_event(code: i32, message: usize, data: isize) -> isize {
+        let hwnd = TARGET.get();
+        // SAFETY: at HC_ACTION (0) Windows supplies a KBDLLHOOKSTRUCT for
+        // this call. Check the foreground window even before egui sees blur.
+        if code == 0
+            && !hwnd.is_null()
+            && data != 0
+            && unsafe {
+                GetForegroundWindow() == hwnd
+                    && (*(data as *const KBDLLHOOKSTRUCT)).vkCode == u32::from(VK_B)
+            }
+        {
+            if (message == WM_KEYUP as usize || message == WM_SYSKEYUP as usize)
+                && HELD.replace(false)
+            {
+                return 1;
+            }
+            if message == WM_KEYDOWN as usize
+                && down(VK_CONTROL)
+                && ![VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN].into_iter().any(down)
+            {
+                if !HELD.replace(true) {
+                    PENDING.set(true);
+                    // SAFETY: wake the foreground window, leaving editing to
+                    // the next frame. A null rectangle invalidates the client.
+                    unsafe {
+                        InvalidateRect(hwnd, ptr::null(), 0);
+                    }
+                }
+                return 1;
+            }
+        }
+        // SAFETY: unchanged callback arguments, first parameter is ignored.
+        unsafe { CallNextHookEx(ptr::null_mut(), code, message, data) }
+    }
+}
+
+pub(crate) use bold_key::BoldKey;

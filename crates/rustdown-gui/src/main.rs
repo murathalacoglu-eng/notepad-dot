@@ -708,6 +708,8 @@ impl eframe::App for RustdownApp {
         if !self.focus_mode {
             title_bar::show_resize_edges(ctx);
         }
+        #[cfg(windows)]
+        self.sync_bold_key(ctx);
         self.track_window_state(ctx);
         self.update_viewport_title(ctx);
         self.flush_window_close(ctx);

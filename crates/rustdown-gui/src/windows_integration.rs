@@ -71,6 +71,8 @@ const UNREGISTERED: &str = concat!(
 /// Windows integration state of the app (a field of [`RustdownApp`]).
 #[derive(Default)]
 pub(crate) struct WindowsState {
+    #[cfg(windows)]
+    bold_key: Option<crate::win_ffi::BoldKey>,
     /// Requests from later launches; `Some` only in the primary instance.
     inbox: Option<Inbox>,
     /// Outcome of the last file-association command, shown until dismissed.
@@ -365,6 +367,41 @@ impl RustdownApp {
             inbox.attach_ui(cc.egui_ctx.clone(), native_window_handle(cc));
         }
         self.windows.inbox = inbox;
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn wants_bold_key(&self, ctx: &egui::Context) -> bool {
+        let key = KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::B);
+        self.format_enabled()
+            && self.rename_tab.is_none()
+            && !self.dialog_open()
+            && !self.show_about
+            && self.legal_text.is_none()
+            && self.windows.notice.is_none()
+            && ctx.input(|i| i.focused)
+            && ctx.memory(|m| m.has_focus(self.tab().editor_id()))
+            && crate::shortcuts::mapped(ctx, key) == key
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn sync_bold_key(&mut self, ctx: &egui::Context) {
+        let hwnd = self.windows.hwnd;
+        if hwnd != 0 && self.wants_bold_key(ctx) {
+            self.windows
+                .bold_key
+                .get_or_insert_with(|| crate::win_ffi::BoldKey::for_editor(hwnd));
+        } else {
+            self.windows.bold_key = None;
+        }
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn take_bold_key(&self, ctx: &egui::Context) -> bool {
+        self.windows
+            .bold_key
+            .as_ref()
+            .is_some_and(crate::win_ffi::BoldKey::take_press)
+            && self.wants_bold_key(ctx)
     }
 
     /// Once per frame: open files sent by later launches and show the
