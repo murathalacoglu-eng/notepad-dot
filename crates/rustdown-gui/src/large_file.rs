@@ -12,6 +12,13 @@ use eframe::egui;
 pub(crate) const THRESHOLD: u64 = 8 * 1024 * 1024;
 const PAGE: u64 = 32 * 1024;
 
+pub(crate) fn save_as_notice() -> &'static str {
+    tr!(
+        "File grew too large. Use Save as to keep your edits.",
+        "Dosya büyüdü. Değişikliklerinizi Farklı kaydet ile koruyun."
+    )
+}
+
 struct Chunk {
     number: u64,
     len: u64,
@@ -207,6 +214,32 @@ mod tests {
     }
 
     #[test]
+    fn external_growth_does_not_overwrite_local_edits_or_the_file() -> io::Result<()> {
+        let dir = test_temp_dir("grown-log");
+        let path = dir.join("log.txt");
+        std::fs::write(&path, "start")?;
+        let mut clean = crate::tab::Tab::from_path(path.clone())?;
+        let mut dirty = crate::tab::Tab::from_path(path.clone())?;
+        dirty.doc.text = std::sync::Arc::new("my edits".to_owned());
+        dirty.note_text_changed(false);
+        File::create(&path)?.set_len(THRESHOLD)?;
+        assert!(!dirty.save_doc(false));
+        assert_eq!(dirty.doc.text.as_str(), "my edits");
+        assert_eq!(std::fs::metadata(&path)?.len(), THRESHOLD);
+        let now = std::time::Instant::now();
+        clean.schedule_disk_reload(now - std::time::Duration::from_secs(1));
+        let ctx = egui::Context::default();
+        while clean.reader.is_none() && now.elapsed().as_secs() < 10 {
+            clean.tick_disk_sync(&ctx);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(clean.reader.is_some());
+        assert!(clean.doc.text.is_empty());
+        drop(clean);
+        std::fs::remove_dir_all(dir)
+    }
+
+    #[test]
     fn gigabyte_file_opens_without_loading_or_overwriting_the_document() -> io::Result<()> {
         let dir = test_temp_dir("gigabyte");
         let path = dir.join("test.log");
@@ -229,6 +262,34 @@ mod tests {
         assert!(!app.tab_mut().save_doc(false));
         assert!(!app.tab().doc.dirty);
         assert_eq!(std::fs::metadata(&path)?.len(), size);
+        // Let the real viewer open the page on a worker and paint the first frame.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        assert!(crate::ui_style::configure_fonts(&ctx).is_ok());
+        loop {
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(crate::test_harness::SCREEN),
+                    ..Default::default()
+                },
+                |ctx| app.show_content_panels(ctx),
+            );
+            if app
+                .tab()
+                .reader
+                .as_ref()
+                .is_some_and(|r| r.current.is_some())
+            {
+                assert!(
+                    crate::test_harness::find_text(&output, &"a".repeat(PAGE as usize)).is_some()
+                );
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "reader did not paint the first page"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         assert_eq!(read_chunk(&path, 0)?.text.len(), PAGE as usize);
         assert!(
             read_chunk(&path, size / 2 / PAGE)?

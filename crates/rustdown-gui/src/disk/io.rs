@@ -89,18 +89,29 @@ pub fn disk_revision(path: &Path) -> io::Result<DiskRevision> {
 }
 
 pub fn read_stable_utf8(path: &Path) -> io::Result<(String, DiskRevision)> {
+    read_for_editor(path, 0)
+}
+
+/// Bound every attempt, even if a log is growing as we read it. An existing
+/// editable buffer may itself have crossed the threshold after a local save.
+pub(crate) fn read_for_editor(path: &Path, base_len: usize) -> io::Result<(String, DiskRevision)> {
+    use std::io::Read as _;
+    let limit = (crate::large_file::THRESHOLD - 1).max(base_len as u64);
     let mut last_err = None;
     for _ in 0..STABLE_READ_RETRIES {
         let before = disk_revision(path)?;
 
-        let text = match fs::read_to_string(path) {
-            Ok(text) => text,
-            Err(err) => {
-                last_err = Some(err);
-                std::thread::sleep(STABLE_READ_RETRY_SLEEP);
-                continue;
-            }
-        };
+        if before.len > limit {
+            return Err(io::ErrorKind::FileTooLarge.into());
+        }
+        let mut text = String::with_capacity(before.len as usize);
+        if let Err(err) = fs::File::open(path)
+            .and_then(|file| file.take(before.len + 1).read_to_string(&mut text))
+        {
+            last_err = Some(err);
+            std::thread::sleep(STABLE_READ_RETRY_SLEEP);
+            continue;
+        }
 
         let after = match disk_revision(path) {
             Ok(rev) => rev,
@@ -111,7 +122,7 @@ pub fn read_stable_utf8(path: &Path) -> io::Result<(String, DiskRevision)> {
             }
         };
 
-        if before == after {
+        if before == after && text.len() as u64 == after.len {
             return Ok((text, after));
         }
 

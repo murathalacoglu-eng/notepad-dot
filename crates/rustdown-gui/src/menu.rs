@@ -1791,6 +1791,23 @@ mod tests {
     }
 
     #[test]
+    fn view_menu_can_hide_the_drafts_tab() {
+        let mut ui = Harness::new();
+        let mut app = app_with_text("text");
+        let output = open_popup(&mut ui, &mut app, Opener::Title("Görünüm"));
+        let _ = ui.hover(&mut app, text_box(&output, "Sol panel sekmeleri").center());
+        let output = ui.settle(&mut app);
+        for label in ["Klasörler", "Son dosyalar", "Taslaklar"] {
+            assert!(text_box(&output, label).is_positive());
+        }
+        let _ = ui.click(&mut app, text_box(&output, "Taslaklar").center());
+        assert_eq!(
+            app.explorer_preferences().hidden_tabs,
+            [crate::explorer::SidebarPage::Drafts]
+        );
+    }
+
+    #[test]
     fn zoom_submenu_arrow_is_painted_not_a_missing_glyph() {
         let mut ui = Harness::new();
         let mut app = app_with_text("text");

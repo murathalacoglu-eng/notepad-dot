@@ -136,15 +136,12 @@ impl Tab {
     /// bound to that path (saved on first Save).
     pub(crate) fn from_path(path: PathBuf) -> io::Result<Self> {
         let mut tab = Self::default();
-        if let Ok(rev) = disk_revision(&path)
-            && rev.len >= crate::large_file::THRESHOLD
-        {
-            tab.doc.path = Some(path);
-            tab.reader = Some(crate::large_file::Reader::new(rev.len));
-            return Ok(tab);
-        }
         match read_stable_utf8(&path) {
             Ok((text, disk_rev)) => tab.load_document(path, text, Some(disk_rev)),
+            Err(err) if err.kind() == io::ErrorKind::FileTooLarge => {
+                tab.reader = Some(crate::large_file::Reader::new(disk_revision(&path)?.len));
+                tab.doc.path = Some(path);
+            }
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
                 tab.load_document(path, String::new(), None);
             }
@@ -416,7 +413,11 @@ impl Tab {
         let saving_to_current_path = self.doc.path.as_deref() == Some(path.as_path());
 
         if !self.disk.awaits_answer() && saving_to_current_path {
-            match read_stable_utf8(&path) {
+            match crate::disk::io::read_for_editor(&path, self.doc.base_text.len()) {
+                Err(err) if err.kind() == io::ErrorKind::FileTooLarge => {
+                    self.error = Some(crate::large_file::save_as_notice().to_owned());
+                    return false;
+                }
                 Ok((disk_text, disk_rev)) => self.incorporate_disk_text(disk_text, disk_rev),
                 Err(err) if err.kind() == io::ErrorKind::NotFound => {}
                 Err(err) => {

@@ -10,7 +10,7 @@ use std::time::Instant;
 use eframe::egui;
 use notify::{Event, RecursiveMode, Watcher};
 
-use crate::disk::io::{DiskRevision, disk_revision, read_stable_utf8};
+use crate::disk::io::{DiskRevision, disk_revision, read_for_editor};
 use crate::disk::sync::{DiskChangeChoice, DiskReadMessage, DiskReloadOutcome, PendingDiskChange};
 use crate::document::DocumentStats;
 use crate::line_ending::EndOfLine;
@@ -210,7 +210,7 @@ impl Tab {
         }
         self.drain_disk_read_results();
 
-        if self.disk.awaits_answer() {
+        if self.reader.is_some() || self.disk.awaits_answer() {
             return;
         }
 
@@ -285,6 +285,7 @@ impl Tab {
 
         let edit_seq = self.doc.edit_seq;
         let dirty = self.doc.dirty;
+        let base_len = self.doc.base_text.len();
 
         self.disk.reload_nonce = self.disk.reload_nonce.wrapping_add(1);
         let nonce = self.disk.reload_nonce;
@@ -292,7 +293,7 @@ impl Tab {
         self.disk.reload_in_flight = true;
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let outcome = read_stable_utf8(&path).map(|(disk_text, disk_rev)| {
+            let outcome = read_for_editor(&path, base_len).map(|(disk_text, disk_rev)| {
                 if dirty {
                     DiskReloadOutcome::Changed {
                         disk_text,
@@ -346,6 +347,16 @@ impl Tab {
                             disk_text,
                             disk_rev,
                         }) => self.note_disk_change(disk_text, disk_rev),
+                        Err(err) if err.kind() == std::io::ErrorKind::FileTooLarge => {
+                            if self.doc.dirty {
+                                self.error = Some(crate::large_file::save_as_notice().to_owned());
+                            } else if let Ok(rev) = disk_revision(&msg.path) {
+                                self.reset_disk_sync_state();
+                                self.load_document(msg.path, String::new(), Some(rev));
+                                self.reader = Some(crate::large_file::Reader::new(rev.len));
+                                return;
+                            }
+                        }
                         Err(err) => {
                             self.error = Some(tr_format!(
                                 [err],
