@@ -1198,4 +1198,76 @@ mod editor_tests {
         assert!(app.tabs.iter().all(|tab| !tab.doc.dirty));
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn multicursor_edits_are_shared_undoable_and_leave_crlf_intact() {
+        let ctx = ctx_with_fonts();
+        let initial = "şimdi 🌍\r\nşimdi 2\r\nşimdi 3";
+        let mut app = app_with_text(initial);
+        app.mode = crate::Mode::Raw;
+        focused_with_selection(&ctx, &mut app, 0..5);
+        let input = |app: &mut RustdownApp, event| {
+            let mut raw = crate::diagnostics::diagnostics_raw_input();
+            raw.events = vec![event];
+            let _ = ctx.run(raw, |ctx| {
+                app.handle_keyboard_shortcuts(ctx);
+                egui::CentralPanel::default().show(ctx, |ui| app.show_editor(ui));
+            });
+        };
+        input(&mut app, key_event(Key::F2, Modifiers::COMMAND));
+        assert!(app.tab().multi.active());
+        input(&mut app, egui::Event::Text("önce".to_owned()));
+        assert_eq!(text(&app), "önce 🌍\r\nönce 2\r\nönce 3");
+        input(&mut app, key_event(Key::Z, Modifiers::COMMAND));
+        assert_eq!(text(&app), initial);
+        assert!(!app.tab().multi.active());
+        focused_with_selection(&ctx, &mut app, 0..initial.chars().count());
+        input(
+            &mut app,
+            key_event(Key::I, Modifiers::ALT.plus(Modifiers::SHIFT)),
+        );
+        input(&mut app, egui::Event::Paste("ğ".to_owned()));
+        assert_eq!(text(&app), "şimdi 🌍ğ\r\nşimdi 2ğ\r\nşimdi 3ğ");
+        input(&mut app, key_event(Key::Backspace, Modifiers::NONE));
+        assert_eq!(text(&app), initial);
+        input(&mut app, key_event(Key::Escape, Modifiers::NONE));
+        assert!(!app.tab().multi.active());
+    }
+
+    #[test]
+    fn alt_click_adds_an_insertion_point_and_plain_click_clears_it() {
+        let ctx = ctx_with_fonts();
+        let mut app = app_with_text("one\ntwo\nthree");
+        app.mode = crate::Mode::Raw;
+        focused_with_selection(&ctx, &mut app, 0..0);
+        let output = editor_frame(&ctx, &mut app);
+        let rect = crate::test_harness::find_text(&output, "one\ntwo\nthree")
+            .unwrap_or(egui::Rect::NOTHING);
+        assert!(rect.is_positive());
+        let click = |app: &mut RustdownApp, modifiers| {
+            let pos = rect.left_center() + egui::vec2(1.0, 0.0);
+            for pressed in [true, false] {
+                let mut raw = crate::diagnostics::diagnostics_raw_input();
+                raw.modifiers = modifiers;
+                raw.events = vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers,
+                    },
+                ];
+                let _ = editor_frame_with(&ctx, app, raw);
+            }
+        };
+        click(&mut app, Modifiers::ALT);
+        assert!(app.tab().multi.active());
+        let mut raw = crate::diagnostics::diagnostics_raw_input();
+        raw.events = vec![egui::Event::Text("!".to_owned())];
+        let _ = editor_frame_with(&ctx, &mut app, raw);
+        assert_eq!(text(&app), "!one\n!two\nthree");
+        click(&mut app, Modifiers::NONE);
+        assert!(!app.tab().multi.active());
+    }
 }

@@ -271,7 +271,7 @@ impl Multi {
                 };
                 events.push(action);
                 false
-            })
+            });
         });
         let initial = Arc::downgrade(text);
         for event in events {
