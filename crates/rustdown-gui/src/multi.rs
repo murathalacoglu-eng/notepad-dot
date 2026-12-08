@@ -174,9 +174,8 @@ impl Multi {
         ranges.sort_unstable_by_key(|(r, _)| (r.start, r.end));
         // Union overlapping selections before applying a simultaneous edit.
         ranges.dedup_by(|(next, _), (prev, _)| {
-            if next.start < prev.end
-                || (next.start == prev.end && (prev.start == prev.end || next.start == next.end))
-            {
+            let has_caret = Range::is_empty(prev) || Range::is_empty(next);
+            if next.start < prev.end || (next.start == prev.end && has_caret) {
                 prev.end = prev.end.max(next.end);
                 true
             } else {
