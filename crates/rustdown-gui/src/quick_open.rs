@@ -451,9 +451,15 @@ mod tests {
         let name = crate::test_harness::find_text(&output, "örnek.md");
         let detail =
             crate::test_harness::find_text(&output, &crate::explorer_fs::display_path(&path));
-        assert!(name.zip(detail).is_some_and(
-            |(name, detail)| name.bottom() <= detail.top() && detail.height() < name.height()
-        ));
+        let (name, detail) = name.zip(detail).unwrap_or_else(|| unreachable!());
+        assert!(
+            name.bottom() <= detail.top(),
+            "{name:?} overlaps {detail:?}"
+        );
+        assert!(
+            detail.height() < name.height(),
+            "{detail:?} should be smaller than {name:?}"
+        );
     }
 
     #[test]

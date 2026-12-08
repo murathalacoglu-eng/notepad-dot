@@ -26,6 +26,7 @@ Türkçe · English · Deutsch · Español · Français · Português · Рус�
 - **Settings → Keyboard shortcuts** lets you search for a command or shortcut. Click a binding and press the new keys. Esc cancels recording. The reset arrow restores one binding. Locked editor shortcuts are shown for reference.
 - **Double-click the title of an untitled tab** and press Enter to name a draft. It is saved under **%TEMP%\NotepadDot\Drafts**. Existing files are never replaced when naming a draft. Windows can clear temporary files, so use Save as for anything you want to keep.
 
+- **Alt+Z** satır kaydırmayı açar veya kapatır. Kısayolu Ayarlar → Klavye kısayolları bölümünden değiştirebilirsiniz.
 - **Ctrl+P** sonuçlarında dosya adının altında küçük yazıyla dosya yolu gösterilir. Uzun bir yolun tamamını görmek için üzerine gelin.
 - Dosya sekmesine veya **Son dosyalar** listesindeki bir dosyaya sağ tıklayıp **Klasörde göster** seçeneğiyle dosyayı Windows Gezgini’nde seçili açabilirsiniz.
 - Soldaki **Klasörler** ve **Son dosyalar** sekmelerine tıklayarak panelleri açıp kapatabilirsiniz. Paneli açık tutmak için iğneye tıklayın. Son dosyalarda açtığınız veya kaydettiğiniz son 50 dosya en yeniden eskiye sıralanır. Listeyi temizlemek dosyaları silmez.
@@ -86,6 +87,7 @@ Save as PDF and Mermaid diagrams use Microsoft Edge or, if it is absent, Google 
 |-|-|-|-|
 | Ctrl+N, Ctrl+T | New tab | Ctrl+F | Find |
 | Ctrl+O | Open | Ctrl+H | Replace |
+| Alt+Z | Toggle word wrap | Ctrl+" | Toggle CMD |
 | Ctrl+P | Quick open | F3, Shift+F3 | Find next, previous |
 | Ctrl+S | Save | Ctrl+G | Go to line |
 | Ctrl+Shift+S | Save as | F5 | Insert time and date |

@@ -171,7 +171,7 @@ fn modifier_count(modifiers: Modifiers) -> u8 {
 ///
 /// Ctrl+B / Ctrl+I / Ctrl+K / Ctrl+E / Ctrl+1–6 and Ctrl+Shift+letters are
 /// left free for the formatting group.
-const fn core_shortcuts() -> [(KeyboardShortcut, AppCommand); 30] {
+const fn core_shortcuts() -> [(KeyboardShortcut, AppCommand); 31] {
     let key = KeyboardShortcut::new;
     [
         (key(CMD_SHIFT, Key::S), AppCommand::SaveAs),
@@ -195,6 +195,7 @@ const fn core_shortcuts() -> [(KeyboardShortcut, AppCommand); 30] {
         (key(CMD, Key::T), AppCommand::NewTab),
         (key(CMD, Key::O), AppCommand::OpenDialog),
         (key(CMD, Key::P), AppCommand::QuickOpen),
+        (key(Modifiers::ALT, Key::Z), AppCommand::ToggleWordWrap),
         (key(Modifiers::NONE, Key::F11), AppCommand::ToggleFocusMode),
         (key(CMD, Key::S), AppCommand::Save),
         (key(CMD, Key::W), AppCommand::CloseActiveTab),
@@ -426,6 +427,7 @@ mod tests {
         let shortcut = |modifiers, key| Some(KeyboardShortcut::new(modifiers, key));
         for (cmd, expected) in [
             (AppCommand::Undo, shortcut(CMD, Key::Z)),
+            (AppCommand::ToggleWordWrap, shortcut(Modifiers::ALT, Key::Z)),
             (AppCommand::Redo, shortcut(CMD, Key::Y)),
             (AppCommand::Cut, shortcut(CMD, Key::X)),
             (AppCommand::Copy, shortcut(CMD, Key::C)),
@@ -447,6 +449,21 @@ mod tests {
             (AppCommand::SaveAll, shortcut(CMD_ALT, Key::S)),
         ] {
             assert_eq!(cmd.shortcut(), expected, "{cmd:?}");
+        }
+    }
+
+    #[test]
+    fn alt_z_toggles_wrap_without_editing_the_document() {
+        let mut app = RustdownApp::default();
+        let ctx = egui::Context::default();
+        let before = app.word_wrap;
+        for expected in [!before, before] {
+            let _ = ctx.run(press(Key::Z, Modifiers::ALT), |ctx| {
+                app.handle_keyboard_shortcuts(ctx);
+            });
+            assert_eq!(app.word_wrap, expected);
+            assert_eq!(app.preferences().word_wrap, expected);
+            assert!(app.tab().is_untouched());
         }
     }
 

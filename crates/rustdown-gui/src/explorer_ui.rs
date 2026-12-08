@@ -143,9 +143,6 @@ fn header(
         |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             ui.add_space(ROW_INSET);
-            if icon_button(ui, Icon::Close, tr!("Close folder", "Klasörü kapat")).clicked() {
-                out.push(ExplorerCommand::CloseFolder);
-            }
             pin_button(ui, pinned, out);
             if icon_button(ui, Icon::CollapseAll, tr!("Collapse all", "Tümünü daralt")).clicked()
             {
