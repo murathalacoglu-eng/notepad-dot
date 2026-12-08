@@ -394,7 +394,7 @@ impl RustdownApp {
     }
 
     /// Open a file clicked in the tree.  Markdown always opens; other files
-    /// only if they look like text and are under the size limit, otherwise
+    /// only if they look like text, otherwise
     /// the reason goes to the active tab's error banner.  A row whose file
     /// was deleted since the folder was read refreshes the folder instead
     /// of opening an empty document.

@@ -669,7 +669,7 @@ pub(crate) fn sidebar_tabs(
     let mut clicked = None;
     let font = tree_font(ui);
     let count = count as f32;
-    let height = ((ui.available_height() - 6.0 * (count - 1.0)) / count).max(27.0);
+    let height = ((6.0_f32.mul_add(1.0 - count, ui.available_height())) / count).max(27.0);
     ui.spacing_mut().item_spacing.y = 6.0;
     for page in tabs {
         let title = page.title();

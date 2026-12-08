@@ -17,9 +17,6 @@ use crate::is_markdown_path;
 /// (`.git`, `.vscode`, …) are skipped separately.
 const HEAVY_DIRS: &[&str] = &["node_modules", "target"];
 
-/// Largest non-Markdown file the explorer opens.
-pub(crate) const MAX_TEXT_FILE_BYTES: u64 = 10 * 1024 * 1024;
-
 /// How much of a non-Markdown file is sniffed to decide whether it is text.
 const SNIFF_BYTES: usize = 8 * 1024;
 
@@ -283,9 +280,7 @@ pub(crate) fn looks_like_text(bytes: &[u8]) -> bool {
     }
 }
 
-/// Whether a non-Markdown file may be opened from the explorer: smaller
-/// than [`MAX_TEXT_FILE_BYTES`] and looks like UTF-8 text.  The error is a
-/// user-facing message for the tab's error banner.
+/// Check the prefix only. Large files are routed to the paged reader.
 pub(crate) fn check_text_file(path: &Path) -> Result<(), String> {
     use std::io::Read as _;
 
@@ -299,15 +294,6 @@ pub(crate) fn check_text_file(path: &Path) -> Result<(), String> {
             "{name} açılamadı: {err}"
         )
     };
-    let metadata = fs::metadata(path).map_err(fail)?;
-    if metadata.len() >= MAX_TEXT_FILE_BYTES {
-        return Err(tr_format!(
-            [name],
-            "Can't open {name}: files over {} MB are not opened as text",
-            "{name} açılamadı: {} MB üzerindeki dosyalar metin olarak açılamaz",
-            MAX_TEXT_FILE_BYTES / (1024 * 1024)
-        ));
-    }
     let mut buf = Vec::with_capacity(SNIFF_BYTES);
     fs::File::open(path)
         .and_then(|file| file.take(SNIFF_BYTES as u64).read_to_end(&mut buf))
@@ -579,7 +565,7 @@ mod tests {
     }
 
     #[test]
-    fn check_text_file_rejects_binary_and_large_files() {
+    fn check_text_file_rejects_binary_but_accepts_large_text() {
         let dir = temp_dir("textcheck");
         let text = dir.join("notes.txt");
         let binary = dir.join("image.png");
@@ -587,7 +573,9 @@ mod tests {
         let _ = fs::write(&text, "hello");
         let _ = fs::write(&binary, [0x89, b'P', b'N', b'G', 0, 0, 0]);
         if let Ok(file) = fs::File::create(&large) {
-            let _ = file.set_len(MAX_TEXT_FILE_BYTES);
+            use std::io::Write as _;
+            let _ = (&file).write_all(&vec![b'a'; SNIFF_BYTES]);
+            let _ = file.set_len(crate::large_file::THRESHOLD);
         }
         assert_eq!(check_text_file(&text), Ok(()));
         let err = check_text_file(&binary).err().unwrap_or_default();
@@ -595,8 +583,7 @@ mod tests {
             err.contains("image.png") && err.contains("metin dosyası"),
             "{err}"
         );
-        let err = check_text_file(&large).err().unwrap_or_default();
-        assert!(err.contains("10 MB"), "{err}");
+        assert_eq!(check_text_file(&large), Ok(()));
         assert!(check_text_file(&dir.join("missing.txt")).is_err());
         let _ = fs::remove_dir_all(&dir);
     }

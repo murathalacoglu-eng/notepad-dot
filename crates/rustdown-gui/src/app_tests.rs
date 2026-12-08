@@ -225,8 +225,12 @@ fn document_stats_and_path_helpers() {
         Path::new("later.md"),
     ];
     assert_eq!(
-        markdown_paths(files),
-        vec![PathBuf::from("chapter.markdown"), PathBuf::from("later.md")]
+        dropped_text_paths(files),
+        vec![
+            PathBuf::from("notes.txt"),
+            PathBuf::from("chapter.markdown"),
+            PathBuf::from("later.md")
+        ]
     );
 }
 

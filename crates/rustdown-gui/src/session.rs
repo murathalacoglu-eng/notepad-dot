@@ -163,6 +163,13 @@ fn restore_tab(entry: SessionTab, unsaved: Option<String>) -> Option<Tab> {
     if let Some(text) = unsaved
         && text != *tab.doc.text
     {
+        if tab.reader.is_some() {
+            // Preserve unsaved edits separately if the backing file has grown.
+            let mut recovered = Tab::default();
+            recovered.init_document(None, text, None);
+            recovered.note_text_changed(false);
+            return Some(recovered);
+        }
         let changed_on_disk = entry
             .base_hash
             .is_some_and(|hash| hash != simple_hash(&tab.doc.base_text));

@@ -19,6 +19,7 @@ Türkçe · English · Deutsch · Español · Français · Português · Рус�
 ## Using Notepad. · Kullanım
 
 - **Ctrl+P** shows the full path below each matching file name. Hover over a long path to read it in full.
+- UTF-8 files of 8 MiB or more open in a read-only viewer. Jump with the slider or enter a page number. Only the requested 32 KiB section is read, even for a 1 GiB log. Use Refresh to check for changes. Editing, whole-file search, printing and PDF export are unavailable in this mode.
 - Right-click a saved tab or an entry in **Recent files** and choose **Reveal in File Explorer** to select that file in its folder.
 - **Folder tree**, **Recent files** and **Drafts** are vertical tabs on the left. Choose which tabs to show in **View → Sidebar tabs**. Drafts lists every file in the draft folder, most recently modified first. Click a tab to show or hide its pane. Pin it to keep it open. Recent files keeps the last 50 opened or saved files, newest first. Clearing the list leaves your files on disk.
 - **Ctrl+B** toggles bold in the focused editor. If another application intercepts it, you can reassign Bold in Settings.
@@ -28,6 +29,7 @@ Türkçe · English · Deutsch · Español · Français · Português · Рус�
 
 - **Alt+Z** satır kaydırmayı açar veya kapatır. Kısayolu Ayarlar → Klavye kısayolları bölümünden değiştirebilirsiniz.
 - **Ctrl+P** sonuçlarında dosya adının altında küçük yazıyla dosya yolu gösterilir. Uzun bir yolun tamamını görmek için üzerine gelin.
+- 8 MiB ve üzerindeki UTF-8 dosyalar salt okunur açılır. Kaydırıcıyla veya sayfa numarası girerek istediğiniz bölüme geçin. 1 GiB günlük dosyasında bile yalnızca istenen 32 KiB bölüm okunur. Değişiklikleri görmek için Yenile’ye basın. Bu modda düzenleme, tüm dosyada arama, yazdırma ve PDF aktarımı kapalıdır.
 - Dosya sekmesine veya **Son dosyalar** listesindeki bir dosyaya sağ tıklayıp **Klasörde göster** seçeneğiyle dosyayı Windows Gezgini’nde seçili açabilirsiniz.
 - **Görünüm → Sol panel sekmeleri** menüsünden **Klasörler**, **Son dosyalar** ve **Taslaklar** sekmelerini ayrı ayrı gösterebilir veya gizleyebilirsiniz. Taslaklar, taslak klasöründeki tüm dosyaları son değişiklik tarihine göre sıralar. Soldaki sekmelere tıklayarak panelleri açıp kapatabilirsiniz. Paneli açık tutmak için iğneye tıklayın. Son dosyalarda açtığınız veya kaydettiğiniz son 50 dosya en yeniden eskiye sıralanır. Listeyi temizlemek dosyaları silmez.
 - **Ctrl+B** metin alanında seçili yazıyı kalın yapar veya kalınlığı kaldırır. Başka bir uygulama bu kısayolu yakalarsa Ayarlar menüsünde Kalın komutuna farklı bir kısayol atayabilirsiniz.

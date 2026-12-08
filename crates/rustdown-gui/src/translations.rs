@@ -111,6 +111,7 @@ pub(super) static MESSAGES: &[(&str,[&str;10])] = &[
     ("Italic", ["Kursiv", "Cursiva", "Italique", "Itálico", "Курсив", "斜体", "斜体", "इटैलिक", "ﻞﺋﺎﻣ", "Miring"]),
     ("Keyboard shortcuts", ["Tastenkürzel", "Atajos de teclado", "Raccourcis clavier", "Atalhos de teclado", "Сочетания клавиш", "键盘快捷键", "キーボードショートカット", "कीबोर्ड शॉर्टकट", "ﺢﻴﺗﺎﻔﻤﻟﺍ ﺔﺣﻮﻟ ﺕﺍﺭﺎﺼﺘﺧﺍ", "Pintasan keyboard"]),
     ("Language", ["Sprache", "Idioma", "Langue", "Idioma", "Язык", "语言", "言語", "भाषा", "ﺔﻐﻠﻟﺍ", "Bahasa"]),
+    ("Large file · Read only", ["Große Datei · Schreibgeschützt", "Archivo grande · Solo lectura", "Fichier volumineux · Lecture seule", "Arquivo grande · Somente leitura", "Большой файл · Только чтение", "大文件 · 只读", "大容量ファイル · 読み取り専用", "बड़ी फ़ाइल · केवल पढ़ें", "ﻂﻘﻓ ﺓﺀﺍﺮﻘﻠﻟ · ﺮﻴﺒﻛ ﻒﻠﻣ", "Berkas besar · Hanya baca"]),
     ("Last used mode", ["Letzter Modus", "Último modo usado", "Dernier mode utilisé", "Último modo usado", "Последний режим", "上次使用的模式", "前回のモード", "पिछला मोड", "ﻡﺪﺨﺘﺴﻣ ﻊﺿﻭ ﺮﺧﺁ", "Mode terakhir"]),
     ("License", ["Lizenz", "Licencia", "Licence", "Licença", "Лицензия", "许可证", "ライセンス", "लाइसेंस", "ﺺﻴﺧﺮﺘﻟﺍ", "Lisensi"]),
     ("Light", ["Hell", "Claro", "Clair", "Claro", "Светлая", "浅色", "ライト", "हल्की", "ﺢﺗﺎﻓ", "Terang"]),

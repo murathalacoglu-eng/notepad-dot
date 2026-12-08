@@ -81,10 +81,11 @@ impl RustdownApp {
     /// Bottom status bar (see the module docs).
     pub(crate) fn show_status_bar(&mut self, ctx: &egui::Context) {
         let has_notice = self.tab().error.is_some();
-        if !self.status_bar_visible && !has_notice {
+        let show_stats = self.status_bar_visible && self.tab().reader.is_none();
+        if !show_stats && !has_notice {
             return;
         }
-        let info = self.status_bar_visible.then(|| self.status_info(ctx));
+        let info = show_stats.then(|| self.status_info(ctx));
         let mode = self.mode;
         let large_file_hint = self.large_file_hint();
         let zoom = self.zoom;

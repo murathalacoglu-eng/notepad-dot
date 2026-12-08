@@ -66,6 +66,7 @@ mod format_toolbar;
 mod goto_line;
 mod i18n;
 mod icons;
+mod large_file;
 mod line_ending;
 mod list_continue;
 mod live_format;
@@ -270,10 +271,18 @@ fn is_markdown_path(path: &Path) -> bool {
 }
 
 #[must_use]
-fn markdown_paths<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Vec<PathBuf> {
+fn dropped_text_paths<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Vec<PathBuf> {
     paths
         .into_iter()
-        .filter(|path| is_markdown_path(path))
+        .filter(|path| {
+            is_markdown_path(path)
+                || is_text_path(path)
+                || path.extension().is_some_and(|e| {
+                    ["log", "csv", "json", "xml"]
+                        .iter()
+                        .any(|ext| e.eq_ignore_ascii_case(ext))
+                })
+        })
         .map(Path::to_path_buf)
         .collect()
 }
@@ -674,7 +683,9 @@ impl eframe::App for RustdownApp {
         self.tick_spelling(ctx);
         self.poll_pdf_export(ctx);
         self.handle_keyboard_shortcuts(ctx);
-        self.watch_image_paste(ctx);
+        if self.tab().reader.is_none() {
+            self.watch_image_paste(ctx);
+        }
 
         // Panel order matters: top panels stack downwards, bottom panels
         // upwards, side panels inwards, then the central panel fills the rest.
@@ -685,7 +696,7 @@ impl eframe::App for RustdownApp {
             self.show_menu_bar(ctx);
             self.show_status_bar(ctx);
         }
-        if self.search.visible {
+        if self.search.visible && self.tab().reader.is_none() {
             self.show_search_bar(ctx);
         }
         if !self.focus_mode {

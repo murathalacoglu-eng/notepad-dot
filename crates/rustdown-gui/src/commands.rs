@@ -235,6 +235,36 @@ pub(crate) const fn editor_handled_shortcuts() -> [(KeyboardShortcut, AppCommand
 }
 
 impl AppCommand {
+    pub(crate) const fn requires_document(&self) -> bool {
+        matches!(
+            self,
+            Self::Save
+                | Self::SaveAs
+                | Self::Print
+                | Self::ExportPdf
+                | Self::Undo
+                | Self::Redo
+                | Self::Cut
+                | Self::Copy
+                | Self::Paste
+                | Self::Delete
+                | Self::SelectAll
+                | Self::InsertTimeDate
+                | Self::Duplicate
+                | Self::Find
+                | Self::FindNext
+                | Self::FindPrevious
+                | Self::Replace
+                | Self::GoToLine
+                | Self::FormatDocument
+                | Self::SetMode(_)
+                | Self::CycleMode
+                | Self::CopyFormatted
+                | Self::PasteImage
+                | Self::Format(_)
+        )
+    }
+
     /// The primary key binding of this command, for display in menus: the
     /// first one in table order (core table first).
     pub(crate) fn shortcut(&self) -> Option<KeyboardShortcut> {
@@ -264,6 +294,9 @@ impl RustdownApp {
 
     /// Run one command against the app / active tab.
     pub(crate) fn execute(&mut self, cmd: AppCommand, ctx: &egui::Context) {
+        if self.tab().reader.is_some() && cmd.requires_document() {
+            return;
+        }
         match cmd {
             #[cfg(windows)]
             AppCommand::ToggleTerminal => self.toggle_terminal(ctx),

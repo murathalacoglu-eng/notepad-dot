@@ -59,6 +59,7 @@ pub(crate) struct PreviewStyleCache {
 pub(crate) struct Tab {
     pub(crate) id: TabId,
     pub(crate) doc: Document,
+    pub(crate) reader: Option<crate::large_file::Reader>,
     /// How this document is shown.  While the tab is active the app's
     /// `mode` is the live value; it is stored back here when another tab
     /// becomes active.
@@ -103,6 +104,7 @@ impl Default for Tab {
         Self {
             id: next_tab_id(),
             doc: Document::default(),
+            reader: None,
             mode: crate::Mode::default(),
             disk: DiskSyncState::default(),
             nav: nav::panel::NavState::default(),
@@ -134,6 +136,13 @@ impl Tab {
     /// bound to that path (saved on first Save).
     pub(crate) fn from_path(path: PathBuf) -> io::Result<Self> {
         let mut tab = Self::default();
+        if let Ok(rev) = disk_revision(&path)
+            && rev.len >= crate::large_file::THRESHOLD
+        {
+            tab.doc.path = Some(path);
+            tab.reader = Some(crate::large_file::Reader::new(rev.len));
+            return Ok(tab);
+        }
         match read_stable_utf8(&path) {
             Ok((text, disk_rev)) => tab.load_document(path, text, Some(disk_rev)),
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
@@ -397,6 +406,9 @@ impl Tab {
     /// Returns `false` when the dialog was cancelled, the write failed, or a
     /// question about the changed file must be answered first.
     pub(crate) fn save_doc(&mut self, save_as: bool) -> bool {
+        if self.reader.is_some() {
+            return false;
+        }
         let Some((path, update_doc_path)) = self.save_path_choice(save_as) else {
             return false;
         };

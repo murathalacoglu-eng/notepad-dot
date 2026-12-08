@@ -5,7 +5,7 @@ use eframe::egui;
 
 use super::{
     AppCommand, CloseChoice, DEBOUNCE, Mode, PANEL_EDGE_PADDING, RustdownApp,
-    SCROLL_WHEEL_MULTIPLIER, markdown_paths,
+    SCROLL_WHEEL_MULTIPLIER, dropped_text_paths,
 };
 use crate::{
     disk::sync::DiskChangeChoice,
@@ -80,7 +80,7 @@ impl RustdownApp {
         }
 
         let dropped = ctx.input(|i| {
-            markdown_paths(
+            dropped_text_paths(
                 i.raw
                     .dropped_files
                     .iter()
@@ -282,6 +282,16 @@ impl RustdownApp {
         let panel_frame = egui::Frame::new()
             .fill(ui_style::content_background(&ctx.style().visuals))
             .inner_margin(PANEL_EDGE_PADDING as i8);
+        let wrap = self.word_wrap;
+        let tab = self.tab_mut();
+        if let (Some(reader), Some(path)) = (&mut tab.reader, tab.doc.path.as_deref()) {
+            egui::CentralPanel::default()
+                .frame(panel_frame)
+                .show(ctx, |ui| {
+                    reader.show(ui, path, tab.id, wrap);
+                });
+            return;
+        }
         let mode = self.mode;
         let opacity = self.content_opacity(ctx);
         // Focus mode shows only the document.

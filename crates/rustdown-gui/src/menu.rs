@@ -438,7 +438,7 @@ impl RustdownApp {
                                 ui.spacing_mut().item_spacing.x = 2.0;
                             }
                             self.menus(ui);
-                            if self.show_format_toolbar {
+                            if self.show_format_toolbar && self.tab().reader.is_none() {
                                 ui.spacing_mut().item_spacing.x = format_toolbar::CONTROL_GAP;
                                 let free = Rangef::new(
                                     ui.cursor().left() + FORMAT_GROUP_MIN_GAP,
@@ -824,6 +824,7 @@ impl RustdownApp {
         enabled: bool,
         cmd: AppCommand,
     ) {
+        let enabled = enabled && !(self.tab().reader.is_some() && cmd.requires_document());
         let trailing = Trailing::shortcut_of(ui.ctx(), &cmd);
         let response = menu_row(ui, label, mark, &trailing, enabled);
         if response.clicked() {

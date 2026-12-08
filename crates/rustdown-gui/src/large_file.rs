@@ -1,0 +1,243 @@
+//! Read-only random access for large UTF-8 files. Never put a page in Document:
+//! the save, session and Markdown pipelines must never mistake it for a whole file.
+use std::{
+    fs::File,
+    io::{self, Read as _, Seek as _, SeekFrom},
+    path::Path,
+    sync::mpsc,
+};
+
+use eframe::egui;
+
+pub(crate) const THRESHOLD: u64 = 8 * 1024 * 1024;
+const PAGE: u64 = 32 * 1024;
+
+struct Chunk {
+    number: u64,
+    len: u64,
+    text: String,
+}
+
+pub(crate) struct Reader {
+    len: u64,
+    target: u64,
+    current: Option<Chunk>,
+    pending: Option<(u64, mpsc::Receiver<io::Result<Chunk>>)>,
+    error: Option<io::Error>,
+}
+
+// Both neighbours make the same choice at a seam. Move back at most three
+// bytes for a UTF-8 scalar, or one for a Windows line break.
+fn boundary(bytes: &[u8], mut at: usize) -> usize {
+    if at == bytes.len() {
+        return at;
+    }
+    if at > 0 && bytes[at] == b'\n' && bytes[at - 1] == b'\r' {
+        return at - 1;
+    }
+    let limit = at.saturating_sub(3);
+    while at > limit && bytes[at] & 0xc0 == 0x80 {
+        at -= 1;
+    }
+    at
+}
+
+fn read_chunk(path: &Path, number: u64) -> io::Result<Chunk> {
+    let mut file = File::open(path)?;
+    let len = file.metadata()?.len();
+    let number = number.min(len.saturating_sub(1) / PAGE);
+    let offset = number * PAGE;
+    let start = offset.saturating_sub(3);
+    let end = offset.saturating_add(PAGE).min(len);
+    let stop = end.saturating_add(1).min(len);
+    file.seek(SeekFrom::Start(start))?;
+    let mut bytes = vec![0; (stop - start) as usize];
+    file.read_exact(&mut bytes)?;
+    let from = boundary(&bytes, (offset - start) as usize);
+    let to = boundary(&bytes, (end - start) as usize);
+    let text = std::str::from_utf8(&bytes[from..to])
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?
+        .to_owned();
+    Ok(Chunk { number, len, text })
+}
+
+impl Reader {
+    pub(crate) const fn new(len: u64) -> Self {
+        Self {
+            len,
+            target: 0,
+            current: None,
+            pending: None,
+            error: None,
+        }
+    }
+
+    fn poll(&mut self, ctx: &egui::Context, path: &Path) {
+        if let Some((requested, rx)) = &self.pending {
+            let result = match rx.try_recv() {
+                Ok(result) => result,
+                Err(mpsc::TryRecvError::Empty) => return,
+                Err(err) => Err(io::Error::other(err)),
+            };
+            if *requested == self.target {
+                match result {
+                    Ok(chunk) => {
+                        self.len = chunk.len;
+                        self.target = chunk.number;
+                        self.current = Some(chunk);
+                    }
+                    Err(err) => self.error = Some(err),
+                }
+            }
+            self.pending = None;
+        }
+        if self.error.is_some()
+            || self
+                .current
+                .as_ref()
+                .is_some_and(|c| c.number == self.target)
+        {
+            return;
+        }
+        let number = self.target;
+        let (tx, rx) = mpsc::channel();
+        let repaint = ctx.clone();
+        let path = path.to_owned();
+        match std::thread::Builder::new().spawn(move || {
+            let _ = tx.send(read_chunk(&path, number));
+            repaint.request_repaint();
+        }) {
+            Ok(_) => self.pending = Some((number, rx)),
+            Err(err) => self.error = Some(err),
+        }
+    }
+
+    pub(crate) fn show(&mut self, ui: &mut egui::Ui, path: &Path, id: u64, wrap: bool) {
+        let pages = self.len.div_ceil(PAGE).max(1);
+        let mut page = self.target + 1;
+        ui.horizontal_wrapped(|ui| {
+            ui.strong(tr!("Large file · Read only", "Büyük dosya · Salt okunur"));
+            ui.weak(format!("{:.1} MiB", self.len as f64 / 1_048_576.0));
+            if ui.add_enabled(page > 1, egui::Button::new("|<")).clicked() {
+                page = 1;
+            }
+            if ui.add_enabled(page > 1, egui::Button::new("<")).clicked() {
+                page -= 1;
+            }
+            ui.add(egui::Slider::new(&mut page, 1..=pages).integer());
+            ui.label(format!("/ {pages}"));
+            if ui
+                .add_enabled(page < pages, egui::Button::new(">"))
+                .clicked()
+            {
+                page += 1;
+            }
+            if ui
+                .add_enabled(page < pages, egui::Button::new(">|"))
+                .clicked()
+            {
+                page = pages;
+            }
+            if ui.button(tr!("Refresh", "Yenile")).clicked() {
+                self.current = None;
+                self.error = None;
+            }
+        });
+        if page != self.target + 1 {
+            self.target = page - 1;
+            self.error = None;
+        }
+        self.poll(ui.ctx(), path);
+        ui.separator();
+        if let Some(err) = &self.error {
+            ui.colored_label(ui.visuals().error_fg_color, err.to_string());
+        } else if let Some(chunk) = &self.current
+            && chunk.number == self.target
+        {
+            let area = if wrap {
+                egui::ScrollArea::vertical()
+            } else {
+                egui::ScrollArea::both()
+            };
+            area.id_salt(("large_file", id, chunk.number))
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    let mode = if wrap {
+                        egui::TextWrapMode::Wrap
+                    } else {
+                        egui::TextWrapMode::Extend
+                    };
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(&chunk.text).monospace())
+                            .wrap_mode(mode)
+                            .selectable(true),
+                    );
+                });
+        } else {
+            ui.spinner();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{RustdownApp, commands::AppCommand, explorer_fs::test_temp_dir};
+    use std::io::Write as _;
+
+    #[test]
+    fn seams_keep_utf8_and_windows_line_breaks_intact() -> io::Result<()> {
+        let dir = test_temp_dir("page-seams");
+        let path = dir.join("utf8.txt");
+        for (tail, width) in [
+            ("📝son", 1),
+            ("📝son", 2),
+            ("📝son", 3),
+            ("ğü", 1),
+            ("\r\nson", 1),
+        ] {
+            let original = "x".repeat(PAGE as usize - width) + tail;
+            std::fs::write(&path, &original)?;
+            let left = read_chunk(&path, 0)?;
+            let right = read_chunk(&path, 1)?;
+            assert_eq!(right.text, tail);
+            assert_eq!(left.text + &right.text, original);
+        }
+        std::fs::remove_dir_all(dir)
+    }
+
+    #[test]
+    fn gigabyte_file_opens_without_loading_or_overwriting_the_document() -> io::Result<()> {
+        let dir = test_temp_dir("gigabyte");
+        let path = dir.join("test.log");
+        let size = 1_u64 << 30;
+        let mut file = File::create(&path)?;
+        file.write_all(&vec![b'a'; PAGE as usize])?;
+        file.seek(SeekFrom::Start(size / 2))?;
+        file.write_all(b"middle")?;
+        file.seek(SeekFrom::Start(size - 3))?;
+        file.write_all(b"end")?;
+        drop(file);
+        let mut app = RustdownApp::default();
+        app.open_from_explorer(path.clone());
+        assert!(app.tab().reader.is_some());
+        assert!(app.tab().doc.text.is_empty());
+        let ctx = egui::Context::default();
+        app.tick_disk_sync(&ctx);
+        app.execute(AppCommand::Duplicate, &ctx);
+        app.execute(AppCommand::Save, &ctx);
+        assert!(!app.tab_mut().save_doc(false));
+        assert!(!app.tab().doc.dirty);
+        assert_eq!(std::fs::metadata(&path)?.len(), size);
+        assert_eq!(read_chunk(&path, 0)?.text.len(), PAGE as usize);
+        assert!(
+            read_chunk(&path, size / 2 / PAGE)?
+                .text
+                .starts_with("middle")
+        );
+        assert!(read_chunk(&path, u64::MAX)?.text.ends_with("end"));
+        std::fs::write(&path, "short")?;
+        assert_eq!(read_chunk(&path, 200)?.text, "short");
+        std::fs::remove_dir_all(dir)
+    }
+}
