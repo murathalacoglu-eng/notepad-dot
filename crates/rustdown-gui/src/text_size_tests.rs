@@ -170,7 +170,7 @@ fn galleys(output: &egui::FullOutput) -> Vec<Arc<egui::Galley>> {
 
 /// Font of `needle` in the first painted galley whose whole text is
 /// `text`.
-fn font_in(output: &egui::FullOutput, text: &str, needle: &str) -> egui::FontId {
+pub(crate) fn font_in(output: &egui::FullOutput, text: &str, needle: &str) -> egui::FontId {
     let galley = galleys(output)
         .into_iter()
         .find(|galley| galley.text() == text);

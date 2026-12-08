@@ -456,10 +456,11 @@ mod tests {
             name.bottom() <= detail.top(),
             "{name:?} overlaps {detail:?}"
         );
-        assert!(
-            detail.height() < name.height(),
-            "{detail:?} should be smaller than {name:?}"
-        );
+        // Different glyphs can have the same ink height at different sizes.
+        let full = crate::explorer_fs::display_path(&path);
+        let name_font = crate::text_size_tests::font_in(&output, "örnek.md", "örnek.md");
+        let path_font = crate::text_size_tests::font_in(&output, &full, "örnek.md");
+        assert!(path_font.size < name_font.size);
     }
 
     #[test]
