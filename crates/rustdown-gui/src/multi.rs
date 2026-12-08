@@ -175,7 +175,7 @@ impl Multi {
         // Union overlapping selections before applying a simultaneous edit.
         ranges.dedup_by(|(next, _), (prev, _)| {
             if next.start < prev.end
-                || (next.start == prev.end && (prev.is_empty() || next.is_empty()))
+                || (next.start == prev.end && (prev.start == prev.end || next.start == next.end))
             {
                 prev.end = prev.end.max(next.end);
                 true

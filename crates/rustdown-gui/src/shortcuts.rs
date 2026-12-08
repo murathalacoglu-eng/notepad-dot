@@ -182,7 +182,7 @@ impl Shortcuts {
             .map(|&(a, b)| {
                 let mut base = encode(a);
                 if base == "Ctrl+Shift+L" {
-                    base = "select_occurrences_alt".to_owned();
+                    "select_occurrences_alt".clone_into(&mut base);
                 }
                 (base, encode(b))
             })
