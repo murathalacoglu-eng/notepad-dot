@@ -173,7 +173,7 @@ fn modifier_count(modifiers: Modifiers) -> u8 {
 ///
 /// Ctrl+B / Ctrl+I / Ctrl+K / Ctrl+E / Ctrl+1–6 and Ctrl+Shift+letters are
 /// left free for the formatting group.
-const fn core_shortcuts() -> [(KeyboardShortcut, AppCommand); 33] {
+const fn core_shortcuts() -> [(KeyboardShortcut, AppCommand); 34] {
     let key = KeyboardShortcut::new;
     [
         (key(CMD_SHIFT, Key::S), AppCommand::SaveAs),
@@ -207,6 +207,7 @@ const fn core_shortcuts() -> [(KeyboardShortcut, AppCommand); 33] {
         (key(CMD, Key::F), AppCommand::Find),
         (key(CMD, Key::D), AppCommand::Duplicate),
         (key(CMD, Key::F2), AppCommand::SelectOccurrences),
+        (key(CMD_SHIFT, Key::L), AppCommand::SelectOccurrences),
         (
             key(Modifiers::ALT.plus(Modifiers::SHIFT), Key::I),
             AppCommand::LineCursors,

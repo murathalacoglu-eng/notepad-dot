@@ -45,7 +45,10 @@ pub(crate) fn format_shortcuts() -> Vec<(KeyboardShortcut, AppCommand)> {
         (key(CMD_SHIFT, Key::P), format(MdCommand::Paragraph)),
         (key(CMD_SHIFT, Key::U), format(MdCommand::BulletList)),
         (key(CMD_SHIFT, Key::O), format(MdCommand::NumberedList)),
-        (key(CMD_SHIFT, Key::L), format(MdCommand::TaskList)),
+        (
+            key(Modifiers::ALT.plus(Modifiers::SHIFT), Key::L),
+            format(MdCommand::TaskList),
+        ),
         (key(CMD_SHIFT, Key::Q), format(MdCommand::Blockquote)),
         (key(CMD_SHIFT, Key::K), format(MdCommand::CodeBlock)),
         (key(CMD_SHIFT, Key::H), format(MdCommand::HorizontalRule)),
@@ -808,7 +811,7 @@ mod tests {
         });
         assert_eq!(app.tab().doc.text.as_str(), "## x");
         let _ = ctx.run(
-            key_event(Key::L, Modifiers::COMMAND | Modifiers::SHIFT),
+            key_event(Key::L, Modifiers::ALT | Modifiers::SHIFT),
             |ctx| {
                 app.handle_keyboard_shortcuts(ctx);
             },

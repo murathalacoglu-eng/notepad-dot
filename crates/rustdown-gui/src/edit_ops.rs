@@ -1236,6 +1236,48 @@ mod editor_tests {
     }
 
     #[test]
+    fn both_occurrence_keys_keep_each_anchor_across_direction_changes() {
+        for (key, mods) in [
+            (Key::F2, Modifiers::COMMAND),
+            (Key::L, Modifiers::COMMAND.plus(Modifiers::SHIFT)),
+        ] {
+            let ctx = ctx_with_fonts();
+            let initial = "MAVİe\u{301}!\r\nMAVİe\u{301}!\r\nMAVİe\u{301}!";
+            let mut app = app_with_text(initial);
+            app.mode = crate::Mode::Raw;
+            focused_with_selection(&ctx, &mut app, 0..4);
+            let input = |app: &mut RustdownApp, event| {
+                let mut raw = crate::diagnostics::diagnostics_raw_input();
+                raw.events = vec![event];
+                let _ = ctx.run(raw, |ctx| {
+                    app.handle_keyboard_shortcuts(ctx);
+                    egui::CentralPanel::default().show(ctx, |ui| app.show_editor(ui));
+                });
+                assert!(app.tab().multi.active());
+            };
+            input(&mut app, key_event(key, mods));
+            input(&mut app, key_event(Key::ArrowRight, Modifiers::NONE));
+            for direction in [
+                Key::ArrowLeft,
+                Key::ArrowLeft,
+                Key::ArrowRight,
+                Key::ArrowRight,
+                Key::ArrowRight,
+            ] {
+                input(&mut app, key_event(direction, Modifiers::SHIFT));
+            }
+            assert_eq!(text(&app), initial);
+            input(&mut app, egui::Event::Text("X".to_owned()));
+            assert_eq!(text(&app), "MAVİX!\r\nMAVİX!\r\nMAVİX!");
+            input(&mut app, key_event(Key::ArrowLeft, Modifiers::SHIFT));
+            input(&mut app, key_event(Key::ArrowLeft, Modifiers::SHIFT));
+            input(&mut app, key_event(Key::ArrowRight, Modifiers::SHIFT));
+            input(&mut app, egui::Event::Text("Y".to_owned()));
+            assert_eq!(text(&app), "MAVİY!\r\nMAVİY!\r\nMAVİY!");
+        }
+    }
+
+    #[test]
     fn alt_click_adds_an_insertion_point_and_plain_click_clears_it() {
         let ctx = ctx_with_fonts();
         let mut app = app_with_text("one\ntwo\nthree");

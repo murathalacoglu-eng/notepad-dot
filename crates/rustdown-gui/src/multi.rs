@@ -13,6 +13,7 @@ use std::{
     sync::{Arc, Weak},
     time::Duration,
 };
+use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Default)]
 pub(crate) struct Multi {
@@ -75,7 +76,64 @@ enum Input {
     Delete,
     Copy,
     Cut,
+    Move(Key, egui::Modifiers),
     Exit,
+}
+
+// Keep a fixed anchor per selection, including when the moving end crosses it.
+fn advance(text: &str, at: usize, key: Key, ctrl: bool) -> usize {
+    let left = &text[..at];
+    let right = &text[at..];
+    let start = || left.rfind('\n').map_or(0, |i| i + 1);
+    let end = || {
+        right.find('\n').map_or(text.len(), |i| {
+            at + i - usize::from(right[..i].ends_with('\r'))
+        })
+    };
+    match key {
+        Key::Home if ctrl => 0,
+        Key::End if ctrl => text.len(),
+        Key::Home => start(),
+        Key::End => end(),
+        Key::ArrowUp | Key::ArrowDown => {
+            let line = start();
+            let target = if key == Key::ArrowUp {
+                if line == 0 {
+                    return 0;
+                }
+                text[..line - 1].rfind('\n').map_or(0, |i| i + 1)
+            } else {
+                let Some(n) = right.find('\n') else {
+                    return text.len();
+                };
+                at + n + 1
+            };
+            let row = text[target..]
+                .split('\n')
+                .next()
+                .unwrap_or_default()
+                .trim_end_matches('\r');
+            let col = text[line..at].graphemes(true).count();
+            target
+                + row
+                    .grapheme_indices(true)
+                    .nth(col)
+                    .map_or(row.len(), |(i, _)| i)
+        }
+        Key::ArrowLeft if ctrl => left
+            .split_word_bound_indices()
+            .rev()
+            .find(|(_, part)| !part.trim().is_empty())
+            .map_or(0, |(i, _)| i),
+        Key::ArrowRight if ctrl => {
+            at + right
+                .split_word_bound_indices()
+                .find(|(_, part)| !part.trim().is_empty())
+                .map_or(right.len(), |(i, part)| i + part.len())
+        }
+        Key::ArrowLeft => at - left.graphemes(true).next_back().map_or(0, str::len),
+        _ => at + right.graphemes(true).next().map_or(0, str::len),
+    }
 }
 
 impl Multi {
@@ -88,7 +146,22 @@ impl Multi {
         ctx: &egui::Context,
         id: egui::Id,
         text: &Arc<String>,
-        mut ranges: Vec<Range<usize>>,
+        ranges: Vec<Range<usize>>,
+    ) {
+        self.set_directed(
+            ctx,
+            id,
+            text,
+            ranges.into_iter().map(|r| (r, false)).collect(),
+        );
+    }
+
+    fn set_directed(
+        &mut self,
+        ctx: &egui::Context,
+        id: egui::Id,
+        text: &Arc<String>,
+        mut ranges: Vec<(Range<usize>, bool)>,
     ) {
         *self = Self::default();
         if ranges.len() > MAX_CURSORS {
@@ -98,16 +171,31 @@ impl Multi {
             ));
             return;
         }
-        ranges.sort_unstable_by_key(|r| r.start);
-        ranges.dedup();
+        ranges.sort_unstable_by_key(|(r, _)| (r.start, r.end));
+        // Union overlapping selections before applying a simultaneous edit.
+        ranges.dedup_by(|(next, _), (prev, _)| {
+            if next.start < prev.end
+                || (next.start == prev.end && (prev.is_empty() || next.is_empty()))
+            {
+                prev.end = prev.end.max(next.end);
+                true
+            } else {
+                false
+            }
+        });
         let mut last = 0;
         let mut pos = 0;
         let mut cursors = Vec::with_capacity(ranges.len());
-        for r in &ranges {
+        for (r, reversed) in &ranges {
             pos += text[last..r.start].chars().count();
             let start = CCursor::new(pos);
             pos += text[r.clone()].chars().count();
-            cursors.push(CCursorRange::two(start, CCursor::new(pos)));
+            let end = CCursor::new(pos);
+            cursors.push(CCursorRange {
+                primary: if *reversed { start } else { end },
+                secondary: if *reversed { end } else { start },
+                h_pos: None,
+            });
             last = r.end;
         }
         let Some(&first) = cursors.first() else {
@@ -117,7 +205,7 @@ impl Multi {
         state.cursor.set_char_range(Some(first));
         state.store(ctx, id);
         if ranges.len() > 1 {
-            self.ranges = ranges;
+            self.ranges = ranges.into_iter().map(|(r, _)| r).collect();
             self.cursors = cursors;
             self.source = Arc::downgrade(text);
         }
@@ -134,8 +222,45 @@ impl Multi {
         let range = egui::TextEdit::load_state(ctx, id)
             .and_then(|s| s.cursor.char_range())
             .unwrap_or_default();
-        self.set(ctx, id, text, selections(text, bytes(text, range), lines));
+        let reverse = range.primary.index < range.secondary.index;
+        let found = selections(text, bytes(text, range), lines);
+        self.set_directed(
+            ctx,
+            id,
+            text,
+            found.into_iter().map(|r| (r, reverse)).collect(),
+        );
         ctx.memory_mut(|m| m.request_focus(id));
+    }
+
+    fn move_all(
+        &mut self,
+        ctx: &egui::Context,
+        id: egui::Id,
+        text: &Arc<String>,
+        key: Key,
+        mods: egui::Modifiers,
+    ) {
+        let ranges = self
+            .ranges
+            .iter()
+            .zip(&self.cursors)
+            .map(|(r, cursor)| {
+                let (anchor, head) = if cursor.primary.index < cursor.secondary.index {
+                    (r.end, r.start)
+                } else {
+                    (r.start, r.end)
+                };
+                let next = match key {
+                    Key::ArrowLeft if !mods.shift && !mods.command && !r.is_empty() => r.start,
+                    Key::ArrowRight if !mods.shift && !mods.command && !r.is_empty() => r.end,
+                    _ => advance(text, head, key, mods.command),
+                };
+                let fixed = if mods.shift { anchor } else { next };
+                (fixed.min(next)..fixed.max(next), next < fixed)
+            })
+            .collect();
+        self.set_directed(ctx, id, text, ranges);
     }
 
     fn replace(
@@ -263,9 +388,8 @@ impl Multi {
                         | Key::ArrowLeft
                         | Key::ArrowRight
                         | Key::Home
-                        | Key::End
-                        | Key::PageUp
-                        | Key::PageDown => {
+                        | Key::End => Input::Move(*key, *modifiers),
+                        Key::PageUp | Key::PageDown => {
                             events.push(Input::Exit);
                             return true;
                         }
@@ -287,7 +411,11 @@ impl Multi {
                 *self = Self::default();
                 break;
             }
-            self.replace(ctx, id, text, &event, eol);
+            if let Input::Move(key, mods) = event {
+                self.move_all(ctx, id, text, key, mods);
+            } else {
+                self.replace(ctx, id, text, &event, eol);
+            }
         }
         !initial.ptr_eq(&Arc::downgrade(text))
     }

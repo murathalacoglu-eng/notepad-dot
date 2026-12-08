@@ -153,7 +153,15 @@ impl Shortcuts {
         let defaults = commands::bound_shortcuts();
         let mut pending: Vec<_> = saved
             .iter()
-            .filter_map(|(a, b)| Some((decode(a)?, decode(b)?)))
+            .filter_map(|(a, b)| {
+                // Older profiles used Ctrl+Shift+L as the task-list identifier.
+                let base = match a.as_str() {
+                    "Ctrl+Shift+L" => "Alt+Shift+L",
+                    "select_occurrences_alt" => "Ctrl+Shift+L",
+                    _ => a,
+                };
+                Some((decode(base)?, decode(b)?))
+            })
             .filter(|(k, _)| defaults.iter().any(|(base, _)| base == k))
             .collect();
         // A freed key may have been assigned to another command.
@@ -171,7 +179,13 @@ impl Shortcuts {
         self.bindings
             .0
             .iter()
-            .map(|&(a, b)| (encode(a), encode(b)))
+            .map(|&(a, b)| {
+                let mut base = encode(a);
+                if base == "Ctrl+Shift+L" {
+                    base = "select_occurrences_alt".to_owned();
+                }
+                (base, encode(b))
+            })
             .collect()
     }
 

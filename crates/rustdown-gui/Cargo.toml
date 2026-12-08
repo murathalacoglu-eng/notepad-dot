@@ -32,6 +32,7 @@ egui = { version = "0.33", default-features = false }
 egui_extras = { version = "0.33", default-features = false, features = ["file", "image"] }
 pulldown-cmark = { version = "0.13", default-features = false }
 memchr = "2"
+unicode-segmentation = "1.13"
 rfd = { version = "0.17", default-features = false }
 imara-diff = { version = "0.2.0", default-features = false }
 notify = { version = "8.0.0", default-features = false }

@@ -148,6 +148,11 @@ impl Edit {
             for (lines, modifiers, key) in [
                 (false, egui::Modifiers::COMMAND, egui::Key::F2),
                 (
+                    false,
+                    egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
+                    egui::Key::L,
+                ),
+                (
                     true,
                     egui::Modifiers::ALT.plus(egui::Modifiers::SHIFT),
                     egui::Key::I,
