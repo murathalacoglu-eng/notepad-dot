@@ -256,11 +256,18 @@ fn markdown_file_dialog() -> rfd::FileDialog {
         .add_filter(tr!("All files", "Tüm dosyalar"), &["*"])
 }
 
-/// Whether `path` is a plain text file (`.txt`): opened as plain text.
+/// Match registered text extensions and bare dotfiles such as .env.
 #[must_use]
 fn is_text_path(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("txt"))
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    let Some(dot) = name.rfind('.') else {
+        return false;
+    };
+    win_file_assoc::TEXT_EXTENSIONS
+        .iter()
+        .any(|ext| name[dot..].eq_ignore_ascii_case(ext))
 }
 
 #[must_use]
@@ -274,15 +281,7 @@ fn is_markdown_path(path: &Path) -> bool {
 fn dropped_text_paths<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Vec<PathBuf> {
     paths
         .into_iter()
-        .filter(|path| {
-            is_markdown_path(path)
-                || is_text_path(path)
-                || path.extension().is_some_and(|e| {
-                    ["log", "csv", "json", "xml"]
-                        .iter()
-                        .any(|ext| e.eq_ignore_ascii_case(ext))
-                })
-        })
+        .filter(|path| is_markdown_path(path) || is_text_path(path))
         .map(Path::to_path_buf)
         .collect()
 }

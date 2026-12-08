@@ -37,34 +37,31 @@ pub(crate) const fn windows_shortcuts() -> Vec<(KeyboardShortcut, AppCommand)> {
 /// The settings-menu items of [`RustdownApp::windows_help_menu_items`].
 pub(crate) const WINDOWS_MENU_ITEMS: [(&str, WindowsCommand); 2] = [
     (
-        concat!(".md ve .txt için ", app_name!(), " varsayılan olsun…"),
+        concat!("Metin dosyaları için ", app_name!(), " varsayılan olsun…"),
         WindowsCommand::RegisterFileTypes,
     ),
     (
-        ".md ve .txt ilişkilendirmelerini kaldır",
+        "Metin dosyası ilişkilendirmelerini kaldır",
         WindowsCommand::UnregisterFileTypes,
     ),
 ];
 
-const REGISTERED: &str = concat!(
-    app_name!(),
-    " artık .md, .markdown ve .txt dosyalarını açabilir."
-);
+const REGISTERED: &str = concat!(app_name!(), " artık metin dosyalarını açabilir.");
 const CONFIRM_IN_SETTINGS: &str = concat!(
     "Windows, uygulamaların kendilerini varsayılan olarak ayarlamasına izin vermez. ",
     "Açılan Ayarlar sayfasında ",
     app_name!(),
-    " uygulamasını .md, .markdown ve .txt dosyaları için seçin."
+    " uygulamasını metin dosyaları için seçin."
 );
 const OPEN_SETTINGS: &str = concat!(
     "Windows, uygulamaların kendilerini varsayılan olarak ayarlamasına izin vermez. ",
     "Ayarlar > Uygulamalar > Varsayılan uygulamalar > ",
     app_name!(),
-    " bölümüne gidip .md, .markdown ve .txt dosyaları için bu uygulamayı seçin."
+    " bölümüne gidip metin dosyaları için bu uygulamayı seçin."
 );
 const UNREGISTERED: &str = concat!(
     app_name!(),
-    " artık .md, .markdown ve .txt dosyalarıyla ilişkilendirilmiş değil. ",
+    " artık metin dosyalarıyla ilişkilendirilmiş değil. ",
     "Varsayılan uygulamaysa Windows bu dosyaları bir sonraki açışınızda hangi uygulamayı kullanacağınızı sorar."
 );
 
@@ -137,32 +134,32 @@ fn association_notice(settings_opened: bool) -> String {
     if !defaults.is_empty() && defaults.iter().all(|entry| entry.ours) {
         return tr_format!(
             [APP_NAME],
-            "{APP_NAME} is the default app for .md, .markdown and .txt files.",
-            "{APP_NAME}, .md, .markdown ve .txt dosyaları için varsayılan uygulamadır."
+            "{APP_NAME} is the default app for supported text files.",
+            "{APP_NAME}, metin dosyaları için varsayılan uygulamadır."
         );
     }
     let how = if settings_opened {
         tr!(
-            "Choose Notepad. for .md, .markdown and .txt files in the Windows Settings page that just opened.",
+            "Choose Notepad. for supported text files in the Windows Settings page that just opened.",
             CONFIRM_IN_SETTINGS
         )
     } else {
         tr!(
-            "Open Settings > Apps > Default apps > Notepad. and select it for .md, .markdown and .txt files.",
+            "Open Settings > Apps > Default apps > Notepad. and select it for supported text files.",
             OPEN_SETTINGS
         )
     };
-    let registered = tr!(
-        "Notepad. can now open .md, .markdown and .txt files.",
-        REGISTERED
-    );
+    let registered = tr!("Notepad. can now open supported text files.", REGISTERED);
     let mut text = format!("{registered}\n\n{how}");
     if !defaults.is_empty() {
         text.push_str(tr!(
             "\n\nDefault app now:",
             "\n\nGeçerli varsayılan uygulama:"
         ));
-        for entry in &defaults {
+        for entry in defaults
+            .iter()
+            .filter(|e| matches!(e.extension, ".txt" | ".log" | ".md" | ".ini" | ".env"))
+        {
             let app = if entry.ours {
                 APP_NAME
             } else {
@@ -210,12 +207,12 @@ pub(crate) fn run_file_types_cli(action: FileTypesAction) -> i32 {
     let (result, done) = match action {
         FileTypesAction::Register => (
             win_file_assoc::register(Registration::FileTypes),
-            tr_format!([APP_NAME], "{APP_NAME} can open .md, .markdown and .txt files.\nChoose Settings > Apps > Default apps > {APP_NAME}\n(or run: start {})",
+            tr_format!([APP_NAME], "{APP_NAME} can open supported text files.\nChoose Settings > Apps > Default apps > {APP_NAME}\n(or run: start {})",
                 "{REGISTERED}\nAyarlar > Uygulamalar > Varsayılan uygulamalar > {APP_NAME}\n(veya çalıştırın: start {})",
                 win_file_assoc::DEFAULT_APPS_URI
             ),
         ),
-        FileTypesAction::Unregister => (win_file_assoc::unregister(false), tr!("Notepad. is no longer registered for .md, .markdown and .txt files. Windows may ask which app to use next time.", UNREGISTERED).to_owned()),
+        FileTypesAction::Unregister => (win_file_assoc::unregister(false), tr!("Notepad. is no longer registered for supported text files. Windows may ask which app to use next time.", UNREGISTERED).to_owned()),
         FileTypesAction::RegisterPreview => (
             win_file_assoc::register(Registration::Preview),
             tr_format!([APP_NAME], "{APP_NAME} now shows .md files in File Explorer's preview pane.", "{APP_NAME} artık Dosya Gezgini'nin önizleme bölmesinde .md dosyalarını gösteriyor."
@@ -331,13 +328,13 @@ impl RustdownApp {
                         association_notice(settings_opened)
                     }
                     Err(err) => {
-                        tr_format!([APP_NAME,err], "Could not register {APP_NAME} for .md and .txt files.\n\n{err}", "{APP_NAME}, .md ve .txt dosyalarıyla ilişkilendirilemedi.\n\n{err}"
+                        tr_format!([APP_NAME,err], "Could not register {APP_NAME} for text files.\n\n{err}", "{APP_NAME}, metin dosyalarıyla ilişkilendirilemedi.\n\n{err}"
                         )
                     }
                 }
             }
             WindowsCommand::UnregisterFileTypes => match win_file_assoc::unregister(false) {
-                Ok(()) => tr!("Notepad. is no longer registered for .md, .markdown and .txt files. Windows may ask which app to use next time.", UNREGISTERED).to_owned(),
+                Ok(()) => tr!("Notepad. is no longer registered for supported text files. Windows may ask which app to use next time.", UNREGISTERED).to_owned(),
                 Err(err) => tr_format!([err], "Could not remove the .md file association.\n\n{err}", ".md dosya ilişkilendirmesi kaldırılamadı.\n\n{err}"),
             },
         };

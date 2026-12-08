@@ -54,6 +54,9 @@ fn run(
     let mut command = CommandBuilder::new(PathBuf::from(root).join(r"System32\cmd.exe"));
     // Honor the same Command Processor AutoRun settings (including Clink)
     // as a normal interactive cmd.exe launched by this user.
+    // Clear once after AutoRun. Showing a hidden session keeps its history.
+    command.arg("/K");
+    command.arg("cls");
     command.cwd(dir);
     let mut child = pair.slave.spawn_command(command)?;
     drop(pair.slave);

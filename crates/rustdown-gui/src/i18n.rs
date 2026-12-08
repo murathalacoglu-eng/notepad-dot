@@ -167,10 +167,10 @@ pub(crate) fn menu_label(label: &str) -> &str {
         "Örnek belge" => "Demo document",
         "Doğrulama belgesi" => "Verification document",
         "Notepad. Hakkında" => "About Notepad.",
-        ".md ve .txt için Notepad. varsayılan olsun…" => {
-            "Make Notepad. the default for .md and .txt…"
+        "Metin dosyaları için Notepad. varsayılan olsun…" => {
+            "Make Notepad. the default text editor…"
         }
-        ".md ve .txt ilişkilendirmelerini kaldır" => "Remove .md and .txt file associations",
+        "Metin dosyası ilişkilendirmelerini kaldır" => "Remove text file associations",
         _ => label,
     };
     translate(english, label)

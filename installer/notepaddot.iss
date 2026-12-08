@@ -44,8 +44,10 @@ Name: "turkish"; MessagesFile: "compiler:Languages\Turkish.isl"
 [CustomMessages]
 english.Integration=Windows integration
 turkish.Integration=Windows ile tümleştirme
-english.Associate=Open .md, .markdown and .txt files with Notepad.
-turkish.Associate=.md, .markdown ve .txt dosyalarını Notepad. ile aç
+english.Associate=Register text files (.txt, .log, .md, .ini, .env and more) and open Windows Settings to confirm defaults
+turkish.Associate=Metin türlerini (.txt, .log, .md, .ini, .env vb.) kaydet ve varsayılanları seçmek için Windows Ayarları’nı aç
+english.ConfirmDefaults=Choose Notepad. for your file types in Windows Default apps
+turkish.ConfirmDefaults=Windows Varsayılan uygulamalar ekranında dosya türleri için Notepad. seç
 english.Preview=Show formatted Markdown in the File Explorer preview pane
 turkish.Preview=Dosya Gezgini önizleme bölmesinde biçimlendirilmiş Markdown göster
 
@@ -71,6 +73,7 @@ Filename: "{app}\NotepadDot.exe"; Parameters: "--register-file-types"; Tasks: fi
 Filename: "{app}\NotepadDot.exe"; Parameters: "--unregister-preview"; Tasks: not preview; Flags: runhidden waituntilterminated
 Filename: "{app}\NotepadDot.exe"; Parameters: "--register-preview"; Tasks: preview; Flags: runhidden waituntilterminated
 Filename: "{app}\NotepadDot.exe"; Description: "{cm:LaunchProgram,Notepad.}"; Flags: nowait postinstall skipifsilent
+Filename: "ms-settings:defaultapps?registeredAppUser=notepaddot"; Tasks: fileassoc; Description: "{cm:ConfirmDefaults}"; Flags: shellexec nowait postinstall skipifsilent
 
 [UninstallRun]
 Filename: "{app}\NotepadDot.exe"; Parameters: "--unregister-file-types"; Flags: runhidden waituntilterminated; RunOnceId: "Unregister"

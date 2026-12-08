@@ -217,6 +217,20 @@ fn document_stats_and_path_helpers() {
 
     assert!(is_markdown_path(Path::new("note.md")));
     assert!(is_markdown_path(Path::new("README.Markdown")));
+    for name in [
+        "notes.txt",
+        "app.LOG",
+        ".env",
+        "dev.env",
+        "a.ini",
+        "data.json",
+        ".gitignore",
+    ] {
+        assert!(is_text_path(Path::new(name)), "{name}");
+    }
+    for name in ["app.exe", "notes.txt.exe", "file.md", "config.dll"] {
+        assert!(!is_text_path(Path::new(name)), "{name}");
+    }
     assert!(!is_markdown_path(Path::new("notes.txt")));
     assert!(!is_markdown_path(Path::new("README")));
     let files = [

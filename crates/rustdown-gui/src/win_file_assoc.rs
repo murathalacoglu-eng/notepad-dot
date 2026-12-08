@@ -1,4 +1,4 @@
-//! Per-user `.md` / `.markdown` / `.txt` file association (HKCU, no admin
+//! Per-user Markdown and text file association (HKCU, no admin
 //! rights).
 //!
 //! [`register_plan`] and [`unregister_plan`] describe every registry change
@@ -32,7 +32,42 @@ const DOCUMENT_TYPE_NAME: &str = "Markdown Belgesi";
 const EXTENSIONS: [&str; 2] = [".md", ".markdown"];
 /// Plain text files: their own `ProgID` (type name "Text Document").
 const TEXT_TYPE_NAME: &str = "Metin Belgesi";
-const TEXT_EXTENSIONS: [&str; 1] = [".txt"];
+pub(crate) const TEXT_EXTENSIONS: &[&str] = &[
+    ".txt",
+    ".log",
+    ".ini",
+    ".env",
+    ".cfg",
+    ".conf",
+    ".config",
+    ".cnf",
+    ".properties",
+    ".json",
+    ".jsonc",
+    ".jsonl",
+    ".xml",
+    ".yaml",
+    ".yml",
+    ".toml",
+    ".csv",
+    ".tsv",
+    ".nfo",
+    ".text",
+    ".lst",
+    ".list",
+    ".asc",
+    ".out",
+    ".err",
+    ".trace",
+    ".sql",
+    ".srt",
+    ".vtt",
+    ".diff",
+    ".patch",
+    ".gitignore",
+    ".gitattributes",
+    ".editorconfig",
+];
 const CLASSES: &str = r"Software\Classes";
 const REGISTERED_APPLICATIONS: &str = r"Software\RegisteredApplications";
 #[cfg(not(windows))]
@@ -155,8 +190,8 @@ impl Names {
             .map(|ext| (ext, self.prog_id.as_str()))
             .chain(
                 TEXT_EXTENSIONS
-                    .into_iter()
-                    .map(|ext| (ext, self.text_prog_id.as_str())),
+                    .iter()
+                    .map(|&ext| (ext, self.text_prog_id.as_str())),
             )
     }
 }
@@ -623,7 +658,7 @@ mod tests {
         let text_class = format!(r"Software\Classes\{text_prog_id}");
         let capabilities = format!(r"Software\{id}\Capabilities");
         let associations = format!(r"{capabilities}\FileAssociations");
-        let expected = vec![
+        let mut expected = vec![
             sz(&class, "", "Markdown Belgesi"),
             sz(&format!(r"{class}\DefaultIcon"), "", icon),
             sz(&format!(r"{class}\shell\open\command"), "", command),
@@ -651,7 +686,24 @@ mod tests {
             sz(&associations, ".txt", &text_prog_id),
             sz(r"Software\RegisteredApplications", id, &capabilities),
         ];
-        assert_eq!(plan(EXE), expected);
+        let actual = plan(EXE);
+        for &ext in &TEXT_EXTENSIONS[1..] {
+            expected.extend([
+                empty(
+                    &format!(r"Software\Classes\{ext}\OpenWithProgids"),
+                    &text_prog_id,
+                ),
+                sz(&format!(r"{app}\SupportedTypes"), ext, ""),
+                sz(&associations, ext, &text_prog_id),
+            ]);
+        }
+        assert_eq!(actual.len(), expected.len());
+        for op in expected {
+            assert!(actual.contains(&op), "{op:?}");
+        }
+        for ext in [".txt", ".log", ".ini", ".env", ".cfg", ".json"] {
+            assert!(actual.contains(&sz(&associations, ext, &text_prog_id)));
+        }
     }
 
     #[test]
