@@ -582,7 +582,9 @@ impl RustdownApp {
         label: &str,
         cmd: AppCommand,
     ) {
-        let enabled = can.allows(&cmd);
+        let enabled = can.allows(&cmd)
+            || (self.tab().reader.is_some()
+                && matches!(cmd, AppCommand::FindNext | AppCommand::FindPrevious));
         self.menu_entry(ui, label, Mark::None, enabled, cmd);
     }
 

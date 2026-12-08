@@ -251,9 +251,6 @@ impl AppCommand {
                 | Self::SelectAll
                 | Self::InsertTimeDate
                 | Self::Duplicate
-                | Self::Find
-                | Self::FindNext
-                | Self::FindPrevious
                 | Self::Replace
                 | Self::GoToLine
                 | Self::FormatDocument
@@ -294,8 +291,14 @@ impl RustdownApp {
 
     /// Run one command against the app / active tab.
     pub(crate) fn execute(&mut self, cmd: AppCommand, ctx: &egui::Context) {
-        if self.tab().reader.is_some() && cmd.requires_document() {
-            return;
+        if let Some(reader) = self.tab_mut().reader.as_mut() {
+            match cmd {
+                AppCommand::Find => return reader.search.request(None),
+                AppCommand::FindNext => return reader.search.request(Some(true)),
+                AppCommand::FindPrevious => return reader.search.request(Some(false)),
+                _ if cmd.requires_document() => return,
+                _ => {}
+            }
         }
         match cmd {
             #[cfg(windows)]

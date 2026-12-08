@@ -11,6 +11,7 @@ use crate::disk::io::{DiskRevision, disk_revision};
 use crate::encoding::Encoding;
 use eframe::egui;
 mod edit;
+mod search;
 
 pub(crate) const THRESHOLD: u64 = 8 * 1024 * 1024;
 const PAGE: u64 = 32 * 1024;
@@ -36,6 +37,7 @@ pub(crate) struct Reader {
     target: u64,
     current: Option<Chunk>,
     edit: Option<edit::Edit>,
+    pub(crate) search: search::Search,
     pending: Option<(u64, mpsc::Receiver<io::Result<Chunk>>)>,
     error: Option<io::Error>,
 }
@@ -57,6 +59,9 @@ fn boundary(bytes: &[u8], mut at: usize) -> usize {
 }
 
 fn read_chunk(path: &Path, number: u64) -> io::Result<Chunk> {
+    read_through(path, number, 0)
+}
+fn read_through(path: &Path, number: u64, through: u64) -> io::Result<Chunk> {
     let revision = disk_revision(path)?;
     let mut file = File::open(path)?;
     let len = revision.len;
@@ -68,7 +73,7 @@ fn read_chunk(path: &Path, number: u64) -> io::Result<Chunk> {
     }
     let encoding = Encoding::detect(path, &prefix);
     let start = offset.saturating_sub(4);
-    let end = offset.saturating_add(PAGE).min(len);
+    let end = offset.saturating_add(PAGE).max(through).min(len);
     let stop = end.saturating_add(2).min(len);
     file.seek(SeekFrom::Start(start))?;
     let mut bytes = vec![0; (stop - start) as usize];
@@ -101,12 +106,13 @@ fn read_chunk(path: &Path, number: u64) -> io::Result<Chunk> {
 }
 
 impl Reader {
-    pub(crate) const fn new(len: u64) -> Self {
+    pub(crate) fn new(len: u64) -> Self {
         Self {
             len,
             target: 0,
             current: None,
             edit: None,
+            search: search::Search::default(),
             pending: None,
             error: None,
         }
@@ -163,6 +169,7 @@ impl Reader {
                 edit::Action::Cancel => self.edit = None,
                 edit::Action::Saved => {
                     self.edit = None;
+                    self.search.reset();
                     self.current = None;
                     self.error = None;
                 }
@@ -203,17 +210,27 @@ impl Reader {
                 && self.pending.is_none()
                 && ui.button(tr!("Edit section", "Bölümü düzenle")).clicked()
             {
+                self.search.reset();
                 self.edit = Some(edit::Edit::new(chunk));
                 ui.ctx().request_repaint();
             }
             if ui.button(tr!("Refresh", "Yenile")).clicked() {
+                self.search.reset();
                 self.current = None;
                 self.error = None;
             }
         });
         if page != self.target + 1 {
+            self.search.reset();
             self.target = page - 1;
             self.error = None;
+        }
+        if let Some(hit) = self.search.show(ui, path, self.target, id) {
+            self.target = hit.number;
+            self.len = hit.revision.len;
+            self.current = Some(hit);
+            self.error = None;
+            self.pending = None;
         }
         self.poll(ui.ctx(), path);
         ui.separator();
@@ -235,11 +252,7 @@ impl Reader {
                     } else {
                         egui::TextWrapMode::Extend
                     };
-                    ui.add(
-                        egui::Label::new(egui::RichText::new(&chunk.text).monospace())
-                            .wrap_mode(mode)
-                            .selectable(true),
-                    );
+                    self.search.label(ui, chunk, mode);
                 });
         } else {
             ui.spinner();
