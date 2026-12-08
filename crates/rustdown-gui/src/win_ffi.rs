@@ -704,18 +704,18 @@ pub(crate) fn error_box(title: &str, text: &str) {
     };
 }
 
-/// Only needed when a different application owns the system-wide Ctrl+B.
-/// Windows invokes this callback on the installing (window) thread.
+/// Give Ctrl+B priority only during document editing. A global shortcut
+/// (e.g. Everything's new-window command) can preempt ordinary window input.
+/// Windows invokes the callback on the installing window thread.
 mod bold_key {
-    use super::{GetAsyncKeyState, GetModuleHandleW, HWND, VK_CONTROL, ptr};
+    use super::{GetAsyncKeyState, GetModuleHandleW, HWND, ptr};
     use std::cell::Cell;
     use windows_sys::Win32::{
-        Foundation::{ERROR_HOTKEY_ALREADY_REGISTERED, GetLastError},
         Graphics::Gdi::InvalidateRect,
         UI::{
             Input::KeyboardAndMouse::{
-                MOD_CONTROL, RegisterHotKey, UnregisterHotKey, VK_B, VK_LWIN, VK_MENU, VK_RWIN,
-                VK_SHIFT,
+                VK_B, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_RCONTROL, VK_RMENU, VK_RSHIFT,
+                VK_RWIN,
             },
             WindowsAndMessaging::{
                 CallNextHookEx, GetForegroundWindow, HHOOK, KBDLLHOOKSTRUCT, SetWindowsHookExW,
@@ -724,40 +724,81 @@ mod bold_key {
         },
     };
 
+    // Left and right Ctrl occupy the first two bits. Track only modifiers
+    // and the B latch, including when an entire chord arrives in one batch.
+    const MODIFIERS: [u16; 8] = [
+        VK_LCONTROL,
+        VK_RCONTROL,
+        VK_LMENU,
+        VK_RMENU,
+        VK_LSHIFT,
+        VK_RSHIFT,
+        VK_LWIN,
+        VK_RWIN,
+    ];
+
+    #[derive(Default, Copy, Clone)]
+    struct Chord {
+        modifiers: u8,
+        held: bool,
+    }
+
+    impl Chord {
+        fn event(&mut self, key: u32, message: usize) -> bool {
+            let released = message == WM_KEYUP as usize || message == WM_SYSKEYUP as usize;
+            if let Some(index) = MODIFIERS.iter().position(|&vk| u32::from(vk) == key) {
+                if released {
+                    self.modifiers &= !(1 << index);
+                } else {
+                    self.modifiers |= 1 << index;
+                }
+                return false;
+            }
+            if key != u32::from(VK_B) {
+                return false;
+            }
+            if released {
+                return std::mem::take(&mut self.held);
+            }
+            if message == WM_KEYDOWN as usize && matches!(self.modifiers, 1..=3) {
+                self.held = true;
+            }
+            self.held
+        }
+    }
+
     thread_local! {
         static TARGET: Cell<HWND> = const { Cell::new(ptr::null_mut()) };
-        static HELD: Cell<bool> = const { Cell::new(false) };
+        static CHORD: Cell<Chord> = const { Cell::new(Chord { modifiers: 0, held: false }) };
         static PENDING: Cell<bool> = const { Cell::new(false) };
     }
 
-    /// A null handle means the normal egui shortcut is sufficient.
     pub(crate) struct BoldKey(HHOOK);
 
     impl BoldKey {
         #[allow(unsafe_code)]
         pub(crate) fn for_editor(window: isize) -> Self {
-            const PROBE: i32 = 0x4e42;
-            let hwnd = window as HWND;
-            // SAFETY: probe our own live window once per focus gain. Release
-            // any successful registration immediately, before pumping messages.
+            // SAFETY: the callback and module live until process exit.
+            // Seed modifiers already pressed before the editor gained focus.
             unsafe {
-                if RegisterHotKey(hwnd, PROBE, MOD_CONTROL, u32::from(VK_B)) != 0 {
-                    UnregisterHotKey(hwnd, PROBE);
-                } else if GetLastError() == ERROR_HOTKEY_ALREADY_REGISTERED {
-                    // The callback and module live until process exit.
-                    let hook = SetWindowsHookExW(
-                        WH_KEYBOARD_LL,
-                        Some(key_event),
-                        GetModuleHandleW(ptr::null()),
-                        0,
-                    );
-                    if !hook.is_null() {
-                        TARGET.set(hwnd);
+                let hook = SetWindowsHookExW(
+                    WH_KEYBOARD_LL,
+                    Some(key_event),
+                    GetModuleHandleW(ptr::null()),
+                    0,
+                );
+                if !hook.is_null() {
+                    let mut chord = Chord::default();
+                    for vk in MODIFIERS {
+                        if GetAsyncKeyState(i32::from(vk)) < 0 {
+                            chord.event(u32::from(vk), WM_KEYDOWN as usize);
+                        }
                     }
-                    return Self(hook);
+                    CHORD.set(chord);
+                    TARGET.set(window as HWND);
                 }
+                Self(hook)
             }
-            Self(ptr::null_mut())
         }
 
         pub(crate) fn take_press(&self) -> bool {
@@ -771,7 +812,7 @@ mod bold_key {
             if !self.0.is_null() {
                 TARGET.set(ptr::null_mut());
                 PENDING.set(false);
-                HELD.set(false);
+                CHORD.set(Chord::default());
                 // SAFETY: this guard owns the hook on the window thread.
                 unsafe {
                     UnhookWindowsHookEx(self.0);
@@ -781,34 +822,18 @@ mod bold_key {
     }
 
     #[allow(unsafe_code)]
-    fn down(key: u16) -> bool {
-        // SAFETY: query only the current modifier state for a virtual key.
-        unsafe { GetAsyncKeyState(i32::from(key)) < 0 }
-    }
-
-    #[allow(unsafe_code)]
     unsafe extern "system" fn key_event(code: i32, message: usize, data: isize) -> isize {
         let hwnd = TARGET.get();
-        // SAFETY: at HC_ACTION (0) Windows supplies a KBDLLHOOKSTRUCT for
-        // this call. Check the foreground window even before egui sees blur.
-        if code == 0
-            && !hwnd.is_null()
-            && data != 0
-            && unsafe {
-                GetForegroundWindow() == hwnd
-                    && (*(data as *const KBDLLHOOKSTRUCT)).vkCode == u32::from(VK_B)
-            }
-        {
-            if (message == WM_KEYUP as usize || message == WM_SYSKEYUP as usize)
-                && HELD.replace(false)
-            {
-                return 1;
-            }
-            if message == WM_KEYDOWN as usize
-                && down(VK_CONTROL)
-                && ![VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN].into_iter().any(down)
-            {
-                if !HELD.replace(true) {
+        // SAFETY: check foreground identity before inspecting any key.
+        if code == 0 && !hwnd.is_null() && data != 0 && unsafe { GetForegroundWindow() == hwnd } {
+            // SAFETY: at HC_ACTION (0) Windows supplies a KBDLLHOOKSTRUCT for this call.
+            let key = unsafe { (*(data as *const KBDLLHOOKSTRUCT)).vkCode };
+            let mut chord = CHORD.get();
+            let was_held = chord.held;
+            let consumed = chord.event(key, message);
+            CHORD.set(chord);
+            if consumed {
+                if !was_held && chord.held {
                     PENDING.set(true);
                     // SAFETY: wake the foreground window, leaving editing to
                     // the next frame. A null rectangle invalidates the client.
@@ -821,6 +846,30 @@ mod bold_key {
         }
         // SAFETY: unchanged callback arguments, first parameter is ignored.
         unsafe { CallNextHookEx(ptr::null_mut(), code, message, data) }
+    }
+
+    #[test]
+    fn only_plain_ctrl_b_is_consumed_until_release() {
+        let mut chord = Chord::default();
+        let press = WM_KEYDOWN as usize;
+        let release = WM_KEYUP as usize;
+        let b = u32::from(VK_B);
+        assert!(!chord.event(b, press));
+        for ctrl in [VK_LCONTROL, VK_RCONTROL] {
+            assert!(!chord.event(u32::from(ctrl), press));
+            for other in &MODIFIERS[2..] {
+                assert!(!chord.event(u32::from(*other), press));
+                assert!(!chord.event(b, press));
+                assert!(!chord.event(b, release));
+                assert!(!chord.event(u32::from(*other), release));
+            }
+            assert!(chord.event(b, press));
+            assert!(chord.held);
+            assert!(chord.event(b, press));
+            assert!(!chord.event(u32::from(ctrl), release));
+            assert!(chord.event(b, release));
+            assert!(!chord.held);
+        }
     }
 }
 
