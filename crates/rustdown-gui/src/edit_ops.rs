@@ -1232,6 +1232,7 @@ mod editor_tests {
         assert_eq!(text(&app), initial);
         input(&mut app, key_event(Key::Escape, Modifiers::NONE));
         assert!(!app.tab().multi.active());
+        assert!(ctx.memory(|m| m.has_focus(app.tab().editor_id())));
     }
 
     #[test]

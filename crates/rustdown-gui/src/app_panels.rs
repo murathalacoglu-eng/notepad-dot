@@ -117,7 +117,7 @@ impl RustdownApp {
         }
         if escape && self.search.visible {
             cmds.push(AppCommand::CloseSearch);
-        } else if escape && self.focus_mode {
+        } else if escape && self.focus_mode && !self.tab().multi.active() {
             cmds.push(AppCommand::ToggleFocusMode);
         }
         for cmd in cmds {

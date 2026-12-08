@@ -229,6 +229,14 @@ impl Multi {
             *self = Self::default();
             return false;
         }
+        // egui can clear keyboard focus before the editor sees Escape.
+        if ctx.memory(|m| m.focused().is_none_or(|focused| focused == id))
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape))
+        {
+            *self = Self::default();
+            ctx.memory_mut(|m| m.request_focus(id));
+            return false;
+        }
         if !ctx.memory(|m| m.has_focus(id)) {
             return false;
         }
