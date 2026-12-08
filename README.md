@@ -19,21 +19,23 @@ Türkçe · English · Deutsch · Español · Français · Português · Рус�
 ## Using Notepad. · Kullanım
 
 - **Ctrl+P** shows the full path below each matching file name. Hover over a long path to read it in full.
-- UTF-8 files of 8 MiB or more open in a read-only viewer. Jump with the slider or enter a page number. Only the requested 32 KiB section is read, even for a 1 GiB log. Use Refresh to check for changes. Editing, whole-file search, printing and PDF export are unavailable in this mode.
+- Files of 8 MiB or more open in 32 KiB sections. Use the slider, go to a page and choose **Edit section → Save** (Ctrl+S). Each save streams a new copy in the same folder, so allow free space for the entire file. Whole-file search, printing and PDF export are unavailable in this mode.
+- In setup, enable file registration and select Notepad. for your preferred extensions in Windows Default apps. Right-click BAT, CMD or REG files and choose **Edit with Notepad.** to open as text. On Windows 11 you may need **Show more options**.
 - Right-click a saved tab or an entry in **Recent files** and choose **Reveal in File Explorer** to select that file in its folder.
 - **Folder tree**, **Recent files** and **Drafts** are vertical tabs on the left. Choose which tabs to show in **View → Sidebar tabs**. Drafts lists every file in the draft folder, most recently modified first. Click a tab to show or hide its pane. Pin it to keep it open. Recent files keeps the last 50 opened or saved files, newest first. Clearing the list leaves your files on disk.
 - **Ctrl+B** toggles bold in the focused editor. If another application intercepts it, you can reassign Bold in Settings.
-- **Ctrl + "** opens CMD below the document in its folder. An unsaved tab uses the Explorer folder or your home folder. Press the shortcut again to hide CMD without ending the session. The × button ends it. New sessions use the standard Windows CMD startup configuration, including Clink when registered for automatic startup. Open the panel in another folder for a separate session.
+- **Ctrl + "** opens CMD below the document in its folder. An unsaved tab uses the Explorer folder or your home folder. Press the shortcut again to hide CMD without ending the session. The × button ends it. New sessions use the standard Windows CMD startup configuration, including Clink when registered for automatic startup. Open the panel in another folder for a separate session. New sessions run cls once.
 - **Settings → Keyboard shortcuts** lets you search for a command or shortcut. Click a binding and press the new keys. Esc cancels recording. The reset arrow restores one binding. Locked editor shortcuts are shown for reference.
 - **Double-click the title of an untitled tab** and press Enter to name a draft. It is saved under **%TEMP%\NotepadDot\Drafts**. Existing files are never replaced when naming a draft. Windows can clear temporary files, so use Save as for anything you want to keep.
 
 - **Alt+Z** satır kaydırmayı açar veya kapatır. Kısayolu Ayarlar → Klavye kısayolları bölümünden değiştirebilirsiniz.
 - **Ctrl+P** sonuçlarında dosya adının altında küçük yazıyla dosya yolu gösterilir. Uzun bir yolun tamamını görmek için üzerine gelin.
-- 8 MiB ve üzerindeki UTF-8 dosyalar salt okunur açılır. Kaydırıcıyla veya sayfa numarası girerek istediğiniz bölüme geçin. 1 GiB günlük dosyasında bile yalnızca istenen 32 KiB bölüm okunur. Değişiklikleri görmek için Yenile’ye basın. Bu modda düzenleme, tüm dosyada arama, yazdırma ve PDF aktarımı kapalıdır.
+- 8 MiB ve üzerindeki dosyalar 32 KiB bölümler halinde açılır. Kaydırıcıyla istediğiniz bölüme geçin, **Bölümü düzenle** düğmesine basın ve **Ctrl+S** ile kaydedin. Her kayıtta aynı klasörde geçici bir kopya oluşturulduğundan diskte dosya boyutu kadar boş alan gerekir. Bu modda tüm dosyada arama, yazdırma ve PDF aktarımı kapalıdır.
+- Kurulumda dosya türlerini kaydetmeyi seçin. Windows Varsayılan uygulamalar sayfasında .txt, .log, .ini, .env, .md ve istediğiniz diğer uzantılar için Notepad. seçin. BAT, CMD veya REG dosyalarına sağ tıklayıp **Notepad. ile düzenle** seçeneğini kullanın. Windows 11’de önce **Daha fazla seçenek göster** gerekebilir.
 - Dosya sekmesine veya **Son dosyalar** listesindeki bir dosyaya sağ tıklayıp **Klasörde göster** seçeneğiyle dosyayı Windows Gezgini’nde seçili açabilirsiniz.
 - **Görünüm → Sol panel sekmeleri** menüsünden **Klasörler**, **Son dosyalar** ve **Taslaklar** sekmelerini ayrı ayrı gösterebilir veya gizleyebilirsiniz. Taslaklar, taslak klasöründeki tüm dosyaları son değişiklik tarihine göre sıralar. Soldaki sekmelere tıklayarak panelleri açıp kapatabilirsiniz. Paneli açık tutmak için iğneye tıklayın. Son dosyalarda açtığınız veya kaydettiğiniz son 50 dosya en yeniden eskiye sıralanır. Listeyi temizlemek dosyaları silmez.
 - **Ctrl+B** metin alanında seçili yazıyı kalın yapar veya kalınlığı kaldırır. Başka bir uygulama bu kısayolu yakalarsa Ayarlar menüsünde Kalın komutuna farklı bir kısayol atayabilirsiniz.
-- **Ctrl + "** etkin dosyanın klasöründe CMD açar. Adsız sekmede Explorer klasörü veya kullanıcı klasörü kullanılır. Aynı kısayol paneli gizler, × oturumu sonlandırır. Yeni oturumlar Windows CMD başlangıç ayarlarını kullanır. Otomatik başlatmaya kayıtlı Clink ilk açılışta yüklenir.
+- **Ctrl + "** etkin dosyanın klasöründe CMD açar. Adsız sekmede Explorer klasörü veya kullanıcı klasörü kullanılır. Aynı kısayol paneli gizler, × oturumu sonlandırır. Yeni oturumlar Windows CMD başlangıç ayarlarını kullanır. Otomatik başlatmaya kayıtlı Clink ilk açılışta yüklenir. Yeni oturumlarda cls bir kez çalışır.
 - **Ayarlar → Klavye kısayolları** ekranında komut adını ya da tuşları arayın. Kısayola tıklayıp yeni tuşlara basın. Esc ile iptal edebilir, sıfırlama okuyla eski atamaya dönebilirsiniz. Kilitli düzenleyici kısayolları bilgi amaçlı gösterilir.
 - **Adsız sekmenin başlık yazısına çift tıklayın**, adını yazıp Enter’a basın. Taslak **%TEMP%\NotepadDot\Drafts** altında otomatik kaydedilir. Windows geçici dosyaları temizleyebileceği için kalıcı belgelerde Farklı kaydet’i kullanın.
 
@@ -74,7 +76,7 @@ Get the latest version from the [Releases page](https://github.com/murathalacogl
 | File | `NotepadDot-<version>-setup.exe` | `NotepadDot-<version>-portable.zip` |
 | Install | Per user, no administrator rights | Unzip anywhere and run `NotepadDot.exe` |
 | Start menu, uninstall | Yes | No |
-| Open `.md` files with Notepad. | A tick in the installer | Settings → *Make Notepad. the default…* |
+| Text file associations | Register during setup, then confirm in Windows Default apps | Settings → *Make Notepad. the default text editor…* |
 | Explorer preview pane | A tick in the installer | No |
 | Settings kept in | Your user profile | A `data` folder next to the exe |
 
@@ -107,7 +109,7 @@ Save as PDF and Mermaid diagrams use Microsoft Edge or, if it is absent, Google 
 ```text
 NotepadDot.exe [file]                 open a file (-e, -r, -s or -p: in Edit, Raw, Split or Preview)
 NotepadDot.exe --new-window [file]    open in a new window instead of the running one
-NotepadDot.exe --register-file-types  open .md, .markdown and .txt files with Notepad.
+NotepadDot.exe --register-file-types  register supported text file types and script edit commands
 NotepadDot.exe --register-preview     show .md files in Explorer's preview pane (needs the DLL)
 NotepadDot.exe --unregister-file-types
 NotepadDot.exe --version

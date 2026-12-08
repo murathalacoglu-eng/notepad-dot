@@ -293,7 +293,7 @@ impl Tab {
         self.disk.reload_in_flight = true;
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let outcome = read_for_editor(&path, base_len).map(|(disk_text, disk_rev)| {
+            let outcome = read_for_editor(&path, base_len).map(|(disk_text, disk_rev, _)| {
                 if dirty {
                     DiskReloadOutcome::Changed {
                         disk_text,

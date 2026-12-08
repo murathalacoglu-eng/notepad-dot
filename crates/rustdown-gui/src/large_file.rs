@@ -1,4 +1,4 @@
-//! Paged random access for large UTF-8 files. Never put a page in Document:
+//! Paged random access for large text files. Never put a page in Document:
 //! the save, session and Markdown pipelines must never mistake it for a whole file.
 use std::{
     fs::File,
@@ -8,6 +8,7 @@ use std::{
 };
 
 use crate::disk::io::{DiskRevision, disk_revision};
+use crate::encoding::Encoding;
 use eframe::egui;
 mod edit;
 
@@ -25,6 +26,7 @@ pub(crate) fn save_as_notice() -> &'static str {
 struct Chunk {
     number: u64,
     revision: DiskRevision,
+    encoding: Encoding,
     start: u64,
     text: String,
 }
@@ -60,23 +62,39 @@ fn read_chunk(path: &Path, number: u64) -> io::Result<Chunk> {
     let len = revision.len;
     let number = number.min(len.saturating_sub(1) / PAGE);
     let offset = number * PAGE;
-    let start = offset.saturating_sub(3);
+    let mut prefix = [0; 2];
+    if len >= 2 {
+        file.read_exact(&mut prefix)?;
+    }
+    let encoding = Encoding::detect(path, &prefix);
+    let start = offset.saturating_sub(4);
     let end = offset.saturating_add(PAGE).min(len);
-    let stop = end.saturating_add(1).min(len);
+    let stop = end.saturating_add(2).min(len);
     file.seek(SeekFrom::Start(start))?;
     let mut bytes = vec![0; (stop - start) as usize];
     file.read_exact(&mut bytes)?;
-    let from = boundary(&bytes, (offset - start) as usize);
-    let to = boundary(&bytes, (end - start) as usize);
-    let text = std::str::from_utf8(&bytes[from..to])
-        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?
-        .to_owned();
+    let split = |at: u64| {
+        let index = (at - start) as usize;
+        if encoding == Encoding::Utf8 {
+            boundary(&bytes, index)
+        } else {
+            encoding.utf16_boundary(&bytes, index)
+        }
+    };
+    let from = if offset == 0 {
+        encoding.bom().len()
+    } else {
+        split(offset)
+    };
+    let to = split(end);
+    let text = encoding.decode(&bytes[from..to])?;
     if disk_revision(path)? != revision {
         return Err(edit::changed());
     }
     Ok(Chunk {
         number,
         revision,
+        encoding,
         start: start + from as u64,
         text,
     })

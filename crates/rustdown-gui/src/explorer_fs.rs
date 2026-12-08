@@ -116,7 +116,9 @@ pub(crate) fn is_visible_relative_path(rel: &Path) -> bool {
         };
         let name = name.to_string_lossy();
         let is_last = components.peek().is_none();
-        if is_dot_name(&name) || (!is_last && is_heavy_dir_name(&name)) {
+        if (is_dot_name(&name) && !(is_last && crate::is_text_path(rel)))
+            || (!is_last && is_heavy_dir_name(&name))
+        {
             return false;
         }
     }
@@ -135,7 +137,7 @@ pub(crate) fn read_listing(dir: &Path) -> Listing {
         };
         let file_name = item.file_name();
         let name = file_name.to_string_lossy();
-        if is_dot_name(&name) || is_hidden_or_system(&item) {
+        if is_hidden_or_system(&item) {
             continue;
         }
         let path = item.path();
@@ -145,7 +147,9 @@ pub(crate) fn read_listing(dir: &Path) -> Listing {
             Ok(kind) => kind.is_dir(),
             Err(_) => continue,
         };
-        if is_dir && is_heavy_dir_name(&name) {
+        if (is_dir && is_heavy_dir_name(&name))
+            || (is_dot_name(&name) && (is_dir || !crate::is_text_path(&path)))
+        {
             continue;
         }
         let is_markdown = !is_dir && is_markdown_path(&path);
@@ -298,7 +302,9 @@ pub(crate) fn check_text_file(path: &Path) -> Result<(), String> {
     fs::File::open(path)
         .and_then(|file| file.take(SNIFF_BYTES as u64).read_to_end(&mut buf))
         .map_err(fail)?;
-    if looks_like_text(&buf) {
+    if looks_like_text(&buf)
+        || crate::encoding::Encoding::detect(path, &buf) != crate::encoding::Encoding::Utf8
+    {
         Ok(())
     } else {
         Err(tr_format!(
@@ -415,6 +421,7 @@ mod tests {
         assert!(is_heavy_dir_name("node_modules") && is_heavy_dir_name("Target"));
         assert!(!is_heavy_dir_name("targets"));
         assert!(is_visible_relative_path(Path::new("docs/a.md")));
+        assert!(is_visible_relative_path(Path::new("docs/.env")));
         assert!(is_visible_relative_path(Path::new("")));
         assert!(!is_visible_relative_path(Path::new(".git/HEAD")));
         assert!(!is_visible_relative_path(Path::new("docs/.hidden.md")));

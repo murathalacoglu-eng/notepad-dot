@@ -42,13 +42,14 @@ fn replace_page(path: &Path, chunk: &Chunk, text: &str) -> io::Result<()> {
         if io::copy(&mut Read::by_ref(&mut source).take(chunk.start), &mut dest)? != chunk.start {
             return Err(changed());
         }
-        let mut original = vec![0; chunk.text.len()];
+        let expected = chunk.encoding.encode(&chunk.text);
+        let mut original = vec![0; expected.len()];
         source.read_exact(&mut original)?;
-        if original != chunk.text.as_bytes() {
+        if original != *expected {
             return Err(changed());
         }
-        dest.write_all(text.as_bytes())?;
-        let remaining = chunk.revision.len - chunk.start - chunk.text.len() as u64;
+        dest.write_all(&chunk.encoding.encode(text))?;
+        let remaining = chunk.revision.len - chunk.start - expected.len() as u64;
         if io::copy(&mut Read::by_ref(&mut source).take(remaining), &mut dest)? != remaining {
             return Err(changed());
         }
@@ -195,6 +196,33 @@ mod tests {
         explorer_fs::test_temp_dir,
         large_file::{PAGE, read_chunk},
     };
+
+    #[test]
+    fn utf16_pages_preserve_bom_surrogates_and_line_breaks() -> io::Result<()> {
+        let dir = test_temp_dir("reg-pages");
+        let path = dir.join("file.reg");
+        for enc in [
+            crate::encoding::Encoding::Little,
+            crate::encoding::Encoding::Big,
+        ] {
+            let prefix = "a".repeat(PAGE as usize / 2 - 2);
+            for tail in ["📝end", "\r\nend"] {
+                fs::write(
+                    &path,
+                    [enc.bom(), &enc.encode(&format!("{prefix}{tail}"))].concat(),
+                )?;
+                let page = read_chunk(&path, 1)?;
+                assert_eq!(page.text, tail);
+                assert_eq!(read_chunk(&path, 0)?.text, prefix);
+                replace_page(&path, &page, "ğ")?;
+                assert_eq!(
+                    fs::read(&path)?,
+                    [enc.bom(), &enc.encode(&format!("{prefix}ğ"))].concat()
+                );
+            }
+        }
+        fs::remove_dir_all(dir)
+    }
 
     #[test]
     fn stream_save_preserves_neighbouring_bytes_and_rejects_stale_edits() -> io::Result<()> {

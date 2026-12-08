@@ -805,7 +805,7 @@ mod tests {
             Some(dir.clone())
         );
         wait_for_tree(&mut app);
-        assert_eq!(row_names(&app), ["docs", "a.md"]);
+        assert_eq!(row_names(&app), ["docs", "a.md", "notes.txt"]);
         assert_eq!(app.explorer_preferences().root, Some(dir.clone()));
 
         run(&mut app, ExplorerCommand::ToggleShowAllFiles);

@@ -56,6 +56,7 @@ mod disk;
 mod document;
 mod edit_ops;
 mod editor;
+mod encoding;
 mod explorer;
 mod explorer_fs;
 mod explorer_tree;

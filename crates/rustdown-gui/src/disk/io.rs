@@ -8,7 +8,7 @@ use std::{
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt as _;
 
-use crate::app_identity::APP_ID;
+use crate::{app_identity::APP_ID, encoding::Encoding};
 
 const STABLE_READ_RETRIES: usize = 3;
 const STABLE_READ_RETRY_SLEEP: Duration = Duration::from_millis(5);
@@ -89,12 +89,15 @@ pub fn disk_revision(path: &Path) -> io::Result<DiskRevision> {
 }
 
 pub fn read_stable_utf8(path: &Path) -> io::Result<(String, DiskRevision)> {
-    read_for_editor(path, 0)
+    read_for_editor(path, 0).map(|(text, rev, _)| (text, rev))
 }
 
 /// Bound every attempt, even if a log is growing as we read it. An existing
 /// editable buffer may itself have crossed the threshold after a local save.
-pub(crate) fn read_for_editor(path: &Path, base_len: usize) -> io::Result<(String, DiskRevision)> {
+pub(crate) fn read_for_editor(
+    path: &Path,
+    base_len: usize,
+) -> io::Result<(String, DiskRevision, Encoding)> {
     use std::io::Read as _;
     let limit = (crate::large_file::THRESHOLD - 1).max(base_len as u64);
     let mut last_err = None;
@@ -104,9 +107,9 @@ pub(crate) fn read_for_editor(path: &Path, base_len: usize) -> io::Result<(Strin
         if before.len > limit {
             return Err(io::ErrorKind::FileTooLarge.into());
         }
-        let mut text = String::with_capacity(before.len as usize);
-        if let Err(err) = fs::File::open(path)
-            .and_then(|file| file.take(before.len + 1).read_to_string(&mut text))
+        let mut bytes = Vec::with_capacity(before.len as usize);
+        if let Err(err) =
+            fs::File::open(path).and_then(|file| file.take(before.len + 1).read_to_end(&mut bytes))
         {
             last_err = Some(err);
             std::thread::sleep(STABLE_READ_RETRY_SLEEP);
@@ -122,8 +125,15 @@ pub(crate) fn read_for_editor(path: &Path, base_len: usize) -> io::Result<(Strin
             }
         };
 
-        if before == after && text.len() as u64 == after.len {
-            return Ok((text, after));
+        if before == after && bytes.len() as u64 == after.len {
+            let encoding = Encoding::detect(path, &bytes);
+            let text = if encoding == Encoding::Utf8 {
+                String::from_utf8(bytes)
+                    .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?
+            } else {
+                encoding.decode(&bytes[encoding.bom().len()..])?
+            };
+            return Ok((text, after, encoding));
         }
 
         std::thread::sleep(STABLE_READ_RETRY_SLEEP);
@@ -138,6 +148,10 @@ pub(crate) fn read_for_editor(path: &Path, base_len: usize) -> io::Result<(Strin
 }
 
 pub fn atomic_write_utf8(path: &Path, contents: &str) -> io::Result<()> {
+    atomic_write_text(path, contents, Encoding::Utf8)
+}
+
+pub(crate) fn atomic_write_text(path: &Path, contents: &str, encoding: Encoding) -> io::Result<()> {
     let dir = match path.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
         _ => Path::new("."),
@@ -166,7 +180,8 @@ pub fn atomic_write_utf8(path: &Path, contents: &str) -> io::Result<()> {
         };
 
         let result = (|| -> io::Result<()> {
-            file.write_all(contents.as_bytes())?;
+            file.write_all(encoding.bom())?;
+            file.write_all(&encoding.encode(contents))?;
             file.sync_all()?;
 
             if fs::rename(&tmp_path, path).is_ok() {

@@ -595,10 +595,12 @@ impl ExplorerTree {
             }
             Some(Ok(entries)) => {
                 let before = rows.len();
-                for entry in entries
-                    .iter()
-                    .filter(|entry| entry.is_dir || entry.is_markdown || show_all)
-                {
+                for entry in entries.iter().filter(|entry| {
+                    entry.is_dir
+                        || entry.is_markdown
+                        || show_all
+                        || crate::is_text_path(&entry.path)
+                }) {
                     let expanded = entry.is_dir && self.expanded.contains(&entry.path);
                     let kind = if entry.is_dir {
                         RowKind::Folder { expanded }
@@ -742,7 +744,10 @@ mod tests {
         let mut tree = ExplorerTree::new(dir.clone());
         assert!(tree.is_loading());
         wait_idle(&mut tree, false);
-        assert_eq!(names(&tree), ["> docs", "> empty", "readme.md"]);
+        assert_eq!(
+            names(&tree),
+            ["> docs", "> empty", "notes.txt", "readme.md"]
+        );
         // Only the root was read.
         assert_eq!(tree.listings.len(), 1);
 
@@ -750,7 +755,7 @@ mod tests {
         tree.prepare_rows(false);
         assert_eq!(
             names(&tree),
-            ["v docs", "  (loading)", "> empty", "readme.md"]
+            ["v docs", "  (loading)", "> empty", "notes.txt", "readme.md"]
         );
         wait_idle(&mut tree, false);
         assert_eq!(
@@ -761,6 +766,7 @@ mod tests {
                 "  guide2.md",
                 "  guide10.md",
                 "> empty",
+                "notes.txt",
                 "readme.md"
             ]
         );
@@ -784,7 +790,10 @@ mod tests {
 
         tree.collapse_all();
         tree.prepare_rows(false);
-        assert_eq!(names(&tree), ["> docs", "> empty", "readme.md"]);
+        assert_eq!(
+            names(&tree),
+            ["> docs", "> empty", "notes.txt", "readme.md"]
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -877,6 +886,7 @@ mod tests {
                 "  guide3.md",
                 "  guide10.md",
                 "> empty",
+                "notes.txt",
                 "readme.md"
             ]
         );
@@ -958,8 +968,8 @@ mod tests {
         assert_eq!(tree.rows()[2].path, file);
         assert_eq!(tree.take_scroll_index(), None, "scrolls once");
 
-        // A file hidden by the Markdown filter: highlighted, no scroll.
-        let txt = dir.join("notes.txt");
+        // A file hidden by the text filter: highlighted, no scroll.
+        let txt = dir.join("image.png");
         tree.reveal(tree.tree_path_for(&txt));
         tree.prepare_rows(false);
         assert_eq!(tree.take_scroll_index(), None);

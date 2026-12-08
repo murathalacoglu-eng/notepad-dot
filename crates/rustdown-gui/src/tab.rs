@@ -22,7 +22,7 @@ use crate::{
     AUTO_SAVE_INTERVAL, AUTO_SAVE_RETRY, BundledDoc, STATS_RECALC_DEBOUNCE, SideBySideScrollSource,
     default_image_uri_scheme,
     disk::{
-        io::{DiskRevision, atomic_write_utf8, disk_revision, read_stable_utf8},
+        io::{DiskRevision, atomic_write_utf8, disk_revision, read_for_editor},
         sync::DiskSyncState,
     },
     document::{Document, DocumentStats},
@@ -60,6 +60,7 @@ pub(crate) struct Tab {
     pub(crate) id: TabId,
     pub(crate) doc: Document,
     pub(crate) reader: Option<crate::large_file::Reader>,
+    encoding: crate::encoding::Encoding,
     /// How this document is shown.  While the tab is active the app's
     /// `mode` is the live value; it is stored back here when another tab
     /// becomes active.
@@ -105,6 +106,7 @@ impl Default for Tab {
             id: next_tab_id(),
             doc: Document::default(),
             reader: None,
+            encoding: crate::encoding::Encoding::Utf8,
             mode: crate::Mode::default(),
             disk: DiskSyncState::default(),
             nav: nav::panel::NavState::default(),
@@ -136,8 +138,11 @@ impl Tab {
     /// bound to that path (saved on first Save).
     pub(crate) fn from_path(path: PathBuf) -> io::Result<Self> {
         let mut tab = Self::default();
-        match read_stable_utf8(&path) {
-            Ok((text, disk_rev)) => tab.load_document(path, text, Some(disk_rev)),
+        match read_for_editor(&path, 0) {
+            Ok((text, disk_rev, encoding)) => {
+                tab.load_document(path, text, Some(disk_rev));
+                tab.encoding = encoding;
+            }
             Err(err) if err.kind() == io::ErrorKind::FileTooLarge => {
                 tab.reader = Some(crate::large_file::Reader::new(disk_revision(&path)?.len));
                 tab.doc.path = Some(path);
@@ -413,12 +418,15 @@ impl Tab {
         let saving_to_current_path = self.doc.path.as_deref() == Some(path.as_path());
 
         if !self.disk.awaits_answer() && saving_to_current_path {
-            match crate::disk::io::read_for_editor(&path, self.doc.base_text.len()) {
+            match read_for_editor(&path, self.doc.base_text.len()) {
                 Err(err) if err.kind() == io::ErrorKind::FileTooLarge => {
                     self.error = Some(crate::large_file::save_as_notice().to_owned());
                     return false;
                 }
-                Ok((disk_text, disk_rev)) => self.incorporate_disk_text(disk_text, disk_rev),
+                Ok((disk_text, disk_rev, encoding)) => {
+                    self.encoding = encoding;
+                    self.incorporate_disk_text(disk_text, disk_rev);
+                }
                 Err(err) if err.kind() == io::ErrorKind::NotFound => {}
                 Err(err) => {
                     self.error.get_or_insert_with(|| {
@@ -428,6 +436,7 @@ impl Tab {
                             "Kayıt öncesi yeniden yükleme başarısız: {err}"
                         )
                     });
+                    return false;
                 }
             }
         }
@@ -436,7 +445,12 @@ impl Tab {
             return false;
         }
 
-        match atomic_write_utf8(&path, self.doc.text.as_str()) {
+        let write = if self.encoding == crate::encoding::Encoding::Utf8 {
+            atomic_write_utf8(&path, self.doc.text.as_str())
+        } else {
+            crate::disk::io::atomic_write_text(&path, self.doc.text.as_str(), self.encoding)
+        };
+        match write {
             Ok(()) => {
                 if update_doc_path {
                     self.doc.path = Some(path.clone());
