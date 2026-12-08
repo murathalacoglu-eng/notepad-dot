@@ -8,12 +8,12 @@ Open a 1 GB log, edit a section and save it without loading the whole file into 
 
 **Windows 10 / 11 x64** · **12 languages** · **Portable ZIP or installer** · **MIT**
 
-| Download 1.2.5 | Choose this if you want to… |
+| Download 1.2.6 | Choose this if you want to… |
 | --- | --- |
-| **[Windows installer · Kurulum EXE](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.2.5/NotepadDot-1.2.5-setup.exe)** | Add a Start menu entry, register file types or enable Markdown preview in File Explorer. |
-| **[Portable edition · Taşınabilir ZIP](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.2.5/NotepadDot-1.2.5-portable.zip)** | Extract the ZIP and run `NotepadDot.exe`. Settings stay in the adjacent `data` folder. |
+| **[Windows installer · Kurulum EXE](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.2.6/NotepadDot-1.2.6-setup.exe)** | Add a Start menu entry, register file types or enable Markdown preview in File Explorer. |
+| **[Portable edition · Taşınabilir ZIP](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.2.6/NotepadDot-1.2.6-portable.zip)** | Extract the ZIP and run `NotepadDot.exe`. Settings stay in the adjacent `data` folder. |
 
-The binaries are unsigned. Compare the SHA-256 hash with the matching checksum on the [release page](https://github.com/murathalacoglu-eng/notepad-dot/releases/tag/v1.2.5) before running them.
+The binaries are unsigned. Compare the SHA-256 hash with the matching checksum on the [release page](https://github.com/murathalacoglu-eng/notepad-dot/releases/tag/v1.2.6) before running them.
 
 ## Large file editor for Windows
 
@@ -23,7 +23,13 @@ Working with a big log file? Open it with **Ctrl+O**. At 8 MiB, Notepad. switche
 - Saving streams a replacement file in the same folder. Keep enough free disk space for one complete copy.
 - Printing and PDF export are available in the regular editor. Large files use the section editor.
 
-## New in 1.2.5 · Yenilikler
+## New in 1.2.6 · Yenilikler
+
+**Undo keeps your cursors.** Press **Ctrl+Z** after a multi-cursor edit to restore all selections and their directions. Type again to replace them together, or use **Ctrl+Y** or **Ctrl+Shift+Z** to redo. This works in the regular editor and in **Edit section** for large files.
+
+**Geri aldığınızda imleçler korunur.** Toplu düzenlemeden sonra **Ctrl+Z** ile tüm seçimleri ve yönlerini geri getirin. Yeni metni doğrudan yazabilir veya **Ctrl+Y** ya da **Ctrl+Shift+Z** ile işlemi yineleyebilirsiniz. Bu özellik büyük dosyalarda **Bölümü düzenle** penceresinde de çalışır.
+
+## Multi-cursor editing and search · Çoklu imleç ve arama
 
 Search across the whole file, then use multiple cursors inside the section you want to change. Up to 10,000 cursors are supported.
 
