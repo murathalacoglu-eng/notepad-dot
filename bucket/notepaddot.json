@@ -1,13 +1,13 @@
 {
-    "version": "1.2.2",
+    "version": "1.2.3",
     "description": "A Notepad-style Markdown editor for Windows: formatted editing, tables, Mermaid diagrams and spell check.",
     "homepage": "https://github.com/murathalacoglu-eng/notepad-dot",
     "license": "MIT",
     "notes": "Settings are kept in Scoop's persist folder. To open .md files with Notepad., use Settings > Make Notepad. the default. The Explorer preview pane needs the installer version.",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.2.2/NotepadDot-1.2.2-portable.zip",
-            "hash": "42b5a1e1d64ca8d4fa1a3c0b4bd3796285c0eaf17bb282af6a9e206b81e4ce0e"
+            "url": "https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.2.3/NotepadDot-1.2.3-portable.zip",
+            "hash": "ceec9f44f92962f5940780982536a2c43ce17ed48165964346398827fbd4a0fe"
         }
     },
     "bin": "NotepadDot.exe",
