@@ -79,6 +79,7 @@ mod md;
 mod md_commands;
 mod menu;
 mod mermaid;
+mod multi;
 mod nav;
 mod preferences;
 mod print;

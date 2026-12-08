@@ -104,6 +104,8 @@ pub(crate) const EDIT_MENU_GROUPS: [&[(&str, AppCommand)]; 5] = [
     ],
     &[
         ("Tümünü seç", AppCommand::SelectAll),
+        ("Tüm eşleşmeleri seç", AppCommand::SelectOccurrences),
+        ("Satır sonlarına imleç ekle", AppCommand::LineCursors),
         ("Saat ve tarih ekle", AppCommand::InsertTimeDate),
     ],
     &[("Belgeyi biçimlendir", AppCommand::FormatDocument)],

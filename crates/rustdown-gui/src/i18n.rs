@@ -162,6 +162,8 @@ pub(crate) fn menu_label(label: &str) -> &str {
         "Değiştir…" => "Replace…",
         "Satıra git…" => "Go to…",
         "Tümünü seç" => "Select all",
+        "Tüm eşleşmeleri seç" => "Select all occurrences",
+        "Satır sonlarına imleç ekle" => "Add cursors to line ends",
         "Saat ve tarih ekle" => "Insert time/date",
         "Belgeyi biçimlendir" => "Format document",
         "Örnek belge" => "Demo document",

@@ -135,7 +135,7 @@ impl Search {
         self.direction = None;
     }
 
-    pub(crate) fn request(&mut self, direction: Option<bool>) {
+    pub(crate) const fn request(&mut self, direction: Option<bool>) {
         self.focus = direction.is_none() || self.query.is_empty();
         self.direction = direction;
     }

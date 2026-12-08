@@ -71,9 +71,11 @@ impl EditAvailability {
             | AppCommand::Duplicate
             | AppCommand::InsertTimeDate
             | AppCommand::GoToLine => self.editor,
-            AppCommand::SelectAll | AppCommand::FindNext | AppCommand::FindPrevious => {
-                self.editor && self.text
-            }
+            AppCommand::SelectAll
+            | AppCommand::FindNext
+            | AppCommand::FindPrevious
+            | AppCommand::SelectOccurrences
+            | AppCommand::LineCursors => self.editor && self.text,
             _ => true,
         }
     }

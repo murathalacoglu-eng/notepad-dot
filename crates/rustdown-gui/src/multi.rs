@@ -1,0 +1,346 @@
+//! One ordered set of byte ranges, one undo transaction per input event.
+//! The first selection uses egui's cursor; the rest share the same galley.
+use crate::{
+    edit_ops::{char_to_byte, paint_inactive_selection},
+    line_ending::{self, EndOfLine},
+};
+use eframe::egui::{
+    self, Event, Key,
+    text::{CCursor, CCursorRange},
+};
+use std::{
+    ops::Range,
+    sync::{Arc, Weak},
+    time::Duration,
+};
+
+#[derive(Default)]
+pub(crate) struct Multi {
+    ranges: Vec<Range<usize>>,
+    cursors: Vec<CCursorRange>,
+    source: Weak<String>,
+    pub(crate) notice: Option<&'static str>,
+}
+
+fn bytes(text: &str, range: CCursorRange) -> Range<usize> {
+    let [a, b] = range.sorted_cursors();
+    char_to_byte(text, a.index)..char_to_byte(text, b.index)
+}
+
+fn selections(text: &str, selection: Range<usize>, lines: bool) -> Vec<Range<usize>> {
+    if lines {
+        let mut start = text[..selection.start].rfind('\n').map_or(0, |n| n + 1);
+        let mut result = Vec::new();
+        loop {
+            let end = text[start..].find('\n').map_or(text.len(), |n| n + start);
+            let at = if text[..end].ends_with('\r') {
+                end - 1
+            } else {
+                end
+            };
+            result.push(at..at);
+            if end + 1 >= selection.end || result.len() > MAX_CURSORS {
+                break;
+            }
+            start = end + 1;
+        }
+        return result;
+    }
+    let mut a = selection.start;
+    let mut b = selection.end;
+    if a == b {
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        for c in text[..a].chars().rev().take_while(|c| word(*c)) {
+            a -= c.len_utf8();
+        }
+        for c in text[b..].chars().take_while(|c| word(*c)) {
+            b += c.len_utf8();
+        }
+    }
+    let needle = &text[a..b];
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    text.match_indices(needle)
+        .take(MAX_CURSORS + 1)
+        .map(|(n, _)| n..n + needle.len())
+        .collect()
+}
+
+const MAX_CURSORS: usize = 10_000;
+
+enum Input {
+    Insert(String),
+    Back,
+    Delete,
+    Copy,
+    Cut,
+    Exit,
+}
+
+impl Multi {
+    pub(crate) const fn active(&self) -> bool {
+        !self.ranges.is_empty()
+    }
+
+    fn set(
+        &mut self,
+        ctx: &egui::Context,
+        id: egui::Id,
+        text: &Arc<String>,
+        mut ranges: Vec<Range<usize>>,
+    ) {
+        *self = Self::default();
+        if ranges.len() > MAX_CURSORS {
+            self.notice = Some(tr!(
+                "Too many cursors (max 10,000)",
+                "En fazla 10.000 imleç eklenebilir"
+            ));
+            return;
+        }
+        ranges.sort_unstable_by_key(|r| r.start);
+        ranges.dedup();
+        let mut last = 0;
+        let mut pos = 0;
+        let mut cursors = Vec::with_capacity(ranges.len());
+        for r in &ranges {
+            pos += text[last..r.start].chars().count();
+            let start = CCursor::new(pos);
+            pos += text[r.clone()].chars().count();
+            cursors.push(CCursorRange::two(start, CCursor::new(pos)));
+            last = r.end;
+        }
+        let Some(&first) = cursors.first() else {
+            return;
+        };
+        let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
+        state.cursor.set_char_range(Some(first));
+        state.store(ctx, id);
+        if ranges.len() > 1 {
+            self.ranges = ranges;
+            self.cursors = cursors;
+            self.source = Arc::downgrade(text);
+        }
+        ctx.request_repaint();
+    }
+
+    pub(crate) fn select(
+        &mut self,
+        ctx: &egui::Context,
+        id: egui::Id,
+        text: &Arc<String>,
+        lines: bool,
+    ) {
+        let range = egui::TextEdit::load_state(ctx, id)
+            .and_then(|s| s.cursor.char_range())
+            .unwrap_or_default();
+        self.set(ctx, id, text, selections(text, bytes(text, range), lines));
+        ctx.memory_mut(|m| m.request_focus(id));
+    }
+
+    fn replace(
+        &mut self,
+        ctx: &egui::Context,
+        id: egui::Id,
+        text: &mut Arc<String>,
+        input: &Input,
+        eol: EndOfLine,
+    ) {
+        if matches!(input, Input::Copy | Input::Cut) {
+            let parts: Vec<_> = self
+                .ranges
+                .iter()
+                .filter(|r| !r.is_empty())
+                .map(|r| &text[r.clone()])
+                .collect();
+            if !parts.is_empty() {
+                ctx.copy_text(parts.join(eol.as_str()));
+            }
+            if matches!(input, Input::Copy) {
+                return;
+            }
+        }
+        let inserted = match input {
+            Input::Insert(s) => line_ending::normalize(s, eol),
+            _ => "".into(),
+        };
+        if inserted.len().saturating_mul(self.ranges.len()) > 32 * 1024 * 1024 {
+            self.notice = Some(tr!("Paste too large", "Yapıştırılacak metin çok büyük"));
+            return;
+        }
+        let mut out = String::with_capacity(text.len());
+        let mut last = 0;
+        let mut next = Vec::with_capacity(self.ranges.len());
+        for r in &self.ranges {
+            let mut range = r.clone();
+            if range.is_empty() {
+                if matches!(input, Input::Back) {
+                    let before = &text[..range.start];
+                    range.start -= if before.ends_with("\r\n") {
+                        2
+                    } else {
+                        before.chars().next_back().map_or(0, char::len_utf8)
+                    };
+                } else if matches!(input, Input::Delete) {
+                    let after = &text[range.end..];
+                    range.end += if after.starts_with("\r\n") {
+                        2
+                    } else {
+                        after.chars().next().map_or(0, char::len_utf8)
+                    };
+                }
+            }
+            if range.start > last {
+                out.push_str(&text[last..range.start]);
+            }
+            out.push_str(&inserted);
+            next.push(out.len()..out.len());
+            last = last.max(range.end);
+        }
+        out.push_str(&text[last..]);
+        let Some(&first) = self.cursors.first() else {
+            return;
+        };
+        let state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
+        let mut undo = state.undoer();
+        undo.add_undo(&(first, text.as_str().to_owned()));
+        *text = Arc::new(out);
+        self.set(ctx, id, text, next);
+        let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
+        undo.add_undo(&(
+            state.cursor.char_range().unwrap_or_default(),
+            text.as_str().to_owned(),
+        ));
+        state.set_undoer(undo);
+        state.store(ctx, id);
+    }
+
+    pub(crate) fn input(
+        &mut self,
+        ctx: &egui::Context,
+        id: egui::Id,
+        text: &mut Arc<String>,
+        eol: EndOfLine,
+    ) -> bool {
+        if !self.active() {
+            return false;
+        }
+        if !self.source.ptr_eq(&Arc::downgrade(text)) {
+            *self = Self::default();
+            return false;
+        }
+        if !ctx.memory(|m| m.has_focus(id)) {
+            return false;
+        }
+        let mut events = Vec::new();
+        ctx.input_mut(|i| {
+            i.events.retain(|event| {
+                let action = match event {
+                    Event::Text(s) | Event::Paste(s) if !s.is_empty() => Input::Insert(s.clone()),
+                    Event::Copy => Input::Copy,
+                    Event::Cut => Input::Cut,
+                    Event::Key {
+                        key,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } => match key {
+                        Key::Backspace => Input::Back,
+                        Key::Delete => Input::Delete,
+                        Key::Enter => Input::Insert(eol.as_str().to_owned()),
+                        Key::Tab => Input::Insert("\t".to_owned()),
+                        Key::Escape => Input::Exit,
+                        Key::ArrowUp
+                        | Key::ArrowDown
+                        | Key::ArrowLeft
+                        | Key::ArrowRight
+                        | Key::Home
+                        | Key::End
+                        | Key::PageUp
+                        | Key::PageDown => {
+                            events.push(Input::Exit);
+                            return true;
+                        }
+                        Key::Z | Key::Y | Key::A if modifiers.command => {
+                            events.push(Input::Exit);
+                            return true;
+                        }
+                        _ => return true,
+                    },
+                    _ => return true,
+                };
+                events.push(action);
+                false
+            })
+        });
+        let initial = Arc::downgrade(text);
+        for event in events {
+            if matches!(event, Input::Exit) {
+                *self = Self::default();
+                break;
+            }
+            self.replace(ctx, id, text, &event, eol);
+        }
+        !initial.ptr_eq(&Arc::downgrade(text))
+    }
+
+    pub(crate) fn paint(
+        &mut self,
+        ui: &egui::Ui,
+        edit: &egui::text_edit::TextEditOutput,
+        text: &Arc<String>,
+        before: Option<CCursorRange>,
+    ) {
+        let ctx = ui.ctx();
+        if edit.response.is_pointer_button_down_on()
+            && ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary))
+        {
+            if ui.input(|i| i.modifiers.alt)
+                && let Some(pos) = edit.response.interact_pointer_pos()
+            {
+                let char_index = edit.galley.cursor_from_pos(pos - edit.galley_pos).index;
+                let mut at = char_to_byte(text, char_index);
+                if line_ending::inside_crlf(text, at) {
+                    at -= 1;
+                }
+                let mut ranges = std::mem::take(&mut self.ranges);
+                if ranges.is_empty()
+                    && let Some(old) = before
+                {
+                    ranges.push(bytes(text, old));
+                }
+                if let Some(i) = ranges.iter().position(|r| r.start <= at && at <= r.end) {
+                    if ranges.len() > 1 {
+                        ranges.remove(i);
+                    }
+                } else {
+                    ranges.push(at..at);
+                }
+                self.set(ctx, edit.response.id, text, ranges);
+            } else {
+                *self = Self::default();
+            }
+        }
+        if !self.active() {
+            return;
+        }
+        let blink = ui.input(|i| i.time.rem_euclid(1.0) < 0.6);
+        let focused = edit.response.has_focus();
+        if focused {
+            ctx.request_repaint_after(Duration::from_millis(150));
+        }
+        for cursor in self.cursors.iter().skip(1) {
+            paint_inactive_selection(ui, &edit.galley, edit.galley_pos, *cursor);
+            if focused && blink {
+                let rect = edit
+                    .galley
+                    .pos_from_cursor(cursor.primary)
+                    .translate(edit.galley_pos.to_vec2());
+                ui.painter().line_segment(
+                    [rect.left_top(), rect.left_bottom()],
+                    egui::Stroke::new(1.6, ui.visuals().strong_text_color()),
+                );
+            }
+        }
+    }
+}

@@ -59,6 +59,7 @@ pub(crate) struct PreviewStyleCache {
 pub(crate) struct Tab {
     pub(crate) id: TabId,
     pub(crate) doc: Document,
+    pub(crate) multi: crate::multi::Multi,
     pub(crate) reader: Option<crate::large_file::Reader>,
     encoding: crate::encoding::Encoding,
     /// How this document is shown.  While the tab is active the app's
@@ -105,6 +106,7 @@ impl Default for Tab {
         Self {
             id: next_tab_id(),
             doc: Document::default(),
+            multi: crate::multi::Multi::default(),
             reader: None,
             encoding: crate::encoding::Encoding::Utf8,
             mode: crate::Mode::default(),

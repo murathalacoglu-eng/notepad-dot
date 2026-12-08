@@ -56,6 +56,8 @@ pub(crate) enum AppCommand {
     /// Insert the local time and date at the caret (F5).
     InsertTimeDate,
     Duplicate,
+    SelectOccurrences,
+    LineCursors,
     Find,
     /// Select the next / previous match of the find-bar query (F3 / Shift+F3).
     FindNext,
@@ -171,7 +173,7 @@ fn modifier_count(modifiers: Modifiers) -> u8 {
 ///
 /// Ctrl+B / Ctrl+I / Ctrl+K / Ctrl+E / Ctrl+1–6 and Ctrl+Shift+letters are
 /// left free for the formatting group.
-const fn core_shortcuts() -> [(KeyboardShortcut, AppCommand); 31] {
+const fn core_shortcuts() -> [(KeyboardShortcut, AppCommand); 33] {
     let key = KeyboardShortcut::new;
     [
         (key(CMD_SHIFT, Key::S), AppCommand::SaveAs),
@@ -204,6 +206,11 @@ const fn core_shortcuts() -> [(KeyboardShortcut, AppCommand); 31] {
         (key(CMD, Key::PageUp), AppCommand::PrevTab),
         (key(CMD, Key::F), AppCommand::Find),
         (key(CMD, Key::D), AppCommand::Duplicate),
+        (key(CMD, Key::F2), AppCommand::SelectOccurrences),
+        (
+            key(Modifiers::ALT.plus(Modifiers::SHIFT), Key::I),
+            AppCommand::LineCursors,
+        ),
         (key(CMD, Key::G), AppCommand::GoToLine),
         (key(CMD, Key::Enter), AppCommand::CycleMode),
         (key(CMD, Key::Plus), AppCommand::ZoomIn),
@@ -251,6 +258,8 @@ impl AppCommand {
                 | Self::SelectAll
                 | Self::InsertTimeDate
                 | Self::Duplicate
+                | Self::SelectOccurrences
+                | Self::LineCursors
                 | Self::Replace
                 | Self::GoToLine
                 | Self::FormatDocument
@@ -341,6 +350,15 @@ impl RustdownApp {
                 }
             }
             AppCommand::Duplicate => self.duplicate(ctx),
+            AppCommand::SelectOccurrences | AppCommand::LineCursors => {
+                if self.mode.uses_editor() {
+                    let tab = self.tab_mut();
+                    let id = tab.editor_id();
+                    tab.multi
+                        .select(ctx, id, &tab.doc.text, cmd == AppCommand::LineCursors);
+                    self.focus_editor = true;
+                }
+            }
             AppCommand::Paste => self.paste_into_editor(ctx),
             AppCommand::Find => self.open_search(false),
             AppCommand::FindNext => self.find_in_editor(ctx, true),

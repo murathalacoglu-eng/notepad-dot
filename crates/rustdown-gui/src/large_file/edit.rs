@@ -69,6 +69,7 @@ fn replace_page(path: &Path, chunk: &Chunk, text: &str) -> io::Result<()> {
 pub(super) struct Edit {
     text: Arc<String>,
     eol: EndOfLine,
+    multi: crate::multi::Multi,
     pending: Option<mpsc::Receiver<io::Result<()>>>,
     error: Option<String>,
     focus: bool,
@@ -84,6 +85,7 @@ impl Edit {
     pub(super) fn new(chunk: &Chunk) -> Self {
         Self {
             text: Arc::new(chunk.text.clone()),
+            multi: crate::multi::Multi::default(),
             eol: EndOfLine::detect(&chunk.text).unwrap_or(EndOfLine::NEW_DOCUMENT),
             pending: None,
             error: None,
@@ -142,6 +144,27 @@ impl Edit {
                 });
                 return;
             }
+            let editor_id = egui::Id::new(("page_text", id, chunk.number, chunk.revision.modified));
+            for (lines, modifiers, key) in [
+                (false, egui::Modifiers::COMMAND, egui::Key::F2),
+                (
+                    true,
+                    egui::Modifiers::ALT.plus(egui::Modifiers::SHIFT),
+                    egui::Key::I,
+                ),
+            ] {
+                let shortcut =
+                    crate::shortcuts::mapped(ctx, egui::KeyboardShortcut::new(modifiers, key));
+                if ui.input_mut(|i| i.consume_shortcut(&shortcut)) {
+                    self.multi.select(ctx, editor_id, &self.text, lines);
+                }
+            }
+            self.multi.input(ctx, editor_id, &mut self.text, self.eol);
+            if let Some(msg) = self.multi.notice.take() {
+                self.error = Some(msg.to_owned());
+            }
+            let before =
+                egui::TextEdit::load_state(ctx, editor_id).and_then(|s| s.cursor.char_range());
             let seq = Cell::new(0);
             let mut buffer = TrackedTextBuffer {
                 text: &mut self.text,
@@ -151,15 +174,15 @@ impl Edit {
             egui::ScrollArea::vertical()
                 .max_height(size.y * 0.6)
                 .show(ui, |ui| {
-                    let response = ui.add(
-                        egui::TextEdit::multiline(&mut buffer)
-                            .id_salt((id, chunk.number, chunk.revision.modified))
-                            .font(egui::TextStyle::Monospace)
-                            .desired_rows(15)
-                            .desired_width(f32::INFINITY),
-                    );
+                    let edit = egui::TextEdit::multiline(&mut buffer)
+                        .id(editor_id)
+                        .font(egui::TextStyle::Monospace)
+                        .desired_rows(15)
+                        .desired_width(f32::INFINITY)
+                        .show(ui);
+                    self.multi.paint(ui, &edit, buffer.text, before);
                     if std::mem::take(&mut self.focus) {
-                        response.request_focus();
+                        edit.response.request_focus();
                     }
                 });
             if let Some(error) = &self.error {

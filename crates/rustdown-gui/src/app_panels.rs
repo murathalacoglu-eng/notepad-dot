@@ -376,6 +376,17 @@ impl RustdownApp {
         // Edit-menu commands queue input events for the editor; they need
         // it focused, which may take one more frame.
         let focus_later = self.inject_pending_editor_events(ui.ctx(), editor_id, tab_id);
+        let tab = self.tab_mut();
+        if tab
+            .multi
+            .input(ui.ctx(), editor_id, &mut tab.doc.text, tab.doc.line_ending)
+        {
+            tab.bump_edit_seq();
+            tab.note_text_changed(true);
+        }
+        if let Some(message) = tab.multi.notice.take() {
+            tab.error = Some(message.to_owned());
+        }
         let focus_editor = std::mem::take(&mut self.focus_editor) || focus_later;
         let scroll_to_cursor = std::mem::take(&mut self.editor_ops.scroll_to_cursor);
         let cursor_before = egui::TextEdit::load_state(ui.ctx(), editor_id)
@@ -384,7 +395,8 @@ impl RustdownApp {
         // editor reads the key.
         // Tables take Tab, Shift+Tab and Enter (`table_edit`); lists
         // continue themselves on Enter.  Both before the editor reads keys.
-        if ui.ctx().memory(|memory| memory.has_focus(editor_id))
+        if !self.tab().multi.active()
+            && ui.ctx().memory(|memory| memory.has_focus(editor_id))
             && let Some(range) = cursor_before
         {
             let text = self.tab().doc.text.clone();
@@ -473,6 +485,7 @@ impl RustdownApp {
                         editor.min_size(editor_size).show(ui)
                     })
                     .inner;
+                tab.multi.paint(ui, &edit, buffer.text, cursor_before);
                 // Diagram pictures (Mermaid blocks off the caret).
                 if let Some(cache) = editor_galley_cache.as_ref() {
                     for (rect, uri) in &cache.pictures {
