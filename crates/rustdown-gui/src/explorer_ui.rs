@@ -467,12 +467,29 @@ fn path_items(ui: &mut egui::Ui, path: &Path, out: &mut Vec<ExplorerCommand>) {
     if item(ui, tr!("Copy path", "Yolu kopyala")) {
         out.push(ExplorerCommand::CopyPath(path.to_path_buf()));
     }
-    if item(
-        ui,
-        tr!("Reveal in File Explorer", "Dosya Gezgini'nde göster"),
-    ) {
-        out.push(ExplorerCommand::RevealInFileExplorer(path.to_path_buf()));
+    if let Some(command) = reveal_item(ui, Some(path)) {
+        out.push(command);
     }
+}
+
+/// A shared action for the folder tree, recent files and file tabs.
+pub(crate) fn reveal_item(ui: &mut egui::Ui, path: Option<&Path>) -> Option<ExplorerCommand> {
+    if menu::menu_row(
+        ui,
+        tr!("Reveal in File Explorer", "Klasörde göster"),
+        Mark::None,
+        &menu::Trailing::Nothing,
+        path.is_some(),
+    )
+    .clicked()
+    {
+        let path = path?;
+        ui.close();
+        return Some(ExplorerCommand::RevealInFileExplorer(
+            crate::explorer_fs::normalize_root(path),
+        ));
+    }
+    None
 }
 
 // ── Painted icons ───────────────────────────────────────────────────────

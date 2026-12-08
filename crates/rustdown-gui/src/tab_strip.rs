@@ -274,25 +274,10 @@ fn tab_button(
         .on_hover_text(tr!("Close tab", "Sekmeyi kapat"));
     let response = response.on_hover_text(tab.doc.path_label());
     crate::menu::context_menu(&response, |ui| {
-        use crate::menu::{self, Mark, Trailing};
-        menu::hide_lead_column(ui);
+        crate::menu::hide_lead_column(ui);
         let path = tab.doc.path.as_deref().filter(|path| path.is_file());
-        if menu::menu_row(
-            ui,
-            tr!("Reveal in File Explorer", "Klasörde göster"),
-            Mark::None,
-            &Trailing::Nothing,
-            path.is_some(),
-        )
-        .clicked()
-            && let Some(path) = path
-        {
-            cmds.push(AppCommand::Explorer(
-                crate::explorer::ExplorerCommand::RevealInFileExplorer(crate::tab::canonical_path(
-                    path,
-                )),
-            ));
-            ui.close();
+        if let Some(command) = crate::explorer_ui::reveal_item(ui, path) {
+            cmds.push(AppCommand::Explorer(command));
         }
     });
 

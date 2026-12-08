@@ -482,11 +482,7 @@ fn explorer_context_menus_use_the_menu_rows() {
     let secondary = egui::PointerButton::Secondary;
     let folder = crate::explorer_ui::PANEL_TITLE.to_owned();
     for (target, items, lead) in [
-        (
-            "notes.md",
-            ["Yolu kopyala", "Dosya Gezgini'nde göster"],
-            0.0,
-        ),
+        ("notes.md", ["Yolu kopyala", "Klasörde göster"], 0.0),
         (
             folder.as_str(),
             ["Tümünü daralt", "Tüm dosyaları göster"],
@@ -525,4 +521,23 @@ fn explorer_context_menus_use_the_menu_rows() {
             );
         }
     }
+}
+
+#[test]
+fn recent_file_context_menu_does_not_open_the_document() {
+    let mut window = Window::new("recent-context");
+    let mut app = window.app(&UserPreferences::default());
+    app.note_recent_file(&window.folder.join("notes.md"));
+    let active = app.tab().id;
+    let _ = window.frames(&mut app, Vec::new());
+    let output = window.click(&mut app, egui::pos2(15.0, 197.0));
+    assert_eq!(
+        app.explorer_preferences().page,
+        crate::explorer::SidebarPage::Recent
+    );
+    let labels = text_rects(&output, "notes.md");
+    assert_eq!(labels.len(), 1);
+    let menu = window.click_with(&mut app, labels[0].center(), egui::PointerButton::Secondary);
+    assert!(!text_rects(&menu, "Klasörde göster").is_empty());
+    assert_eq!(app.tab().id, active);
 }

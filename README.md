@@ -18,14 +18,14 @@ Türkçe · English · Deutsch · Español · Français · Português · Рус�
 
 ## Using Notepad. · Kullanım
 
-- Right-click a saved tab and choose **Reveal in File Explorer** to select that file in its folder.
+- Right-click a saved tab or an entry in **Recent files** and choose **Reveal in File Explorer** to select that file in its folder.
 - **Folder tree** and **Recent files** are vertical tabs on the left. Click a tab to show or hide its pane. Pin it to keep it open. Recent files keeps the last 50 opened or saved files, newest first. Clearing the list leaves your files on disk.
 - **Ctrl+B** toggles bold in the focused editor. If another application intercepts it, you can reassign Bold in Settings.
 - **Ctrl + "** opens CMD below the document in its folder. An unsaved tab uses the Explorer folder or your home folder. Press the shortcut again to hide CMD without ending the session. The × button ends it. Open the panel in another folder for a separate session.
 - **Settings → Keyboard shortcuts** lets you search for a command or shortcut. Click a binding and press the new keys. Esc cancels recording. The reset arrow restores one binding. Locked editor shortcuts are shown for reference.
 - **Double-click the title of an untitled tab** and press Enter to name a draft. It is saved under **%TEMP%\NotepadDot\Drafts**. Existing files are never replaced when naming a draft. Windows can clear temporary files, so use Save as for anything you want to keep.
 
-- Dosya sekmesine sağ tıklayıp **Klasörde göster** seçeneğiyle dosyayı Windows Gezgini’nde seçili açabilirsiniz.
+- Dosya sekmesine veya **Son dosyalar** listesindeki bir dosyaya sağ tıklayıp **Klasörde göster** seçeneğiyle dosyayı Windows Gezgini’nde seçili açabilirsiniz.
 - Soldaki **Klasörler** ve **Son dosyalar** sekmelerine tıklayarak panelleri açıp kapatabilirsiniz. Paneli açık tutmak için iğneye tıklayın. Son dosyalarda açtığınız veya kaydettiğiniz son 50 dosya en yeniden eskiye sıralanır. Listeyi temizlemek dosyaları silmez.
 - **Ctrl+B** metin alanında seçili yazıyı kalın yapar veya kalınlığı kaldırır. Başka bir uygulama bu kısayolu yakalarsa Ayarlar menüsünde Kalın komutuna farklı bir kısayol atayabilirsiniz.
 - **Ctrl + "** etkin dosyanın klasöründe CMD açar. Adsız sekmede Explorer klasörü veya kullanıcı klasörü kullanılır. Aynı kısayol paneli gizler, × oturumu sonlandırır.
