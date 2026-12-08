@@ -1927,6 +1927,36 @@ fn keyboard_shortcuts_drive_tabs_and_are_consumed() {
 }
 
 #[test]
+fn ctrl_w_exits_only_after_the_last_document_is_closed() {
+    let ctx = warm_ctx();
+    let close = |app: &mut RustdownApp| {
+        let _ = ctx.run(key_event(egui::Key::W, egui::Modifiers::COMMAND), |ctx| {
+            app.handle_keyboard_shortcuts(ctx);
+        });
+    };
+    let mut app = app_with_tabs(vec![Tab::default(), Tab::default()]);
+    close(&mut app);
+    assert_eq!(app.tabs.len(), 1);
+    assert!(!app.window_close_pending);
+    let id = app.tab().id;
+    app.tab_mut().doc.dirty = true;
+    close(&mut app);
+    assert!(!app.window_close_pending);
+    app.resolve_close_prompt(CloseChoice::Cancel);
+    assert_eq!(app.tab().id, id);
+    assert!(!app.window_close_pending);
+    close(&mut app);
+    app.resolve_close_prompt(CloseChoice::DontSave);
+    assert!(app.window_close_pending);
+    assert_ne!(app.tab().id, id);
+
+    let mut clean = app_with_tabs(vec![Tab::default()]);
+    close(&mut clean);
+    assert!(clean.window_close_pending);
+    assert!(clean.close_prompt.is_none());
+}
+
+#[test]
 fn close_prompt_for_single_tab_save_dont_save_and_cancel() {
     let dir = make_temp_dir("rustdown-close-prompt-tab");
     let (mut tab_a, path_a) = file_tab(&dir, "a.md", "a\n");
@@ -1948,6 +1978,7 @@ fn close_prompt_for_single_tab_save_dont_save_and_cancel() {
         Some(ClosePrompt {
             queue: vec![id_b],
             closing_window: false,
+            exit_if_last: false,
         })
     );
     app.resolve_close_prompt(CloseChoice::Cancel);

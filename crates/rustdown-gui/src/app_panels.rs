@@ -121,6 +121,10 @@ impl RustdownApp {
             cmds.push(AppCommand::ToggleFocusMode);
         }
         for cmd in cmds {
+            if cmd == AppCommand::CloseActiveTab {
+                self.close_tab_shortcut();
+                continue;
+            }
             if cmd == AppCommand::Duplicate
                 && ctx.memory(|m| m.focused().is_some_and(|id| id != self.tab().editor_id()))
             {

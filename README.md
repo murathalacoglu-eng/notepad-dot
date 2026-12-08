@@ -20,6 +20,7 @@ Türkçe · English · Deutsch · Español · Français · Português · Рус�
 
 - **Ctrl+P** shows the full path below each matching file name. Hover over a long path to read it in full.
 - Files of 8 MiB or more open in 32 KiB sections. Use the slider, go to a page and choose **Edit section → Save** (Ctrl+S). Each save streams a new copy in the same folder, so allow free space for the entire file. Use **Ctrl+F** to search the entire file, then Enter or F3 for the next result and Shift+F3 for the previous one. Printing and PDF export are unavailable in this mode.
+- **Ctrl+W** closes the active tab and exits on the last tab after any save prompt.
 - Select text and press **Ctrl+F2** or **Ctrl+Shift+L** to edit all matching occurrences. Hold **Shift** and press **←/→** to adjust every selection. Task list uses **Alt+Shift+L**. **Alt+Shift+I** adds a cursor at each selected line end. **Alt+click** adds or removes a cursor. Press Esc to exit. In a large file, these edits affect only the section you are editing.
 - In setup, enable file registration and select Notepad. for your preferred extensions in Windows Default apps. Right-click BAT, CMD or REG files and choose **Edit with Notepad.** to open as text. On Windows 11 you may need **Show more options**.
 - Right-click a saved tab or an entry in **Recent files** and choose **Reveal in File Explorer** to select that file in its folder.
@@ -32,6 +33,7 @@ Türkçe · English · Deutsch · Español · Français · Português · Рус�
 - **Alt+Z** satır kaydırmayı açar veya kapatır. Kısayolu Ayarlar → Klavye kısayolları bölümünden değiştirebilirsiniz.
 - **Ctrl+P** sonuçlarında dosya adının altında küçük yazıyla dosya yolu gösterilir. Uzun bir yolun tamamını görmek için üzerine gelin.
 - 8 MiB ve üzerindeki dosyalar 32 KiB bölümler halinde açılır. Kaydırıcıyla istediğiniz bölüme geçin, **Bölümü düzenle** düğmesine basın ve **Ctrl+S** ile kaydedin. Her kayıtta aynı klasörde geçici bir kopya oluşturulduğundan diskte dosya boyutu kadar boş alan gerekir. **Ctrl+F** ile tüm dosyada arama yapın. Enter veya F3 sonraki, Shift+F3 önceki eşleşmeyi gösterir. Bu modda yazdırma ve PDF aktarımı kapalıdır.
+- **Ctrl+W** etkin sekmeyi kapatır. Son sekmede kaydedilmemiş değişiklikleri sorup pencereden çıkar.
 - Bir metni seçip **Ctrl+F2** veya **Ctrl+Shift+L** ile tüm eşleşmeleri birlikte düzenleyin. **Shift+←/→** ile her imleçte seçimi genişletin veya daraltın. Görev listesi için **Alt+Shift+L** kullanın. **Alt+Shift+I** seçili satırların sonuna imleç ekler. **Alt+tıklama** ile imleç ekleyip kaldırabilirsiniz. Esc tek imlece döner. Büyük dosyalarda çoklu imleç düzenlediğiniz bölümde çalışır.
 - Kurulumda dosya türlerini kaydetmeyi seçin. Windows Varsayılan uygulamalar sayfasında .txt, .log, .ini, .env, .md ve istediğiniz diğer uzantılar için Notepad. seçin. BAT, CMD veya REG dosyalarına sağ tıklayıp **Notepad. ile düzenle** seçeneğini kullanın. Windows 11’de önce **Daha fazla seçenek göster** gerekebilir.
 - Dosya sekmesine veya **Son dosyalar** listesindeki bir dosyaya sağ tıklayıp **Klasörde göster** seçeneğiyle dosyayı Windows Gezgini’nde seçili açabilirsiniz.

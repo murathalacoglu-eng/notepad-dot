@@ -517,6 +517,8 @@ struct ClosePrompt {
     /// `true` when raised by a window close (then the window closes once the
     /// queue drains); `false` for closing a single tab.
     closing_window: bool,
+    /// The close-tab keyboard shortcut exits after closing the last document.
+    exit_if_last: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

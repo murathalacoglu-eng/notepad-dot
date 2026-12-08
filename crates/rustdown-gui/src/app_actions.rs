@@ -253,6 +253,21 @@ impl RustdownApp {
         self.add_tab(tab);
     }
 
+    pub(crate) fn close_tab_shortcut(&mut self) {
+        if self.editing_section() {
+            return;
+        }
+        let last = self.tabs.len() == 1;
+        self.request_close_tab(self.tab().id);
+        if last {
+            if let Some(prompt) = &mut self.close_prompt {
+                prompt.exit_if_last = true;
+            } else {
+                self.window_close_pending = true;
+            }
+        }
+    }
+
     /// Close tab `id`, asking "Save changes?" first if it is dirty.
     pub(crate) fn request_close_tab(&mut self, id: TabId) {
         let Some(index) = self.tab_index(id) else {
@@ -271,6 +286,7 @@ impl RustdownApp {
             self.close_prompt = Some(ClosePrompt {
                 queue: vec![id],
                 closing_window: false,
+                exit_if_last: false,
             });
         } else {
             self.close_tab_now(index);
@@ -287,14 +303,12 @@ impl RustdownApp {
         }
         self.store_active_mode();
         if self.tabs.len() == 1 {
-            if self.close_window_with_last_tab {
-                self.window_close_pending = true;
-            } else {
-                self.new_tab();
-                self.tabs.remove(0);
-                self.active = 0;
-                self.on_active_tab_changed();
-            }
+            // An explicitly closed document must not return in the saved session.
+            self.new_tab();
+            self.tabs.remove(0);
+            self.active = 0;
+            self.on_active_tab_changed();
+            self.window_close_pending |= self.close_window_with_last_tab;
             return;
         }
         self.tabs.remove(index);
@@ -358,6 +372,7 @@ impl RustdownApp {
         self.close_prompt = Some(ClosePrompt {
             queue,
             closing_window: true,
+            exit_if_last: false,
         });
         false
     }
@@ -410,6 +425,7 @@ impl RustdownApp {
         let Some(ClosePrompt {
             mut queue,
             closing_window,
+            exit_if_last,
         }) = self.close_prompt.take()
         else {
             return;
@@ -428,7 +444,9 @@ impl RustdownApp {
                 self.note_saved_file();
             }
             if !closing_window {
+                let exit = exit_if_last && self.tabs.len() == 1;
                 self.close_tab_now(index);
+                self.window_close_pending |= exit;
             }
         }
 
@@ -444,6 +462,7 @@ impl RustdownApp {
             self.close_prompt = Some(ClosePrompt {
                 queue,
                 closing_window,
+                exit_if_last,
             });
         } else if closing_window {
             self.window_close_pending = true;
