@@ -1243,6 +1243,15 @@ mod editor_tests {
         );
         input(&mut app, egui::Event::Paste("ğ".to_owned()));
         assert_eq!(text(&app), "şimdi 🌍ğ\r\nşimdi 2ğ\r\nşimdi 3ğ");
+        input(&mut app, key_event(Key::Z, Modifiers::COMMAND));
+        assert_eq!(text(&app), initial);
+        assert!(app.tab().multi.active());
+        input(
+            &mut app,
+            key_event(Key::Z, Modifiers::COMMAND.plus(Modifiers::SHIFT)),
+        );
+        assert_eq!(text(&app), "şimdi 🌍ğ\r\nşimdi 2ğ\r\nşimdi 3ğ");
+        assert!(app.tab().multi.active());
         input(&mut app, key_event(Key::Backspace, Modifiers::NONE));
         assert_eq!(text(&app), initial);
         input(&mut app, key_event(Key::Escape, Modifiers::NONE));
@@ -1289,6 +1298,11 @@ mod editor_tests {
             input(&mut app, key_event(Key::ArrowRight, Modifiers::SHIFT));
             input(&mut app, egui::Event::Text("Y".to_owned()));
             assert_eq!(text(&app), "MAVİY!\r\nMAVİY!\r\nMAVİY!");
+            // Restore the right-to-left selection of X, then extend it over İ.
+            input(&mut app, key_event(Key::Z, Modifiers::COMMAND));
+            input(&mut app, key_event(Key::ArrowLeft, Modifiers::SHIFT));
+            input(&mut app, egui::Event::Text("Z".to_owned()));
+            assert_eq!(text(&app), "MAVZ!\r\nMAVZ!\r\nMAVZ!");
         }
     }
 
