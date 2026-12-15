@@ -52,6 +52,7 @@ pub(crate) enum ExplorerCommand {
     ToggleExpanded(PathBuf),
     /// Open a file in a tab (or focus its tab).
     OpenFile(PathBuf),
+    FileAction(PathBuf, FileAction),
     /// Create `Adsız.md` (`Adsız 2.md`, …) in a folder and open it.
     NewMarkdownFile(PathBuf),
     CopyPath(PathBuf),
@@ -113,6 +114,7 @@ pub(crate) struct ExplorerState {
     pub(crate) icons: crate::shell_icons::Icons,
     /// The open folder's tree; `None` when no folder is open.
     pub(crate) tree: Option<ExplorerTree>,
+    file_prompt: Option<FilePrompt>,
     pub(crate) show_all_files: bool,
     pub(crate) pinned: bool,
     pub(crate) page: SidebarPage,
@@ -283,6 +285,20 @@ impl RustdownApp {
                 }
             }
             ExplorerCommand::OpenFile(path) => self.open_from_explorer(path),
+            ExplorerCommand::FileAction(path, action) => {
+                let name = path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
+                self.explorer.file_prompt = Some(FilePrompt {
+                    path,
+                    name,
+                    action,
+                    error: String::new(),
+                    focus: true,
+                });
+            }
             ExplorerCommand::NewMarkdownFile(dir) => self.new_markdown_file(&dir),
             ExplorerCommand::CopyPath(path) => ctx.copy_text(display_path(&path)),
             ExplorerCommand::RevealInFileExplorer(path) => {
@@ -503,7 +519,9 @@ impl RustdownApp {
         self.menu_toggle(
             ui,
             tr!("Explorer", "Dosya gezgini"),
-            self.show_explorer && self.explorer.page == SidebarPage::Folders,
+            self.remote.active.is_none()
+                && self.show_explorer
+                && self.explorer.page == SidebarPage::Folders,
             AppCommand::Explorer(ExplorerCommand::TogglePanel),
         );
         self.menu_toggle(
@@ -515,6 +533,7 @@ impl RustdownApp {
             self.explorer.show_all_files,
             AppCommand::Explorer(ExplorerCommand::ToggleShowAllFiles),
         );
+        self.transfers_menu_item(ui);
         crate::menu::submenu(ui, tr!("Sidebar tabs", "Sol panel sekmeleri"), |ui| {
             for page in SidebarPage::ALL {
                 self.menu_toggle(
@@ -552,7 +571,7 @@ impl RustdownApp {
         }
         let rail = egui::SidePanel::left("explorer_rail")
             .resizable(false)
-            .exact_width(30.0)
+            .exact_width(38.0)
             .frame(explorer_ui::panel_frame(&ctx.style()))
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical()
@@ -600,6 +619,7 @@ impl RustdownApp {
             .show(ctx, |ui| {
                 if self.remote.active.is_some() {
                     ui.horizontal(|ui| {
+                        ui.add_space(3.);
                         explorer_ui::pin_button(ui, self.explorer.pinned, &mut commands);
                         self.remote.panel_header(ui);
                     });
@@ -641,11 +661,179 @@ impl RustdownApp {
             ctx.request_repaint_after(delay);
         }
         for cmd in commands {
+            let row_open = matches!(cmd, ExplorerCommand::OpenFile(_));
             self.execute_explorer(cmd, ctx);
+            if row_open && explorer_ui::row_focused(ctx) {
+                self.focus_editor = false;
+            }
         }
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FileAction {
+    Delete,
+    Rename,
+}
+impl FileAction {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Delete => tr!("Delete", "Sil"),
+            Self::Rename => tr!("Rename", "Yeniden adlandır"),
+        }
+    }
+}
+struct FilePrompt {
+    path: PathBuf,
+    name: String,
+    action: FileAction,
+    error: String,
+    focus: bool,
+}
+impl ExplorerState {
+    pub(crate) const fn file_prompt_open(&self) -> bool {
+        self.file_prompt.is_some()
+    }
+}
+impl RustdownApp {
+    pub(crate) fn explorer_file_dialog(&mut self, ctx: &egui::Context) {
+        use crate::dialog::{self, Role};
+        let Some(mut prompt) = self.explorer.file_prompt.take() else {
+            return;
+        };
+        let rename = prompt.action == FileAction::Rename;
+        let title = prompt.action.label();
+        let mut enter = false;
+        let choice = dialog::show(
+            ctx,
+            "explorer_file_action",
+            title,
+            |ui| {
+                ui.label(display_path(&prompt.path));
+                if rename {
+                    enter = explorer_ui::name_input(
+                        ui,
+                        &mut prompt.name,
+                        std::mem::take(&mut prompt.focus),
+                    );
+                } else if prompt.path.is_dir() {
+                    ui.colored_label(
+                        ui.visuals().warn_fg_color,
+                        tr!(
+                            "This includes all files in the folder.",
+                            "Klasörün içindeki tüm dosyalar da silinecek."
+                        ),
+                    );
+                }
+                if !prompt.error.is_empty() {
+                    ui.colored_label(ui.visuals().error_fg_color, &prompt.error);
+                }
+            },
+            &[
+                (
+                    title,
+                    if rename {
+                        Role::Primary
+                    } else {
+                        Role::Destructive
+                    },
+                ),
+                (tr!("Cancel", "İptal"), Role::Secondary),
+            ],
+            Some(1),
+        );
+        if choice == Some(1) {
+            return;
+        }
+        if choice == Some(0) || enter {
+            match self.apply_file_action(&prompt) {
+                Ok(()) => return,
+                Err(e) => prompt.error = e,
+            }
+        }
+        self.explorer.file_prompt = Some(prompt);
+    }
+    fn apply_file_action(&mut self, prompt: &FilePrompt) -> Result<(), String> {
+        let path = &prompt.path;
+        let name = &prompt.name;
+        let target = if prompt.action == FileAction::Rename {
+            if name.is_empty()
+                || name.ends_with([' ', '.'])
+                || name.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|'])
+                || name.chars().any(char::is_control)
+            {
+                return Err(tr!("Invalid file name", "Geçersiz dosya adı").into());
+            }
+            let dest = path.with_file_name(name);
+            if &dest == path {
+                return Ok(());
+            }
+            Some(dest)
+        } else {
+            None
+        };
+        let mut affected = Vec::new();
+        for (idx, tab) in self.tabs.iter().enumerate() {
+            if let Some(file) = &tab.doc.path
+                && let Ok(suffix) = file.strip_prefix(path)
+            {
+                if tab.doc.dirty
+                    || tab.reader.is_some()
+                    || tab.disk.awaits_answer()
+                    || tab.disk.reload_in_flight
+                {
+                    return Err(tr!(
+                        "Close files and transfers first",
+                        "Önce dosyaları ve aktarımları kapatın"
+                    )
+                    .into());
+                }
+                affected.push((idx, suffix.to_path_buf()));
+            }
+        }
+        #[cfg(windows)]
+        crate::win_ffi::explorer_operation(path, target.as_deref()).map_err(|e| e.to_string())?;
+        #[cfg(not(windows))]
+        if cfg!(not(windows)) {
+            return Err("Windows".into());
+        }
+        for (idx, suffix) in affected.into_iter().rev() {
+            if let Some(dest) = &target {
+                let tab = &mut self.tabs[idx];
+                tab.doc.path = Some(if suffix.as_os_str().is_empty() {
+                    dest.clone()
+                } else {
+                    dest.join(suffix)
+                });
+                tab.doc.image_uri_scheme = crate::default_image_uri_scheme(tab.doc.path.as_deref());
+                tab.reset_disk_sync_state();
+            } else {
+                if self.tabs.len() == 1 {
+                    self.new_tab();
+                }
+                self.close_tab_now(idx);
+            }
+        }
+        self.recent_files.retain_mut(|file| {
+            if let Ok(suffix) = file.strip_prefix(path) {
+                let Some(dest) = &target else {
+                    return false;
+                };
+                *file = if suffix.as_os_str().is_empty() {
+                    dest.clone()
+                } else {
+                    dest.join(suffix)
+                };
+            }
+            true
+        });
+        if let Some(tree) = &mut self.explorer.tree {
+            tree.refresh_all();
+        }
+        self.save_preferences();
+        Ok(())
+    }
+}
 #[cfg(test)]
 mod tests {
     use std::{fs, sync::Arc, time::Duration};

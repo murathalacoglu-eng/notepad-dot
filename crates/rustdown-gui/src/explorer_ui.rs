@@ -12,7 +12,7 @@ use eframe::egui::{
 };
 
 use crate::{
-    explorer::{ExplorerCommand, ExplorerState, SidebarPage},
+    explorer::{ExplorerCommand, ExplorerState, FileAction, SidebarPage},
     explorer_fs::{display_path, folder_display_name},
     explorer_tree::{ExplorerTree, Row, RowKind, scroll_offset_to_show},
     menu::{self, Mark},
@@ -39,11 +39,11 @@ pub(crate) fn panel_frame(style: &egui::Style) -> egui::Frame {
 
 /// Tree font: the Body text style, the size of the menus and of the
 /// document's body text at 100 % zoom.
-fn tree_font(ui: &egui::Ui) -> FontId {
+pub(crate) fn tree_font(ui: &egui::Ui) -> FontId {
     egui::TextStyle::Body.resolve(ui.style())
 }
 
-fn row_height(font: &FontId) -> f32 {
+pub(crate) fn row_height(font: &FontId) -> f32 {
     (font.size + 10.0).round()
 }
 
@@ -259,106 +259,16 @@ fn tree_row(
     out: &mut Vec<ExplorerCommand>,
     icon: Option<egui::TextureId>,
 ) {
-    let row_h = row_height(font);
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::hover());
-    // Ids come from the path, so an open context menu stays on its row
-    // when rows above it appear or disappear.
     let id = egui::Id::new(("explorer_row", row.is_entry(), &row.path));
-    let response = ui.interact(rect, id, Sense::click_and_drag());
+    let (response, elided) = paint_row(ui, row, selected, show_all, font, icon, id);
     if row.is_entry() && response.drag_started() {
         response.dnd_set_drag_payload(row.path.clone());
     }
-
-    let visuals = ui.visuals();
-    let painter = ui.painter();
-    let highlight = rect.shrink2(vec2(ROW_INSET, 1.0));
-    if selected {
-        painter.rect_filled(
-            highlight,
-            CORNER,
-            visuals.selection.bg_fill.gamma_multiply(0.35),
-        );
-        let accent = Rect::from_center_size(
-            Pos2::new(highlight.left() + 1.5, highlight.center().y),
-            vec2(3.0, (row_h * 0.55).round()),
-        );
-        painter.rect_filled(accent, 1.5, crate::ui_style::accent_fill(visuals));
-    } else if row.is_entry() && (response.hovered() || response.context_menu_opened()) {
-        painter.rect_filled(highlight, CORNER, visuals.widgets.hovered.weak_bg_fill);
+    if row.is_entry()
+        && let Some(op) = file_key(&response)
+    {
+        out.push(ExplorerCommand::FileAction(row.path.clone(), op));
     }
-
-    let weak = visuals.weak_text_color();
-    let center_y = rect.center().y;
-    let mut x = (row.depth as f32).mul_add(INDENT, rect.left() + ROW_INSET + ROW_LEAD);
-    if let RowKind::Folder { expanded } = row.kind {
-        paint_chevron(
-            painter,
-            Pos2::new(x + CHEVRON_WIDTH / 2.0, center_y),
-            expanded,
-            weak,
-        );
-    }
-    x += CHEVRON_WIDTH;
-    if let Some(icon) = icon {
-        let target = Rect::from_center_size(Pos2::new(x + 8.0, center_y), vec2(16.0, 16.0));
-        painter.image(
-            icon,
-            target,
-            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-            Color32::WHITE,
-        );
-        x += ICON_WIDTH;
-    } else {
-        match row.kind {
-            RowKind::Folder { .. } => {
-                paint_folder(painter, Pos2::new(x + ICON_WIDTH / 2.0 - 3.0, center_y));
-                x += ICON_WIDTH;
-            }
-            RowKind::File { markdown } => {
-                paint_file(
-                    painter,
-                    Pos2::new(x + ICON_WIDTH / 2.0 - 3.0, center_y),
-                    markdown,
-                    weak,
-                );
-                x += ICON_WIDTH;
-            }
-            _ => {}
-        }
-    }
-    let (text, color, italics) = match &row.kind {
-        RowKind::Folder { .. } | RowKind::File { .. } => {
-            let color = if selected {
-                visuals.strong_text_color()
-            } else {
-                visuals.text_color()
-            };
-            (row.name.as_str(), color, false)
-        }
-        RowKind::Loading => (tr!("Loading…", "Yükleniyor…"), weak, true),
-        RowKind::Empty if show_all => (tr!("Empty folder", "Klasör boş"), weak, true),
-        RowKind::Empty => (tr!("No Markdown files", "Markdown dosyası yok"), weak, true),
-        RowKind::Error(message) => (message.as_str(), visuals.error_fg_color, false),
-    };
-    let mut job = LayoutJob::default();
-    job.append(
-        text,
-        0.0,
-        TextFormat {
-            font_id: font.clone(),
-            color,
-            italics,
-            ..Default::default()
-        },
-    );
-    job.wrap = TextWrapping::truncate_at_width((highlight.right() - 4.0 - x).max(0.0));
-    let galley = ui.painter().layout_job(job);
-    let elided = galley.elided;
-    painter.galley(
-        Pos2::new(x, center_y - galley.size().y / 2.0),
-        galley,
-        color,
-    );
 
     match &row.kind {
         RowKind::Folder { expanded } => {
@@ -401,6 +311,7 @@ fn file_menu(ui: &mut egui::Ui, path: &Path, out: &mut Vec<ExplorerCommand>) {
     }
     menu::separator(ui);
     path_items(ui, path, out);
+    file_actions(ui, path, out);
     menu::separator(ui);
     if item(ui, tr!("Refresh", "Yenile"))
         && let Some(parent) = path.parent()
@@ -437,6 +348,9 @@ fn folder_menu(
     }
     menu::separator(ui);
     path_items(ui, dir, out);
+    if !is_root {
+        file_actions(ui, dir, out);
+    }
     menu::separator(ui);
     if item(ui, tr!("Refresh", "Yenile")) {
         out.push(if is_root {
@@ -504,6 +418,11 @@ pub(crate) enum Icon {
     ExpandAll,
     /// Back to the top of the document.
     Top,
+    Up,
+    Add,
+    Upload(bool),
+    Accounts,
+    Down,
     Close,
 }
 
@@ -565,6 +484,51 @@ pub(crate) fn icon_button(ui: &mut egui::Ui, icon: Icon, tooltip: &str) -> egui:
             painter.line_segment([c + vec2(-2.5, 0.0), c + vec2(2.5, 0.0)], stroke);
             if matches!(icon, Icon::ExpandAll) {
                 painter.line_segment([c + vec2(0.0, -2.5), c + vec2(0.0, 2.5)], stroke);
+            }
+        }
+        Icon::Add => {
+            painter.line_segment([c - vec2(6., 0.), c + vec2(6., 0.)], stroke);
+            painter.line_segment([c - vec2(0., 6.), c + vec2(0., 6.)], stroke);
+        }
+        Icon::Accounts => {
+            for y in [-4., 4.] {
+                let pos = c + vec2(0., y);
+                painter.rect_stroke(
+                    Rect::from_center_size(pos, vec2(15., 6.)),
+                    2.,
+                    stroke,
+                    StrokeKind::Middle,
+                );
+                painter.circle_filled(pos - vec2(4., 0.), 1., color);
+            }
+        }
+        Icon::Down => paint_chevron(painter, c, true, color),
+        Icon::Up | Icon::Upload(_) => {
+            let pos = if matches!(icon, Icon::Upload(true)) {
+                paint_folder(painter, c - vec2(3., 0.));
+                c + vec2(5., 1.)
+            } else {
+                c
+            };
+            painter.add(Shape::line(
+                vec![
+                    pos + vec2(-4., -1.),
+                    pos - vec2(0., 5.),
+                    pos + vec2(4., -1.),
+                ],
+                stroke,
+            ));
+            painter.line_segment([pos - vec2(0., 5.), pos + vec2(0., 4.)], stroke);
+            if matches!(icon, Icon::Upload(false)) {
+                painter.add(Shape::line(
+                    vec![
+                        pos + vec2(-6., 3.),
+                        pos + vec2(-6., 6.),
+                        pos + vec2(6., 6.),
+                        pos + vec2(6., 3.),
+                    ],
+                    stroke,
+                ));
             }
         }
         Icon::Top => {
@@ -672,10 +636,10 @@ pub(crate) fn sidebar_tabs(
     labels: &[(String, String)],
 ) -> Option<SidebarPage> {
     let mut clicked = None;
-    let font = tree_font(ui);
-    let count = count as f32;
-    let height = ((6.0_f32.mul_add(1.0 - count, ui.available_height())) / count).max(27.0);
-    ui.spacing_mut().item_spacing.y = 6.0;
+    let mut font = tree_font(ui);
+    font.size = font.size.clamp(12., 14.);
+    let height = (ui.available_height() / (count as f32) - 5.).clamp(90., 146.);
+    ui.spacing_mut().item_spacing.y = 5.;
     for (page, title, id) in tabs
         .map(|p| (Some(p), p.title(), None))
         .chain(labels.iter().map(|(id, n)| (None, n.as_str(), Some(id))))
@@ -691,9 +655,12 @@ pub(crate) fn sidebar_tabs(
             ui.visuals().text_color()
         };
         let mut job = LayoutJob::simple_singleline(title.to_owned(), font.clone(), color);
-        job.wrap = TextWrapping::truncate_at_width((height - 33.0).max(1.0));
+        job.wrap = TextWrapping::truncate_at_width((height - 42.0).max(1.0));
         let text = ui.painter().layout_job(job);
-        let size = vec2(ui.available_width(), (text.size().x + 33.0).min(height));
+        let size = vec2(
+            ui.available_width(),
+            (text.size().x + 42.0).clamp(76., height),
+        );
         let (rect, response) = ui.allocate_exact_size(size, Sense::click());
         response.widget_info(|| {
             egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, title)
@@ -701,25 +668,27 @@ pub(crate) fn sidebar_tabs(
         let painter = ui.painter();
         let visuals = ui.visuals();
         let accent = crate::ui_style::accent_fill(visuals);
-        if selected || response.hovered() || response.has_focus() {
-            let fill = if selected {
-                visuals.selection.bg_fill.gamma_multiply(0.2)
-            } else {
-                visuals.widgets.hovered.weak_bg_fill
-            };
-            painter.rect_filled(rect.shrink2(vec2(2.0, 0.0)), CORNER, fill);
+        let surface = rect.shrink2(vec2(3., 0.));
+        let hover = response.hovered() || response.has_focus();
+        let fill = if selected {
+            visuals.selection.bg_fill.gamma_multiply(0.28)
+        } else if hover {
+            visuals.widgets.hovered.weak_bg_fill
+        } else {
+            visuals.widgets.inactive.weak_bg_fill.gamma_multiply(0.48)
+        };
+        painter.rect_filled(surface, 8., fill);
+        if selected {
+            painter.rect_filled(
+                Rect::from_center_size(
+                    rect.left_center() + vec2(2., 0.),
+                    vec2(3., rect.height().min(40.)),
+                ),
+                2.,
+                accent,
+            );
         }
-        let stripe = Rect::from_min_size(rect.left_top(), vec2(3.0, rect.height()));
-        painter.rect_filled(
-            stripe,
-            1.5,
-            if selected {
-                accent
-            } else {
-                visuals.widgets.noninteractive.bg_stroke.color
-            },
-        );
-        let center = Pos2::new(rect.center().x + 1.0, rect.top() + 13.0);
+        let center = Pos2::new(rect.center().x, rect.top() + 16.);
         match page {
             None => {
                 for d in [-3.5, 3.5] {
@@ -741,7 +710,7 @@ pub(crate) fn sidebar_tabs(
             }
         }
         if rect.height() > 34.0 {
-            let origin = Pos2::new(center.x + text.size().y / 2.0, rect.top() + 25.0);
+            let origin = Pos2::new(center.x + text.size().y / 2.0, rect.top() + 29.0);
             painter.add(
                 egui::epaint::TextShape::new(origin, text, color)
                     .with_angle(std::f32::consts::FRAC_PI_2),
@@ -762,7 +731,10 @@ pub(crate) fn sidebar_tabs(
         {
             remote.drop_remote(&item);
         }
-        response.on_hover_text(title);
+        let tip = id.map_or_else(|| title.to_owned(), |id| remote.tab_tooltip(id));
+        response
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(tip);
     }
     clicked
 }
@@ -928,4 +900,188 @@ fn file_list_row(
         path_items(ui, path, out);
     });
     response.on_hover_text(display_path(path));
+}
+
+pub(crate) fn paint_row(
+    ui: &mut egui::Ui,
+    row: &Row,
+    selected: bool,
+    show_all: bool,
+    font: &FontId,
+    icon: Option<egui::TextureId>,
+    id: egui::Id,
+) -> (egui::Response, bool) {
+    let row_h = row_height(font);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::hover());
+    let response = ui.interact(rect, id, Sense::click_and_drag());
+    if row.is_entry() && (response.clicked() || response.secondary_clicked()) {
+        response.request_focus();
+    }
+    let selected = selected || (row.is_entry() && response.has_focus());
+    let visuals = ui.visuals();
+    let painter = ui.painter();
+    let highlight = rect.shrink2(vec2(ROW_INSET, 1.0));
+    if selected {
+        painter.rect_filled(
+            highlight,
+            CORNER,
+            visuals.selection.bg_fill.gamma_multiply(0.35),
+        );
+        let accent = Rect::from_center_size(
+            Pos2::new(highlight.left() + 1.5, highlight.center().y),
+            vec2(3.0, (row_h * 0.55).round()),
+        );
+        painter.rect_filled(accent, 1.5, crate::ui_style::accent_fill(visuals));
+    } else if row.is_entry() && (response.hovered() || response.context_menu_opened()) {
+        painter.rect_filled(highlight, CORNER, visuals.widgets.hovered.weak_bg_fill);
+    }
+
+    let weak = visuals.weak_text_color();
+    let center_y = rect.center().y;
+    let mut x = (row.depth as f32).mul_add(INDENT, rect.left() + ROW_INSET + ROW_LEAD);
+    if let RowKind::Folder { expanded } = row.kind {
+        paint_chevron(
+            painter,
+            Pos2::new(x + CHEVRON_WIDTH / 2.0, center_y),
+            expanded,
+            weak,
+        );
+    }
+    x += CHEVRON_WIDTH;
+    if let Some(icon) = icon {
+        let target = Rect::from_center_size(Pos2::new(x + 8.0, center_y), vec2(16.0, 16.0));
+        painter.image(
+            icon,
+            target,
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+            Color32::WHITE,
+        );
+        x += ICON_WIDTH;
+    } else {
+        match row.kind {
+            RowKind::Folder { .. } => {
+                paint_folder(painter, Pos2::new(x + ICON_WIDTH / 2.0 - 3.0, center_y));
+                x += ICON_WIDTH;
+            }
+            RowKind::File { markdown } => {
+                paint_file(
+                    painter,
+                    Pos2::new(x + ICON_WIDTH / 2.0 - 3.0, center_y),
+                    markdown,
+                    weak,
+                );
+                x += ICON_WIDTH;
+            }
+            _ => {}
+        }
+    }
+    let (text, color, italics) = match &row.kind {
+        RowKind::Folder { .. } | RowKind::File { .. } => {
+            let color = if selected {
+                visuals.strong_text_color()
+            } else {
+                visuals.text_color()
+            };
+            (row.name.as_str(), color, false)
+        }
+        RowKind::Loading => (tr!("Loading…", "Yükleniyor…"), weak, true),
+        RowKind::Empty if show_all => (tr!("Empty folder", "Klasör boş"), weak, true),
+        RowKind::Empty => (tr!("No Markdown files", "Markdown dosyası yok"), weak, true),
+        RowKind::Error(message) => (message.as_str(), visuals.error_fg_color, false),
+    };
+    let mut job = LayoutJob::default();
+    job.append(
+        text,
+        0.0,
+        TextFormat {
+            font_id: font.clone(),
+            color,
+            italics,
+            ..Default::default()
+        },
+    );
+    job.wrap = TextWrapping::truncate_at_width((highlight.right() - 4.0 - x).max(0.0));
+    let galley = ui.painter().layout_job(job);
+    let elided = galley.elided;
+    painter.galley(
+        Pos2::new(x, center_y - galley.size().y / 2.0),
+        galley,
+        color,
+    );
+
+    (response, elided)
+}
+
+pub(crate) fn row_focused(ctx: &egui::Context) -> bool {
+    let last = ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::new("file_row_focus")));
+    last.is_some_and(|id| ctx.memory(|m| m.has_focus(id)))
+}
+pub(crate) fn file_key(response: &egui::Response) -> Option<FileAction> {
+    let ctx = &response.ctx;
+    if !response.has_focus()
+        || egui::Popup::is_any_open(ctx)
+        || ctx.memory(|m| m.top_modal_layer().is_some())
+    {
+        return None;
+    }
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("file_row_focus"), response.id));
+    ctx.input_mut(|i| {
+        if !i.modifiers.is_none() {
+            return None;
+        }
+        if i.consume_key(egui::Modifiers::NONE, egui::Key::F2) {
+            Some(FileAction::Rename)
+        } else if i.consume_key(egui::Modifiers::NONE, egui::Key::Delete) {
+            Some(FileAction::Delete)
+        } else {
+            None
+        }
+    })
+}
+
+pub(crate) fn action_menu(ui: &mut egui::Ui) -> Option<FileAction> {
+    for (action, key) in [(FileAction::Rename, "F2"), (FileAction::Delete, "Delete")] {
+        if menu::menu_row(
+            ui,
+            action.label(),
+            Mark::None,
+            &menu::Trailing::Shortcut(key.into()),
+            true,
+        )
+        .clicked()
+        {
+            ui.close();
+            return Some(action);
+        }
+    }
+    None
+}
+fn file_actions(ui: &mut egui::Ui, path: &Path, out: &mut Vec<ExplorerCommand>) {
+    menu::separator(ui);
+    if let Some(action) = action_menu(ui) {
+        out.push(ExplorerCommand::FileAction(path.to_path_buf(), action));
+    }
+}
+pub(crate) fn name_input(ui: &mut egui::Ui, name: &mut String, focus: bool) -> bool {
+    let mut output = egui::TextEdit::singleline(name)
+        .desired_width(f32::INFINITY)
+        .show(ui);
+    if focus {
+        output.response.request_focus();
+        let end = name
+            .rsplit_once('.')
+            .filter(|(stem, _)| !stem.is_empty())
+            .map_or(name.as_str(), |(stem, _)| stem)
+            .chars()
+            .count();
+        output
+            .state
+            .cursor
+            .set_char_range(Some(egui::text::CCursorRange::two(
+                egui::text::CCursor::new(0),
+                egui::text::CCursor::new(end),
+            )));
+        output.state.store(ui.ctx(), output.response.id);
+    }
+    output.response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
 }

@@ -1,9 +1,11 @@
 use super::{
-    Account, Action, Ordering, Protocol, Remote, RustdownApp, err, join, local_name, safe_name,
-    valid_path, vault,
+    Account, Action, Ordering, Protocol, Remote, RustdownApp, err, join, safe_name, valid_path,
+    vault,
 };
 use eframe::egui;
 mod dialog;
+mod files;
+mod transfers;
 use dialog::{Mark, actions, badge, caption, card, detail, field, identity, input, primary, sheet};
 fn cancel(ui: &mut egui::Ui) -> bool {
     ui.button(tr!("Cancel", "İptal")).clicked()
@@ -15,238 +17,8 @@ impl Remote {
             || self.confirm.is_some()
             || self.login.is_some()
             || self.trust.is_some()
+            || self.failure_notice.is_some()
             || self.rename.is_some()
-    }
-    pub(crate) fn panel_header(&self, ui: &mut egui::Ui) {
-        if let Some(a) = self.active.as_deref().and_then(|id| self.get(id)) {
-            ui.strong(&a.name);
-            ui.weak(a.protocol.label());
-            if a.live {
-                ui.colored_label(ui.visuals().warn_fg_color, tr!("Live", "Canlı"));
-            }
-            if a.readonly {
-                ui.label("🔒");
-            }
-        }
-    }
-    pub(crate) fn panel(&mut self, ui: &mut egui::Ui) {
-        let Some(id) = self.active.clone() else {
-            return;
-        };
-        let Some(a) = self.get(&id) else {
-            return;
-        };
-        let readonly = a.readonly;
-        let pair = if a.local.is_empty() {
-            None
-        } else {
-            Some(std::path::PathBuf::from(&a.local))
-        };
-        let root = a.root.clone();
-        let dir = self
-            .views
-            .get(&id)
-            .map_or_else(|| a.root.clone(), |v| v.dir.clone());
-        let mut target = dir.clone();
-        let mut todo = None;
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("↑").clicked() {
-                todo = Some((
-                    dir.trim_end_matches('/')
-                        .rsplit_once('/')
-                        .map_or(
-                            "/",
-                            |(parent, _)| if parent.is_empty() { "/" } else { parent },
-                        )
-                        .to_string(),
-                    Action::List,
-                ));
-            }
-            if ui
-                .button("↻")
-                .on_hover_text(tr!("Refresh", "Yenile"))
-                .clicked()
-            {
-                todo = Some((dir.clone(), Action::List));
-            }
-            if ui.button("⚙").clicked() {
-                self.message.clear();
-                self.manager = true;
-            }
-            if !readonly {
-                if ui.button("＋").clicked() {
-                    self.new_name.clear();
-                    self.rename = Some((id.clone(), dir.clone()));
-                }
-                if ui.button(tr!("Upload", "Yükle")).clicked()
-                    && let Some(files) = rfd::FileDialog::new().pick_files()
-                {
-                    for file in files {
-                        if let Ok(name) = local_name(&file) {
-                            self.enqueue(&id, join(&dir, name), Action::Upload(file));
-                        }
-                    }
-                }
-                if ui.button("↑ 📁").clicked()
-                    && let Some(folder) = rfd::FileDialog::new().pick_folder()
-                    && let Ok(name) = local_name(&folder)
-                {
-                    self.enqueue(&id, join(&dir, name), Action::Upload(folder));
-                }
-            }
-        });
-        ui.label(egui::RichText::new(&dir).monospace().small())
-            .context_menu(|ui| {
-                if ui.button(tr!("Copy", "Kopyala")).clicked() {
-                    ui.ctx().copy_text(dir.clone());
-                    ui.close();
-                }
-            });
-        if let Some(v) = self.views.get_mut(&id) {
-            ui.horizontal(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut v.filter)
-                        .hint_text(tr!("Search", "Ara"))
-                        .desired_width((ui.available_width() - 45.0).max(40.0)),
-                );
-                ui.checkbox(&mut v.hidden, ".*");
-            });
-            ui.separator();
-            let filter = v.filter.to_lowercase();
-            egui::ScrollArea::vertical().id_salt(&id).show(ui, |ui| {
-                for e in &v.rows {
-                    if (!v.hidden && e.name.starts_with('.'))
-                        || !e.name.to_lowercase().contains(&filter)
-                    {
-                        continue;
-                    }
-                    let path = join(&dir, &e.name);
-                    let icon = if e.dir { "📁" } else { "▤" };
-                    let response = ui.add_sized(
-                        [ui.available_width(), 25.0],
-                        egui::Button::selectable(
-                            v.selected == e.name,
-                            format!("{icon}  {}", e.name),
-                        )
-                        .truncate()
-                        .sense(egui::Sense::click_and_drag()),
-                    );
-                    if response.clicked() {
-                        v.selected.clone_from(&e.name);
-                    }
-                    if !e.dir && response.drag_started() {
-                        response.dnd_set_drag_payload((id.clone(), path.clone()));
-                    }
-                    if response.double_clicked()
-                        || (response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
-                    {
-                        todo = Some((
-                            path.clone(),
-                            if e.dir { Action::List } else { Action::Open },
-                        ));
-                    }
-                    if e.dir
-                        && self.drag_pos.map_or_else(
-                            || response.hovered(),
-                            |pos| response.rect.intersect(ui.clip_rect()).contains(pos),
-                        )
-                    {
-                        if ui.input(|i| !i.raw.hovered_files.is_empty()) {
-                            ui.painter().rect_stroke(
-                                response.rect,
-                                3.0,
-                                ui.visuals().selection.stroke,
-                                egui::StrokeKind::Inside,
-                            );
-                        }
-                        target.clone_from(&path);
-                    }
-                    if !e.dir {
-                        response
-                            .clone()
-                            .on_hover_text(format!("{} · {} B", e.name, e.size));
-                    }
-                    response.context_menu(|ui| {
-                        if ui.button(tr!("Open…", "Aç…")).clicked() {
-                            todo = Some((
-                                path.clone(),
-                                if e.dir { Action::List } else { Action::Open },
-                            ));
-                            ui.close();
-                        }
-                        if !e.dir && ui.button(tr!("Download", "İndir")).clicked() {
-                            if let Some(dest) =
-                                rfd::FileDialog::new().set_file_name(&e.name).save_file()
-                            {
-                                todo = Some((path.clone(), Action::Download(dest)));
-                            }
-                            ui.close();
-                        }
-                        if !e.dir
-                            && let Some(local) = &pair
-                            && let Ok(relative) = std::path::Path::new(&path).strip_prefix(&root)
-                        {
-                            let dest = local.join(relative);
-                            if ui
-                                .button(tr!("Local folder", "Yerel klasör"))
-                                .on_hover_text(dest.display().to_string())
-                                .clicked()
-                            {
-                                if dest.is_file() {
-                                    self.paired = Some(dest);
-                                } else if dest.parent().is_some_and(std::path::Path::is_dir) {
-                                    todo = Some((path.clone(), Action::Download(dest)));
-                                }
-                                ui.close();
-                            }
-                        }
-                        if ui.button(tr!("Copy path", "Yolu kopyala")).clicked() {
-                            ui.ctx().copy_text(path.clone());
-                            ui.close();
-                        }
-                        if !readonly {
-                            if ui.button(tr!("Rename", "Yeniden adlandır")).clicked() {
-                                self.new_name.clone_from(&e.name);
-                                self.rename = Some((id.clone(), format!("={path}")));
-                                ui.close();
-                            }
-                            if ui.button(tr!("Delete", "Sil")).clicked() {
-                                todo = Some((path.clone(), Action::Delete(e.dir)));
-                                ui.close();
-                            }
-                        }
-                    });
-                }
-            });
-        }
-        let rect = ui.max_rect();
-        self.drop_target = Some((rect, id.clone(), target.clone()));
-        if !readonly
-            && ui.input(|i| {
-                !i.raw.hovered_files.is_empty()
-                    && self
-                        .drag_pos
-                        .or_else(|| i.pointer.hover_pos())
-                        .is_some_and(|p| rect.contains(p))
-            })
-        {
-            ui.painter().rect_stroke(
-                rect.shrink(1.0),
-                3.0,
-                egui::Stroke::new(2.0, ui.visuals().selection.stroke.color),
-                egui::StrokeKind::Inside,
-            );
-            ui.painter().text(
-                rect.left_bottom(),
-                egui::Align2::LEFT_BOTTOM,
-                format!("↑ {target}"),
-                egui::FontId::proportional(13.0),
-                ui.visuals().text_color(),
-            );
-        }
-        if let Some((path, action)) = todo {
-            self.enqueue(&id, path, action);
-        }
     }
     fn account_form(&mut self, ui: &mut egui::Ui, mut a: Account, locked: bool) {
         let wide = ui.available_width() >= 430.;
@@ -919,10 +691,6 @@ impl RustdownApp {
             ui.close();
         }
         ui.separator();
-        if ui.button(tr!("Transfers", "Aktarımlar")).clicked() {
-            self.remote.show_queue = !self.remote.show_queue;
-            ui.close();
-        }
         let mut changed = false;
         let mut open = None;
         for a in &mut self.remote.accounts {
@@ -1057,105 +825,7 @@ impl RustdownApp {
             });
         }
         r.drop_target = None;
-        if !r.show_queue
-            && r.running.is_none()
-            && r.message.is_empty()
-            && r.queue.is_empty()
-            && r.failed.is_none()
-        {
-            return;
-        }
-        egui::TopBottomPanel::bottom("transfers").show(ctx, |ui| {
-            if r.show_queue {
-                let mut remove = None;
-                egui::ScrollArea::vertical()
-                    .max_height(120.0)
-                    .show(ui, |ui| {
-                        for (i, j) in r.queue.iter().enumerate() {
-                            ui.horizontal(|ui| {
-                                if ui.small_button("×").clicked() {
-                                    remove = Some(i);
-                                }
-                                if let Some(a) = r.get(&j.account) {
-                                    ui.strong(&a.name);
-                                }
-                                ui.label(&j.path);
-                            });
-                        }
-                    });
-                if let Some(i) = remove {
-                    r.queue.remove(i);
-                }
-            }
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .small_button(if r.show_queue { "▾" } else { "▴" })
-                    .clicked()
-                {
-                    r.show_queue = !r.show_queue;
-                }
-                ui.strong(format!(
-                    "{} ({})",
-                    tr!("Transfers", "Aktarımlar"),
-                    r.queue.len() + usize::from(r.running.is_some())
-                ));
-                if let Some(run) = &r.running {
-                    let progress = &run.progress;
-                    ui.spinner();
-                    ui.label(&run.job.path);
-                    let kb = progress.bytes.load(Ordering::Relaxed) / 1024;
-                    ui.label(format!(
-                        "{kb} KiB · {} KiB/s",
-                        kb / run.start.elapsed().as_secs().max(1)
-                    ));
-                    if ui
-                        .button(if progress.paused.load(Ordering::Relaxed) {
-                            "▶"
-                        } else {
-                            "Ⅱ"
-                        })
-                        .clicked()
-                    {
-                        progress.paused.fetch_xor(true, Ordering::Relaxed);
-                    }
-                    if cancel(ui) {
-                        progress.cancel.store(true, Ordering::Relaxed);
-                    }
-                } else {
-                    ui.label(&r.message);
-                }
-                if r.failed.is_some()
-                    && ui.button(tr!("Retry", "Yeniden dene")).clicked()
-                    && let Some(j) = r.failed.take()
-                {
-                    if let Some(id) = j.action.tab() {
-                        if let Some(tab) = self.tabs.iter().find(|t| t.id == id)
-                            && let Some(origin) = &tab.remote
-                            && origin.account == j.account
-                            && origin.path == j.path
-                        {
-                            let mut retry = j;
-                            if let Action::Save(..) = retry.action {
-                                retry.action = Action::Save(
-                                    id,
-                                    tab.doc.text.clone(),
-                                    tab.encoding,
-                                    origin.hash,
-                                );
-                            }
-                            r.queue.push_front(retry);
-                        }
-                    } else {
-                        r.queue.push_front(j);
-                    }
-                }
-                if ui.button("×").clicked() {
-                    r.message.clear();
-                    r.show_queue = false;
-                    r.failed = None;
-                }
-            });
-        });
+        self.transfer_panel(ctx);
     }
     pub(crate) fn remote_dialogs(&mut self, ctx: &egui::Context) {
         let r = &mut self.remote;
@@ -1255,6 +925,10 @@ impl RustdownApp {
             }
             return;
         }
+        if r.failure_notice.is_some() {
+            self.failure_dialog(ctx);
+            return;
+        }
         if let Some((id, path)) = r.rename.take() {
             let mut keep = true;
             let old = path.strip_prefix('=');
@@ -1263,15 +937,21 @@ impl RustdownApp {
             } else {
                 tr!("Create", "Oluştur")
             };
+            let mut submit = false;
             let closed = sheet(ctx, "ftp_name", title, Mark::File, 442., |ui| {
                 card(ui, |ui| {
                     detail(ui, old.unwrap_or(&path));
-                    field(ui, tr!("Name", "Ad"), &mut r.new_name, false, "");
+                    caption(ui, tr!("Name", "Ad"));
+                    submit = crate::explorer_ui::name_input(
+                        ui,
+                        &mut r.new_name,
+                        std::mem::take(&mut r.focus_name),
+                    );
                 });
                 actions(ui, |ui| {
                     let valid = safe_name(&r.new_name);
                     if let Some(previous) = old {
-                        if primary(ui, title, valid, false)
+                        if (primary(ui, title, valid, false) || (submit && valid))
                             && let Some((parent, _)) = previous.rsplit_once('/')
                         {
                             r.enqueue(

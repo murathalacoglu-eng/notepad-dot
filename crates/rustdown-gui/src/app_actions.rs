@@ -56,6 +56,8 @@ impl RustdownApp {
             ..Self::default()
         };
         app.spell.enabled = prefs.spell_check;
+        app.remote.hide_transfers = prefs.hide_transfers;
+        app.remote.show_queue = prefs.expand_transfers;
         app.restore_explorer(&prefs.explorer, folder.as_deref());
         // The start tab and the file opened take Settings → New files open
         // in; a mode flag on the command line wins.
@@ -340,6 +342,7 @@ impl RustdownApp {
     pub(crate) fn dialog_open(&self) -> bool {
         self.editing_section()
             || self.remote.dialog_open()
+            || self.explorer.file_prompt_open()
             || self.shortcuts.open
             || self.close_prompt.is_some()
             || self.goto_dialog.is_some()
@@ -581,6 +584,8 @@ impl RustdownApp {
             word_wrap: self.word_wrap,
             spell_check: self.spell.enabled,
             show_status_bar: self.status_bar_visible,
+            hide_transfers: self.remote.hide_transfers,
+            expand_transfers: self.remote.show_queue,
             show_format_toolbar: self.show_format_toolbar,
             close_window_with_last_tab: self.close_window_with_last_tab,
             recent_files: self

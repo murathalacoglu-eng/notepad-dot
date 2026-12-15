@@ -15,6 +15,7 @@ struct Worker {
 pub(crate) struct Icons {
     worker: Option<Worker>,
     size: u16,
+    by_type: bool,
     cache: HashMap<PathBuf, Option<egui::TextureHandle>>,
     order: VecDeque<PathBuf>,
 }
@@ -29,12 +30,17 @@ impl Icons {
             let (send, requests) = mpsc::sync_channel::<PathBuf>(64);
             let (ready, results) = mpsc::channel();
             let repaint = ctx.clone();
+            let by_type = self.by_type;
             self.worker = std::thread::Builder::new()
                 .name("explorer-icons".into())
                 .spawn(move || {
                     crate::win_ffi::icon_worker(|| {
                         for path in requests {
-                            let image = crate::win_ffi::shell_icon(&path, size);
+                            let image = crate::win_ffi::shell_icon(
+                                &path,
+                                size,
+                                by_type.then_some(path == Path::new("folder")),
+                            );
                             if ready.send((path, image)).is_err() {
                                 break;
                             }
@@ -54,6 +60,28 @@ impl Icons {
                 }
             }
         }
+    }
+
+    /// Windows only receives a synthetic name and file attributes. Never
+    /// resolve a remote name as a local path or fetch a file for its icon.
+    pub(crate) fn types() -> Self {
+        Self {
+            by_type: true,
+            ..Self::default()
+        }
+    }
+    pub(crate) fn for_entry(&mut self, name: &str, folder: bool) -> Option<egui::TextureId> {
+        let mut key = PathBuf::from(if folder { "folder" } else { "file" });
+        if !folder
+            && let Some(ext) = Path::new(name).extension().and_then(|e| e.to_str())
+            && ext.len() <= 32
+            && ext
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '+'))
+        {
+            key.set_extension(ext.to_lowercase());
+        }
+        self.get(&key)
     }
 
     pub(crate) fn get(&mut self, path: &Path) -> Option<egui::TextureId> {
@@ -81,7 +109,7 @@ mod tests {
     fn windows_returns_a_folder_icon() {
         let mut image = None;
         crate::win_ffi::icon_worker(|| {
-            image = crate::win_ffi::shell_icon(&std::env::temp_dir(), 16);
+            image = crate::win_ffi::shell_icon(&std::env::temp_dir(), 16, None);
         });
         assert!(
             image

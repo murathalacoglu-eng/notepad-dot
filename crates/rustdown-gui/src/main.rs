@@ -716,6 +716,7 @@ impl eframe::App for RustdownApp {
         self.show_content_panels(ctx);
 
         self.remote_dialogs(ctx);
+        self.explorer_file_dialog(ctx);
         self.show_goto_dialog(ctx);
         self.show_close_prompt(ctx);
         self.show_disk_change_dialog(ctx);

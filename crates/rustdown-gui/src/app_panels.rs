@@ -91,6 +91,17 @@ impl RustdownApp {
                     .filter_map(|file| file.path.as_deref()),
             )
         });
+        // Leave plain file keys for the focused row or text input. Global
+        // editor commands must not delete text behind a dialog or a sidebar.
+        if dialog_open
+            || (crate::explorer_ui::row_focused(ctx)
+                && ctx.input(|i| {
+                    i.modifiers.is_none()
+                        && (i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::F2))
+                }))
+        {
+            return;
+        }
         let shortcut_cmds = Self::consume_shortcuts(ctx);
         // Ctrl+Shift+C reaches egui as a copy (not a key): taken from the
         // editor, it copies as formatted text instead.
@@ -107,9 +118,6 @@ impl RustdownApp {
         let (zoom_delta, escape) =
             ctx.input(|i| (i.zoom_delta(), i.key_pressed(egui::Key::Escape)));
 
-        if dialog_open {
-            return;
-        }
         let mut cmds: Vec<AppCommand> = dropped.into_iter().map(AppCommand::OpenPath).collect();
         cmds.extend(shortcut_cmds);
         #[cfg(windows)]

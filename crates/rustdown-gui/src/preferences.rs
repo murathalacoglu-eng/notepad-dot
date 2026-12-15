@@ -40,6 +40,8 @@ pub struct UserPreferences {
     pub spell_check: bool,
     /// View → Status bar.
     pub show_status_bar: bool,
+    pub hide_transfers: bool,
+    pub expand_transfers: bool,
     /// View → Formatting toolbar.
     pub show_format_toolbar: bool,
     /// Settings → Close window with last tab: closing the last tab closes
@@ -80,6 +82,8 @@ impl Default for UserPreferences {
             word_wrap: true,
             spell_check: true,
             show_status_bar: true,
+            hide_transfers: false,
+            expand_transfers: false,
             show_format_toolbar: true,
             close_window_with_last_tab: false,
             recent_files: Vec::new(),

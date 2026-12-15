@@ -43,6 +43,11 @@ fn sensitive(n: &str) -> bool {
             .iter()
             .any(|s| n.ends_with(s))
 }
+fn parent_dir(path: &str) -> &str {
+    path.trim_end_matches('/')
+        .rsplit_once('/')
+        .map_or("/", |(p, _)| if p.is_empty() { "/" } else { p })
+}
 fn join(p: &str, n: &str) -> String {
     format!("{}/{n}", p.trim_end_matches('/'))
 }
@@ -148,6 +153,7 @@ pub(crate) struct Origin {
 #[derive(Clone)]
 enum Action {
     List,
+    Expand,
     Open,
     Download(PathBuf),
     Upload(PathBuf),
@@ -161,7 +167,10 @@ enum Action {
 }
 impl Action {
     const fn writes(&self) -> bool {
-        !matches!(self, Self::List | Self::Open | Self::Download(_))
+        !matches!(
+            self,
+            Self::List | Self::Expand | Self::Open | Self::Download(_)
+        )
     }
     const fn tab(&self) -> Option<u64> {
         match self {
@@ -193,9 +202,28 @@ struct Running {
 struct View {
     dir: String,
     rows: Vec<Entry>,
+    branches: HashMap<String, Vec<Entry>>,
     filter: String,
     hidden: bool,
     selected: String,
+}
+impl View {
+    fn contains_directory(&self, path: &str) -> bool {
+        let parent = parent_dir(path);
+        let rows = if parent == self.dir {
+            Some(&self.rows)
+        } else {
+            self.branches.get(parent)
+        };
+        rows.is_some_and(|rows| {
+            rows.iter()
+                .any(|e| e.dir && path.rsplit('/').next() == Some(e.name.as_str()))
+        })
+    }
+    fn collapse(&mut self, path: &str) {
+        self.branches
+            .retain(|p, _| p != path && !p.strip_prefix(path).is_some_and(|s| s.starts_with('/')));
+    }
 }
 #[derive(Default)]
 #[allow(clippy::struct_excessive_bools)]
@@ -203,7 +231,13 @@ pub(crate) struct Remote {
     accounts: Vec<Account>,
     store_error: Option<String>,
     checked: bool,
-    show_queue: bool,
+    pub(crate) show_queue: bool,
+    pub(crate) hide_transfers: bool,
+    history: VecDeque<(bool, String)>,
+    failure_notice: Option<String>,
+    focus_name: bool,
+    #[cfg(windows)]
+    type_icons: Option<crate::shell_icons::Icons>,
     paired: Option<PathBuf>,
     save_as: Option<(String, String, Arc<String>, Encoding)>,
     filter: String,
@@ -307,6 +341,17 @@ impl Remote {
     fn browse(&mut self, id: &str, path: String) {
         self.enqueue(id, path, Action::List);
     }
+    pub(crate) fn tab_tooltip(&self, id: &str) -> String {
+        self.get(id).map_or_else(String::new, |a| {
+            format!(
+                "{}  ·  {}\n{}:{}",
+                a.name,
+                a.protocol.label(),
+                a.host,
+                a.port
+            )
+        })
+    }
     pub(crate) fn labels(&self) -> Vec<(String, String)> {
         self.accounts
             .iter()
@@ -341,6 +386,7 @@ impl Remote {
     }
     fn next(&mut self, ctx: &egui::Context) {
         if self.running.is_some()
+            || self.failure_notice.is_some()
             || self.confirm.is_some()
             || self.trust.is_some()
             || self.login.is_some()
@@ -413,7 +459,7 @@ fn execute(account: &Account, job: &Job, progress: &Progress) -> Result<Outcome>
     };
     let remote_path = &job.path;
     match &job.action {
-        Action::List => return server.list(remote_path).map(Outcome::Listed),
+        Action::List | Action::Expand => return server.list(remote_path).map(Outcome::Listed),
         Action::Open => {
             let folder = tempfile::Builder::new()
                 .prefix("notepaddot-remote-")
@@ -563,9 +609,22 @@ impl RustdownApp {
                         return;
                     };
                     self.remote.message = format!("✓ {} · {}", a.name, path);
-                    match other.unwrap_or_else(|_| {
+                    let outcome = other.unwrap_or_else(|_| {
                         Err(tr!("Connection failed", "Bağlantı kurulamadı").to_owned())
-                    }) {
+                    });
+                    if !matches!(outcome, Ok(Outcome::Trust(_))) {
+                        let status = outcome.as_ref().err().map_or("✓", String::as_str);
+                        self.remote.history.push_front((
+                            outcome.is_err(),
+                            format!(
+                                "{}   ·   {}   ·   {path}   ·   {status}",
+                                a.name,
+                                j.action.label()
+                            ),
+                        ));
+                        self.remote.history.truncate(50);
+                    }
+                    match outcome {
                         Err(e) => {
                             self.remote.message = format!("{} · {path} · {e}", a.name);
                             #[cfg(windows)]
@@ -579,14 +638,24 @@ impl RustdownApp {
                                 self.remote.message.push_str(" · ");
                                 self.remote.message.push_str(&error);
                             }
-                            self.remote.failed = Some(j);
+                            if !r.progress.cancel.load(Ordering::Relaxed) {
+                                self.remote.failure_notice = Some(self.remote.message.clone());
+                                self.remote.failed = Some(j);
+                            }
                         }
                         Ok(Outcome::Trust(pin)) => self.remote.trust = Some((j, pin)),
                         Ok(Outcome::Listed(rows)) => {
                             let v = self.remote.views.entry(id.clone()).or_default();
-                            v.dir.clone_from(path);
-                            v.rows = rows;
-                            v.selected.clear();
+                            if matches!(j.action, Action::Expand) {
+                                if v.contains_directory(path) {
+                                    v.branches.insert(path.clone(), rows);
+                                }
+                            } else {
+                                v.dir.clone_from(path);
+                                v.rows = rows;
+                                v.branches.clear();
+                                v.selected.clear();
+                            }
                         }
                         Ok(Outcome::Loaded(local, folder, hash)) => {
                             if let Some(idx) = self.tabs.iter().position(|t| {
@@ -660,7 +729,12 @@ impl RustdownApp {
                             if j.action.writes()
                                 && let Some(v) = self.remote.views.get(id)
                             {
-                                self.remote.browse(id, v.dir.clone());
+                                let parent = parent_dir(path);
+                                if parent != v.dir && v.branches.contains_key(parent) {
+                                    self.remote.enqueue(id, parent.to_owned(), Action::Expand);
+                                } else {
+                                    self.remote.browse(id, v.dir.clone());
+                                }
                             }
                         }
                     }
@@ -703,10 +777,13 @@ impl Remote {
         self.quick.clear();
         for a in &self.accounts {
             let cached = self.views.get(&a.id).into_iter().flat_map(|v| {
-                v.rows
-                    .iter()
-                    .filter(|e| !e.dir)
-                    .map(|e| join(&v.dir, &e.name))
+                std::iter::once((&v.dir, &v.rows))
+                    .chain(v.branches.iter())
+                    .flat_map(|(dir, rows)| {
+                        rows.iter()
+                            .filter(|e| !e.dir)
+                            .map(move |e| join(dir, &e.name))
+                    })
             });
             let open = tabs
                 .iter()

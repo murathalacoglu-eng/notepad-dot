@@ -80,6 +80,30 @@ impl suppaftp::Encoding for FileNames {
     }
 }
 
+fn network_error(kind: std::io::ErrorKind) -> &'static str {
+    use std::io::ErrorKind;
+    match kind {
+        ErrorKind::ConnectionRefused => tr!(
+            "Connection refused. Check the server and port.",
+            "Bağlantı reddedildi. Sunucuyu ve portu kontrol edin."
+        ),
+        ErrorKind::TimedOut | ErrorKind::WouldBlock => tr!(
+            "Connection timed out. Check the network and server.",
+            "Bağlantı zaman aşımına uğradı. Ağı ve sunucuyu kontrol edin."
+        ),
+        _ => tr!(
+            "Check the server name and internet connection.",
+            "Sunucu adını ve internet bağlantınızı kontrol edin."
+        ),
+    }
+}
+fn auth_error() -> String {
+    tr!(
+        "Check the username, password or private key.",
+        "Kullanıcı adını, parolayı veya özel anahtarı kontrol edin."
+    )
+    .into()
+}
 pub(super) fn connect(a: &Account) -> Result<Connection> {
     connect_using(a, || TlsConnector::new().map_err(err))
 }
@@ -89,16 +113,36 @@ pub(super) fn connect_using(
 ) -> Result<Connection> {
     a.validate()?;
     let timeout = Duration::from_secs(u64::from(a.timeout.clamp(3, 120)));
-    let stream = (a.host.as_str(), a.port)
-        .to_socket_addrs()
-        .map_err(err)?
-        .find_map(|addr| socket(addr, timeout).ok())
-        .ok_or_else(|| tr!("Connection failed", "Bağlantı kurulamadı").to_owned())?;
+    let mut addresses = (a.host.as_str(), a.port).to_socket_addrs().map_err(|_| {
+        tr!(
+            "Check the server name and internet connection.",
+            "Sunucu adını ve internet bağlantınızı kontrol edin."
+        )
+        .to_owned()
+    })?;
+    let mut failure = std::io::ErrorKind::NotConnected;
+    let stream = addresses
+        .find_map(|addr| match socket(addr, timeout) {
+            Ok(stream) => Some(stream),
+            Err(e) => {
+                failure = e.kind();
+                None
+            }
+        })
+        .ok_or_else(|| network_error(failure).to_owned())?;
     if a.protocol == Protocol::Sftp {
         let mut session = ssh2::Session::new().map_err(err)?;
         session.set_timeout(u32::from(a.timeout.clamp(3, 120)) * 1000);
         session.set_tcp_stream(stream);
-        session.handshake().map_err(err)?;
+        session.handshake().map_err(|e| {
+            format!(
+                "{} · {e}",
+                tr!(
+                    "Check the protocol and port.",
+                    "Protokolü ve portu kontrol edin."
+                )
+            )
+        })?;
         let (key, _) = session
             .host_key()
             .ok_or_else(|| "SSH host key".to_owned())?;
@@ -119,7 +163,7 @@ pub(super) fn connect_using(
                 (!a.secret.is_empty()).then_some(a.secret.as_str()),
             )
         }
-        .map_err(|_| tr!("Authentication failed", "Kimlik doğrulanamadı").to_owned())?;
+        .map_err(|_| auth_error())?;
         return Ok(Connection::Ready(Server::Ssh(session.sftp().map_err(err)?)));
     }
     let peer = stream.peer_addr().map_err(err)?.ip();
@@ -132,8 +176,10 @@ pub(super) fn connect_using(
         addr.set_ip(peer);
         socket(addr, timeout).map_err(suppaftp::FtpError::ConnectionError)
     });
-    ftp.login(&a.user, &a.secret)
-        .map_err(|_| tr!("Authentication failed", "Kimlik doğrulanamadı").to_owned())?;
+    ftp.login(&a.user, &a.secret).map_err(|e| match e {
+        suppaftp::FtpError::ConnectionError(io) => network_error(io.kind()).to_owned(),
+        _ => auth_error(),
+    })?;
     if let Some(codec @ super::Encoding::Other(_)) = super::Encoding::named(&a.filename_codec) {
         ftp.set_encoding(FileNames(codec));
     }
@@ -199,7 +245,11 @@ impl Server {
                 }
             }
         }
-        items.sort_by(|a, b| b.dir.cmp(&a.dir).then_with(|| a.name.cmp(&b.name)));
+        items.sort_by(|a, b| {
+            b.dir
+                .cmp(&a.dir)
+                .then_with(|| crate::explorer_fs::natural_cmp(&a.name, &b.name))
+        });
         Ok(items)
     }
     pub fn download(&mut self, path: &str, dst: impl Write, progress: &Progress) -> Result<Hash> {

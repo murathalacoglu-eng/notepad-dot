@@ -76,7 +76,11 @@ pub(crate) fn icon_worker(work: impl FnOnce()) {
 
 /// Draw a Shell-owned image into our own top-down, premultiplied BGRA surface.
 #[allow(unsafe_code)]
-pub(crate) fn shell_icon(path: &std::path::Path, size: u16) -> Option<eframe::egui::ColorImage> {
+pub(crate) fn shell_icon(
+    path: &std::path::Path,
+    size: u16,
+    kind: Option<bool>,
+) -> Option<eframe::egui::ColorImage> {
     use std::os::windows::ffi::OsStrExt as _;
     use windows_sys::Win32::{
         Graphics::Gdi::{
@@ -90,7 +94,22 @@ pub(crate) fn shell_icon(path: &std::path::Path, size: u16) -> Option<eframe::eg
     };
     let path: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
     let mut info = SHFILEINFOW::default();
-    let flags = SHGFI_ICON | if size <= 16 { SHGFI_SMALLICON } else { 0 };
+    use windows_sys::Win32::{
+        Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL},
+        UI::Shell::SHGFI_USEFILEATTRIBUTES,
+    };
+    let flags = SHGFI_ICON
+        | if size <= 16 { SHGFI_SMALLICON } else { 0 }
+        | if kind.is_some() {
+            SHGFI_USEFILEATTRIBUTES
+        } else {
+            0
+        };
+    let attributes = match kind {
+        Some(true) => FILE_ATTRIBUTE_DIRECTORY,
+        Some(false) => FILE_ATTRIBUTE_NORMAL,
+        None => 0,
+    };
     let extent = i32::from(size);
     let dim = usize::from(size);
     let header = BITMAPINFO {
@@ -112,7 +131,7 @@ pub(crate) fn shell_icon(path: &std::path::Path, size: u16) -> Option<eframe::eg
     unsafe {
         if SHGetFileInfoW(
             path.as_ptr(),
-            0,
+            attributes,
             &raw mut info,
             std::mem::size_of::<SHFILEINFOW>() as u32,
             flags,
@@ -983,4 +1002,50 @@ pub(crate) fn drop_position(hwnd: isize) -> Option<(i32, i32)> {
         GetCursorPos(&raw mut point) != 0 && ScreenToClient(hwnd as HWND, &raw mut point) != 0
     };
     ok.then_some((point.x, point.y))
+}
+
+/// MoveFileW never overwrites an existing destination. For deletion, let
+/// Explorer handle recycling, including its warning for permanent deletion.
+#[allow(unsafe_code)]
+pub(crate) fn explorer_operation(
+    path: &std::path::Path,
+    to: Option<&std::path::Path>,
+) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt as _;
+    use windows_sys::Win32::{
+        Storage::FileSystem::MoveFileW,
+        UI::Shell::{
+            FO_DELETE, FOF_ALLOWUNDO, FOF_WANTNUKEWARNING, SHFILEOPSTRUCTW, SHFileOperationW,
+        },
+    };
+    if !path.is_absolute()
+        || path.file_name().is_none()
+        || path.to_string_lossy().contains(['*', '?', '\0'])
+    {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    let source: Vec<_> = path.as_os_str().encode_wide().chain([0, 0]).collect();
+    if let Some(target) = to {
+        let dest: Vec<_> = target.as_os_str().encode_wide().chain([0]).collect();
+        // SAFETY: the two zero-terminated buffers live through the synchronous call.
+        if unsafe { MoveFileW(source.as_ptr(), dest.as_ptr()) } == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+    } else {
+        let mut op = SHFILEOPSTRUCTW {
+            wFunc: FO_DELETE,
+            pFrom: source.as_ptr(),
+            fFlags: (FOF_ALLOWUNDO | FOF_WANTNUKEWARNING) as u16,
+            ..Default::default()
+        };
+        // SAFETY: source is a double-NUL terminated single path and op remains valid.
+        let result = unsafe { SHFileOperationW(&raw mut op) };
+        if op.fAnyOperationsAborted != 0 {
+            return Err(std::io::ErrorKind::Interrupted.into());
+        }
+        if result != 0 {
+            return Err(std::io::Error::from_raw_os_error(result));
+        }
+    }
+    Ok(())
 }
