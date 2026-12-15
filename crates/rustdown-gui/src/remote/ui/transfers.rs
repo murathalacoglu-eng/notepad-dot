@@ -26,8 +26,13 @@ impl Action {
 }
 impl Remote {
     fn has_activity(&self) -> bool {
-        self.running.is_some()
-            || !self.queue.is_empty()
+        self.running
+            .as_ref()
+            .is_some_and(|run| !matches!(run.job.action, Action::List | Action::Expand))
+            || self
+                .queue
+                .iter()
+                .any(|j| !matches!(j.action, Action::List | Action::Expand))
             || self.failed.is_some()
             || !self.history.is_empty()
     }
@@ -60,13 +65,21 @@ impl Remote {
             ui.weak(format!("{kb} KiB   {speed} KiB/s"));
             ui.add(egui::Label::new(&run.job.path).truncate())
                 .on_hover_text(&run.job.path);
-        } else if let Some((failed, text)) = self.history.front() {
-            let mut label = egui::RichText::new(text).small();
-            if *failed {
-                label = label.color(ui.visuals().error_fg_color);
+        } else if !self.show_queue
+            && let Some(item) = self.history.front()
+        {
+            let text = format!("{}  ·  {}  ·  {}", item.account, item.operation, item.path);
+            let label = egui::RichText::new(&text).small();
+            if let Some(e) = &item.error {
+                ui.add(
+                    egui::Label::new(label.color(dialog::ink(ui.visuals().dark_mode, Mark::Alert)))
+                        .truncate(),
+                )
+                .on_hover_text(e);
+            } else {
+                ui.add(egui::Label::new(label).truncate())
+                    .on_hover_text(text);
             }
-            ui.add(egui::Label::new(label).truncate())
-                .on_hover_text(text);
         }
     }
     fn transfer_rows(&mut self, ui: &mut egui::Ui) {
@@ -97,17 +110,58 @@ impl Remote {
                         ui.weak(tr!("No transfers", "Aktarım yok"));
                     });
                 }
-                for (failed, text) in &self.history {
+                for record in &self.history {
                     ui.horizontal(|ui| {
-                        let color = if *failed {
-                            ui.visuals().error_fg_color
-                        } else {
-                            crate::ui_style::accent_fill(ui.visuals())
-                        };
-                        ui.colored_label(color, if *failed { "!" } else { "✓" });
-                        ui.add(egui::Label::new(text).selectable(true).wrap());
+                        let width = ui.available_width();
+                        let (symbol, mark, tip) = record
+                            .error
+                            .as_deref()
+                            .map_or(("✓", Mark::Key, tr!("Completed", "Tamamlandı")), |e| {
+                                ("!", Mark::Alert, e)
+                            });
+                        let color = dialog::ink(ui.visuals().dark_mode, mark);
+                        let (rect, status) =
+                            ui.allocate_exact_size(egui::vec2(24., 24.), egui::Sense::hover());
+                        ui.painter()
+                            .circle_filled(rect.center(), 9., color.gamma_multiply(0.12));
+                        ui.painter().text(
+                            rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            symbol,
+                            egui::FontId::proportional(13.),
+                            color,
+                        );
+                        status.on_hover_text(tip);
+                        let col = (width * 0.22).clamp(52., 144.);
+                        ui.allocate_ui(egui::vec2(col, 24.), |ui| {
+                            ui.add(
+                                egui::Label::new(egui::RichText::new(&record.account).strong())
+                                    .truncate(),
+                            )
+                            .on_hover_text(&record.account);
+                        });
+                        ui.allocate_ui(egui::vec2(col.min(114.), 24.), |ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(record.operation)
+                                        .color(dialog::ink(ui.visuals().dark_mode, Mark::Server)),
+                                )
+                                .truncate(),
+                            )
+                            .on_hover_text(record.operation);
+                        });
+                        ui.add(egui::Label::new(&record.path).truncate())
+                            .on_hover_text(&record.path);
                     });
-                    ui.separator();
+                    if let Some(error) = &record.error {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.add_space(32.);
+                            ui.colored_label(
+                                dialog::ink(ui.visuals().dark_mode, Mark::Alert),
+                                error,
+                            );
+                        });
+                    }
                 }
             });
     }
@@ -157,10 +211,11 @@ impl RustdownApp {
                 expand |= ui
                     .add(
                         egui::Button::new(
-                            egui::RichText::new(format!(
-                                "{}  ·  {count}",
-                                tr!("Transfers", "Aktarımlar")
-                            ))
+                            egui::RichText::new(if count == 0 {
+                                tr!("Transfers", "Aktarımlar").to_owned()
+                            } else {
+                                format!("{}  ·  {count}", tr!("Transfers", "Aktarımlar"))
+                            })
                             .strong(),
                         )
                         .frame(false),
@@ -228,7 +283,7 @@ impl RustdownApp {
             ctx,
             "remote_failure",
             tr!("Operation failed", "İşlem başarısız"),
-            Mark::Remove,
+            Mark::Alert,
             466.,
             |ui| {
                 dialog::card(ui, |ui| {
@@ -236,7 +291,19 @@ impl RustdownApp {
                         dialog::identity(ui, a);
                         ui.separator();
                     }
-                    ui.colored_label(ui.visuals().error_fg_color, &error);
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(&error)
+                                .color(dialog::ink(ui.visuals().dark_mode, Mark::Alert)),
+                        )
+                        .wrap()
+                        .selectable(true),
+                    );
+                    if let Some(job) = &r.failed
+                        && job.path != "/"
+                    {
+                        dialog::detail(ui, &job.path);
+                    }
                 });
                 dialog::actions(ui, |ui| {
                     retry = dialog::primary(

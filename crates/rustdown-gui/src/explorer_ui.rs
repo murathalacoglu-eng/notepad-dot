@@ -638,7 +638,7 @@ pub(crate) fn sidebar_tabs(
     let mut clicked = None;
     let mut font = tree_font(ui);
     font.size = font.size.clamp(12., 14.);
-    let height = (ui.available_height() / (count as f32) - 5.).clamp(90., 146.);
+    let height = (ui.available_height() / (count as f32) - 5.).clamp(134., 166.);
     ui.spacing_mut().item_spacing.y = 5.;
     for (page, title, id) in tabs
         .map(|p| (Some(p), p.title(), None))

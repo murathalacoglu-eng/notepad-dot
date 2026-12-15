@@ -192,6 +192,12 @@ enum Outcome {
     Trust(String),
     Done,
 }
+struct TransferLog {
+    account: String,
+    operation: &'static str,
+    path: String,
+    error: Option<String>,
+}
 struct Running {
     job: Job,
     rx: mpsc::Receiver<Result<Outcome>>,
@@ -233,7 +239,7 @@ pub(crate) struct Remote {
     checked: bool,
     pub(crate) show_queue: bool,
     pub(crate) hide_transfers: bool,
-    history: VecDeque<(bool, String)>,
+    history: VecDeque<TransferLog>,
     failure_notice: Option<String>,
     focus_name: bool,
     #[cfg(windows)]
@@ -612,16 +618,13 @@ impl RustdownApp {
                     let outcome = other.unwrap_or_else(|_| {
                         Err(tr!("Connection failed", "Bağlantı kurulamadı").to_owned())
                     });
-                    if !matches!(outcome, Ok(Outcome::Trust(_))) {
-                        let status = outcome.as_ref().err().map_or("✓", String::as_str);
-                        self.remote.history.push_front((
-                            outcome.is_err(),
-                            format!(
-                                "{}   ·   {}   ·   {path}   ·   {status}",
-                                a.name,
-                                j.action.label()
-                            ),
-                        ));
+                    if !matches!(outcome, Ok(Outcome::Trust(_) | Outcome::Listed(_))) {
+                        self.remote.history.push_front(TransferLog {
+                            account: a.name.clone(),
+                            operation: j.action.label(),
+                            path: path.clone(),
+                            error: outcome.as_ref().err().cloned(),
+                        });
                         self.remote.history.truncate(50);
                     }
                     match outcome {
@@ -639,7 +642,7 @@ impl RustdownApp {
                                 self.remote.message.push_str(&error);
                             }
                             if !r.progress.cancel.load(Ordering::Relaxed) {
-                                self.remote.failure_notice = Some(self.remote.message.clone());
+                                self.remote.failure_notice = Some(e);
                                 self.remote.failed = Some(j);
                             }
                         }
@@ -1134,9 +1137,12 @@ mod tests {
         use crate::test_harness::{Harness, SCREEN};
         let harness = Harness::new();
         let mut app = RustdownApp::default();
-        app.remote
-            .history
-            .push_back((false, "Example.txt".to_owned()));
+        app.remote.history.push_back(TransferLog {
+            account: "Test".into(),
+            operation: "Open",
+            path: "Example.txt".into(),
+            error: None,
+        });
         let mut height = |expanded, hidden| {
             app.remote.hide_transfers = hidden;
             app.remote.show_queue = expanded;

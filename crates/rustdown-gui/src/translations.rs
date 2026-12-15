@@ -48,6 +48,7 @@ pub(super) static MESSAGES: &[(&str,[&str;10])] = &[
     ("Collapse", ["Zuklappen", "Contraer", "Réduire", "Recolher", "Свернуть", "折叠", "折りたたむ", "समेटें", "ﻲﻃ", "Ciutkan"]),
     ("Collapse all", ["Alle zuklappen", "Contraer todo", "Tout réduire", "Recolher tudo", "Свернуть всё", "全部折叠", "すべて折りたたむ", "सब समेटें", "ﻞﻜﻟﺍ ﻲﻃ", "Ciutkan semua"]),
     ("Column 1", ["Spalte 1", "Columna 1", "Colonne 1", "Coluna 1", "Столбец 1", "列 1", "列 1", "स्तंभ 1", "1 ﺩﻮﻤﻋ", "Kolom 1"]),
+    ("Completed", ["Abgeschlossen", "Completado", "Terminé", "Concluído", "Готово", "已完成", "完了", "पूरा हुआ", "ﻞﻤﺘﻛﺍ", "Selesai"]),
     ("Confirm removal", ["Entfernen bestätigen", "Confirmar eliminación", "Confirmer la suppression", "Confirmar remoção", "Подтвердить удаление", "确认移除", "削除を確認", "हटाने की पुष्टि करें", "ﺔﻟﺍﺯﻹﺍ ﺪﻴﻛﺄﺗ", "Konfirmasi penghapusan"]),
     ("Connect", ["Verbinden", "Conectar", "Connexion", "Conectar", "Подключиться", "连接", "接続", "जोड़ें", "ﻝﺎﺼﺗﺍ", "Hubungkan"]),
     ("Connect at startup", ["Beim Start verbinden", "Conectar al iniciar", "Se connecter au démarrage", "Conectar ao iniciar", "Подключаться при запуске", "启动时连接", "起動時に接続", "शुरू होने पर कनेक्ट करें", "ﻞﻴﻐﺸﺘﻟﺍ ﺀﺪﺑ ﺪﻨﻋ ﻝﺎﺼﺗﻻﺍ", "Hubungkan saat aplikasi dibuka"]),

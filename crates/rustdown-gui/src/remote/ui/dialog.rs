@@ -11,6 +11,7 @@ pub(super) enum Mark {
     Key,
     Transfer,
     Remove,
+    Alert,
     File,
 }
 
@@ -21,11 +22,11 @@ const fn shade(dark: bool, light: [u8; 3], night: [u8; 3]) -> Color32 {
 const fn edge(dark: bool) -> Color32 {
     shade(dark, [212, 222, 233], [66, 76, 91])
 }
-const fn ink(dark: bool, mark: Mark) -> Color32 {
+pub(super) const fn ink(dark: bool, mark: Mark) -> Color32 {
     match mark {
         Mark::Key => shade(dark, [8, 119, 102], [92, 219, 186]),
         Mark::Transfer => shade(dark, [102, 77, 185], [187, 168, 255]),
-        Mark::Remove => shade(dark, [175, 41, 52], [255, 146, 147]),
+        Mark::Alert | Mark::Remove => shade(dark, [175, 41, 52], [255, 146, 147]),
         _ => shade(dark, [0, 99, 184], [122, 193, 255]),
     }
 }
@@ -74,6 +75,11 @@ fn tile(ui: &mut Ui, mark: Mark, size: f32) {
                 StrokeKind::Middle,
             );
             line(0., 3., 0., 6.);
+        }
+        Mark::Alert => {
+            painter.circle_stroke(at(0., 0.), 10., pen);
+            line(0., -5., 0., 1.);
+            painter.circle_filled(at(0., 5.), 1.3, color);
         }
         Mark::Remove => {
             line(-9., -6., 9., -6.);
