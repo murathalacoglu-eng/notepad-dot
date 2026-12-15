@@ -1,4 +1,6 @@
 //! Remote documents belong to their opening account, not the current sidebar.
+#[cfg(windows)]
+mod recovery;
 mod server;
 mod ui;
 mod vault;
@@ -36,7 +38,7 @@ fn sensitive(n: &str) -> bool {
     let n = n.to_ascii_lowercase();
     n.starts_with(".env")
         || matches!(n.as_str(), ".git" | ".ssh" | "id_rsa" | "id_ed25519")
-        || [".pem", ".key", ".ppk", ".pfx", ".npvault"]
+        || [".pem", ".key", ".ppk", ".pfx", ".npvault", ".npdraft"]
             .iter()
             .any(|s| n.ends_with(s))
 }
@@ -125,6 +127,8 @@ pub(crate) struct Origin {
     pub(crate) label: String,
     pub(crate) path: String,
     hash: Hash,
+    #[cfg(windows)]
+    recovery: Option<PathBuf>,
     _folder: tempfile::TempDir,
 }
 #[derive(Clone)]
@@ -234,6 +238,10 @@ impl Remote {
             .as_ref()
             .is_some_and(|r| r.job.action.tab() == Some(tab))
             || self
+                .trust
+                .as_ref()
+                .is_some_and(|(j, _)| j.action.tab() == Some(tab))
+            || self
                 .queue
                 .iter()
                 .chain(&self.confirm)
@@ -267,11 +275,7 @@ impl Remote {
             return;
         }
         if let Some(tab) = action.tab()
-            && (self.queue.iter().any(|j| j.action.tab() == Some(tab))
-                || self
-                    .running
-                    .as_ref()
-                    .is_some_and(|r| r.job.action.tab() == Some(tab)))
+            && self.writing(tab)
         {
             self.message = tr!("Transfer in progress", "Aktarım sürüyor").into();
             return;
@@ -437,7 +441,21 @@ fn execute(account: &Account, job: &Job, progress: &Progress) -> Result<Outcome>
         }
         Action::Mkdir => server.mkdir(remote_path)?,
         Action::Delete(dir) => server.remove(remote_path, *dir)?,
-        Action::Rename(new) => server.rename(remote_path, new, false)?,
+        Action::Rename(new) => {
+            let (parent, name) = new.rsplit_once('/').ok_or_else(|| "path".to_owned())?;
+            if server
+                .list(if parent.is_empty() { "/" } else { parent })?
+                .iter()
+                .any(|e| e.name.eq_ignore_ascii_case(name))
+            {
+                return Err(tr!(
+                    "Remote file changed or exists",
+                    "Uzak dosya değişti veya mevcut"
+                )
+                .into());
+            }
+            server.rename(remote_path, new, false)?;
+        }
         Action::New => {
             server.publish(remote_path, std::io::empty(), None, progress)?;
         }
@@ -450,7 +468,10 @@ impl RustdownApp {
         let Some(o) = &tab.remote else {
             return;
         };
-        let action = if tab.reader.is_some() {
+        let action = if let Some(reader) = &tab.reader {
+            if reader.editing() || !tab.doc.dirty {
+                return;
+            }
             let Some(p) = tab.doc.path.clone() else {
                 return;
             };
@@ -458,6 +479,14 @@ impl RustdownApp {
         } else {
             Action::Save(tab.id, tab.doc.text.clone(), tab.encoding, o.hash)
         };
+        if self
+            .remote
+            .failed
+            .as_ref()
+            .is_some_and(|j| j.action.tab() == Some(tab.id))
+        {
+            self.remote.failed = None;
+        }
         self.remote.enqueue(&o.account, o.path.clone(), action);
     }
     pub(crate) fn remote_frame(&mut self, ctx: &egui::Context) {
@@ -499,6 +528,16 @@ impl RustdownApp {
                     }) {
                         Err(e) => {
                             self.remote.message = format!("{} · {path} · {e}", a.name);
+                            #[cfg(windows)]
+                            if let Action::Save(tab_id, ..) = &j.action
+                                && let Some(tab) = self.tabs.iter().find(|t| t.id == *tab_id)
+                                && let Some(dest) =
+                                    tab.remote.as_ref().and_then(|o| o.recovery.as_ref())
+                                && let Err(error) =
+                                    recovery::store(dest, tab.encoding, &tab.doc.text)
+                            {
+                                self.remote.message.push_str(&format!(" · {error}"));
+                            }
                             self.remote.failed = Some(j);
                         }
                         Ok(Outcome::Trust(pin)) => self.remote.trust = Some((j, pin)),
@@ -531,6 +570,8 @@ impl RustdownApp {
                                         }
                                         tab.remote = Some(Origin {
                                             account: id.clone(),
+                                            #[cfg(windows)]
+                                            recovery: recovery::location(&a, path),
                                             label: a.name,
                                             path: path.clone(),
                                             hash,
@@ -548,6 +589,10 @@ impl RustdownApp {
                                 let t = &mut self.tabs[index];
                                 if let Some(o) = &mut t.remote {
                                     o.hash = hash;
+                                    #[cfg(windows)]
+                                    if let Some(path) = &o.recovery {
+                                        let _ = fs::remove_file(path);
+                                    }
                                     if let Action::Save(_, text, encoding, _) = j.action {
                                         t.doc.base_text = text;
                                         t.doc.dirty =

@@ -141,10 +141,11 @@ fn read_session(dir: &Path, default_mode: Mode) -> (Vec<Tab>, usize) {
             continue;
         };
         if let Some(enc) = codec {
-            if tab.doc.dirty || source.is_some() {
+            if tab.doc.dirty || (source == Some(tab.encoding) && source != Some(enc)) {
+                tab.doc.dirty = true;
                 tab.encoding = enc;
             }
-            tab.original_encoding = source;
+            tab.original_encoding = source.filter(|s| tab.doc.dirty || tab.encoding == *s);
         }
         tab.mode = mode;
         if index == session.active {
@@ -177,6 +178,15 @@ fn restore_tab(entry: SessionTab, unsaved: Option<String>) -> Option<Tab> {
         return None;
     }
     let mut tab = Tab::from_path(path).ok()?;
+    if let Some(enc) = crate::encoding::Encoding::named(&entry.source_codec)
+        && tab.reader.is_none()
+        && tab.encoding != enc
+        && let Some(path) = tab.doc.path.as_ref()
+        && let Ok((text, rev, _)) = crate::disk::io::read_as(path, 0, Some(enc))
+    {
+        tab.load_document(path.clone(), text, Some(rev));
+        tab.encoding = enc;
+    }
     if let Some(text) = unsaved
         && text != *tab.doc.text
     {

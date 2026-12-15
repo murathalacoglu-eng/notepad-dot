@@ -304,7 +304,7 @@ impl RustdownApp {
         let remote_document = self.tab().remote.is_some();
         if let Some(reader) = self.tab_mut().reader.as_mut() {
             match cmd {
-                AppCommand::Save if remote_document => {}
+                AppCommand::Save if remote_document && !reader.editing() => {}
                 AppCommand::Find => return reader.search.request(None),
                 AppCommand::FindNext => return reader.search.request(Some(true)),
                 AppCommand::FindPrevious => return reader.search.request(Some(false)),

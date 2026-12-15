@@ -155,10 +155,10 @@ fn preview_hint() -> &'static str {
 
 /// Width of the formatting controls laid out with [`CONTROL_GAP`] between
 /// them (the menu row centres them).
-pub(crate) fn controls_width() -> f32 {
+pub(crate) fn controls_width(window_width: f32) -> f32 {
     let buttons = INLINE_COMMANDS.len() as f32;
     let gaps = buttons + 2.0;
-    let fixed = 2.0f32.mul_add(ICON_DROPDOWN_WIDTH, HEADING_DROPDOWN_WIDTH);
+    let fixed = 2.0f32.mul_add(ICON_DROPDOWN_WIDTH, heading_width(window_width));
     buttons.mul_add(BUTTON_SIZE.x, gaps.mul_add(CONTROL_GAP, fixed))
 }
 
@@ -328,16 +328,33 @@ fn dropdown_button(
     response
 }
 
+const fn heading_width(window_width: f32) -> f32 {
+    if window_width < 700.0 {
+        44.0
+    } else {
+        HEADING_DROPDOWN_WIDTH
+    }
+}
+
 /// Paragraph / Heading 1–6 dropdown showing the selection's current style.
 fn heading_dropdown(ui: &mut egui::Ui, level: Option<u8>, clicked: &mut Option<MdCommand>) {
     let current = |cmd: MdCommand| match cmd {
         MdCommand::Heading(n) => level == Some(n),
         _ => level == Some(0),
     };
-    let selected = HEADING_COMMANDS
-        .into_iter()
-        .find(|&cmd| current(cmd))
-        .map_or_else(|| tr!("Mixed", "Karışık"), command_label);
+    let width = heading_width(ui.ctx().viewport_rect().width());
+    let selected = if width < HEADING_DROPDOWN_WIDTH {
+        match level {
+            Some(0) => "¶",
+            Some(_) => "H",
+            None => "–",
+        }
+    } else {
+        HEADING_COMMANDS
+            .into_iter()
+            .find(|&cmd| current(cmd))
+            .map_or_else(|| tr!("Mixed", "Karışık"), command_label)
+    };
     let font = egui::TextStyle::Button.resolve(ui.style());
     let label = |painter: &Painter, rect: Rect, color: Color32| {
         let pos = pos2(rect.left() + DROPDOWN_PADDING_X, rect.center().y);
@@ -346,7 +363,7 @@ fn heading_dropdown(ui: &mut egui::Ui, level: Option<u8>, clicked: &mut Option<M
     let response = dropdown_button(
         ui,
         HEADING_DROPDOWN_ID,
-        HEADING_DROPDOWN_WIDTH,
+        width,
         tr!("Heading", "Başlık"),
         label,
     )

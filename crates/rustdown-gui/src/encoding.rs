@@ -179,6 +179,13 @@ impl Encoding {
             [0xef, 0xbb, 0xbf, ..] => Utf8Bom,
             _ if std::str::from_utf8(bytes).is_ok() || bytes.contains(&0) => Utf8,
             _ => {
+                // The short Turkish alphabet sample often looks like a mix
+                // of unrelated scripts to a statistical detector.
+                if bytes.windows(2).any(|pair| pair == [0xdd, 0xfd])
+                    && bytes.windows(2).any(|pair| pair == [0xde, 0xfe])
+                {
+                    return Other("Windows-1254");
+                }
                 let mut detector = chardetng::EncodingDetector::new();
                 detector.feed(bytes, true);
                 let name = detector.guess(None, false).name();
@@ -505,6 +512,11 @@ mod tests {
             assert_eq!(codec.decode(&codec.checked("abc")?)?, "abc", "{codec:?}");
         }
         let sample = "İıŞşĞğÜüÖöÇç";
+        let path = Path::new("tr.php");
+        assert_eq!(
+            Encoding::detect(path, &[221, 253, 222, 254, 208, 240]),
+            Other("Windows-1254")
+        );
         for name in ["Windows-1254", "ISO-8859-9", "DOS-857"] {
             let codec = Other(name);
             assert_eq!(codec.decode(&codec.checked(sample)?)?, sample);

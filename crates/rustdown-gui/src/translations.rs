@@ -225,6 +225,7 @@ pub(super) static MESSAGES: &[(&str,[&str;10])] = &[
     ("Raw: the Markdown as plain text", ["Markdown als Nur-Text", "Markdown como texto plano", "Markdown en texte brut", "Markdown em texto simples", "Markdown обычным текстом", "纯文本 Markdown", "プレーンテキストの Markdown", "सादे पाठ में Markdown", "ﻱﺩﺎﻋ Markdown ﺺﻧ", "Markdown sebagai teks biasa"]),
     ("Read only", ["Schreibgeschützt", "Solo lectura", "Lecture seule", "Somente leitura", "Только чтение", "只读", "読み取り専用", "केवल पढ़ें", "ﻂﻘﻓ ﺓﺀﺍﺮﻘﻠﻟ", "Hanya baca"]),
     ("Recent files", ["Zuletzt verwendet", "Archivos recientes", "Fichiers récents", "Arquivos recentes", "Недавние файлы", "最近使用的文件", "最近使ったファイル", "हाल की फ़ाइलें", "ﺓﺮﻴﺧﻷﺍ ﺕﺎﻔﻠﻤﻟﺍ", "File terbaru"]),
+    ("Recover unsent changes", ["Nicht gesendete Änderungen wiederherstellen", "Recuperar cambios no enviados", "Récupérer les modifications non envoyées", "Recuperar alterações não enviadas", "Восстановить неотправленные изменения", "恢复未上传的更改", "未送信の変更を復元", "न भेजे गए बदलाव पुनर्प्राप्त करें", "ﺔﻠﺳﺮﻤﻟﺍ ﺮﻴﻏ ﺕﺍﺮﻴﻴﻐﺘﻟﺍ ﺓﺩﺎﻌﺘﺳﺍ", "Pulihkan perubahan yang belum dikirim"]),
     ("Redo", ["Wiederholen", "Rehacer", "Rétablir", "Refazer", "Повторить", "重做", "やり直す", "फिर करें", "ﺓﺩﺎﻋﺇ", "Ulangi"]),
     ("Refresh", ["Aktualisieren", "Actualizar", "Actualiser", "Atualizar", "Обновить", "刷新", "更新", "रीफ़्रेश", "ﺚﻳﺪﺤﺗ", "Segarkan"]),
     ("Reload", ["Neu laden", "Recargar", "Recharger", "Recarregar", "Перезагрузить", "重新加载", "再読み込み", "फिर लोड करें", "ﻞﻴﻤﺤﺗ ﺓﺩﺎﻋﺇ", "Muat ulang"]),

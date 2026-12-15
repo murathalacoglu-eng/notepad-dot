@@ -67,7 +67,7 @@ const ROW_MARGIN: egui::Margin = egui::Margin {
     bottom: 3,
 };
 /// Menu titles: Notepad's padding and spacing.
-const MENU_TITLE_PADDING_X: f32 = 12.0;
+const MENU_TITLE_PADDING_X: f32 = 10.0;
 const MENU_TITLE_GAP: f32 = 4.0;
 /// Least space between the formatting controls and the menus or the gear.
 const FORMAT_GROUP_MIN_GAP: f32 = 12.0;
@@ -435,8 +435,8 @@ impl RustdownApp {
                         ui.with_layout(layout, |ui| {
                             ui.spacing_mut().item_spacing.x = MENU_TITLE_GAP;
                             // Give the longer Turkish titles less padding on small windows.
-                            if ui.available_width() < 660.0 {
-                                ui.spacing_mut().button_padding.x = 3.0;
+                            if ui.available_width() < 760.0 {
+                                ui.spacing_mut().button_padding.x = 2.0;
                                 ui.spacing_mut().item_spacing.x = 2.0;
                             }
                             self.menus(ui);
@@ -446,7 +446,8 @@ impl RustdownApp {
                                     ui.cursor().left() + FORMAT_GROUP_MIN_GAP,
                                     ui.max_rect().right() - FORMAT_GROUP_MIN_GAP,
                                 );
-                                let width = format_toolbar::controls_width();
+                                let width =
+                                    format_toolbar::controls_width(ctx.viewport_rect().width());
                                 match centered_group_left(center, free, width) {
                                     Some(left) => ui.add_space(left - ui.cursor().left()),
                                     None => ui.end_row(),
@@ -1247,7 +1248,7 @@ mod tests {
     fn formatting_controls_are_centred_in_the_menu_row() {
         let (group, gear, view) = menu_row_rects(1024.0);
         assert!(
-            (group.width() - format_toolbar::controls_width()).abs() < 0.01,
+            (group.width() - format_toolbar::controls_width(1024.0)).abs() < 0.01,
             "{group:?}"
         );
         assert!((group.center().x - 512.0).abs() <= 0.5, "{group:?}");
@@ -1270,7 +1271,7 @@ mod tests {
     }
 
     #[test]
-    fn menu_row_has_file_edit_view_only() {
+    fn menu_row_has_file_edit_view_and_transfers() {
         let mut ui = Harness::new();
         let mut app = RustdownApp::default();
         let output = ui.settle(&mut app);

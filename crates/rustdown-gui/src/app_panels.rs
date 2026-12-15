@@ -291,16 +291,21 @@ impl RustdownApp {
             .fill(ui_style::content_background(&ctx.style().visuals))
             .inner_margin(PANEL_EDGE_PADDING as i8);
         let wrap = self.word_wrap;
+        let writing = self.remote.writing(self.tab().id);
         let tab = self.tab_mut();
         if let (Some(reader), Some(path)) = (&mut tab.reader, tab.doc.path.as_deref()) {
             egui::CentralPanel::default()
                 .frame(panel_frame)
                 .show(ctx, |ui| {
-                    reader.show(ui, path, tab.id, wrap);
-                    if std::mem::take(&mut reader.saved) && tab.remote.is_some() {
-                        tab.doc.dirty = true;
+                    if writing {
+                        ui.disable();
                     }
+                    reader.show(ui, path, tab.id, wrap);
                 });
+            if std::mem::take(&mut reader.saved) && tab.remote.is_some() {
+                tab.doc.dirty = true;
+                self.remote_save(self.active);
+            }
             return;
         }
         let mode = self.mode;

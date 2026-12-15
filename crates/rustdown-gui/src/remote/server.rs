@@ -240,6 +240,37 @@ impl Server {
             }
         }
     }
+    // Some FTP and SFTP v3 servers refuse rename onto an existing path. Move the
+    // verified old file aside only if the staged file still exists. Roll
+    // back on failure without ever unlinking the original to make room.
+    fn replace(
+        &mut self,
+        temp: &str,
+        path: &str,
+        base: Hash,
+        hash: Hash,
+        progress: &Progress,
+    ) -> Result<()> {
+        let Err(reason) = self.rename(temp, path, true) else {
+            return Ok(());
+        };
+        if self.download(temp, std::io::sink(), progress)? != hash
+            || self.download(path, std::io::sink(), progress)? != base
+        {
+            return Err(reason);
+        }
+        progress.check()?;
+        let backup = format!("{temp}.bak");
+        self.rename(path, &backup, false)?;
+        if let Err(e) = self.rename(temp, path, false) {
+            if let Err(rollback) = self.rename(&backup, path, false) {
+                return Err(format!("{e} · {backup} · {rollback}"));
+            }
+            return Err(e);
+        }
+        self.remove(&backup, false)
+            .map_err(|e| format!("{e} · {backup}"))
+    }
     pub fn publish(
         &mut self,
         path: &str,
@@ -293,7 +324,11 @@ impl Server {
                 return Err(conflict());
             }
             progress.check()?;
-            self.rename(&temp, path, expected.is_some())?;
+            if let Some(base) = expected {
+                self.replace(&temp, path, base, hash, progress)?;
+            } else {
+                self.rename(&temp, path, false)?;
+            }
             Ok(hash)
         })();
         if result.is_err() {

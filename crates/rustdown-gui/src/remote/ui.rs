@@ -1,6 +1,6 @@
 use super::{
     Account, Action, Ordering, Protocol, Remote, RustdownApp, err, join, local_name, safe_name,
-    vault, vault_path,
+    valid_path, vault, vault_path,
 };
 use eframe::egui;
 fn field(ui: &mut egui::Ui, label: &str, value: &mut String, secret: bool) {
@@ -152,6 +152,14 @@ impl Remote {
                         ));
                     }
                     if e.dir && response.hovered() {
+                        if ui.input(|i| !i.raw.hovered_files.is_empty()) {
+                            ui.painter().rect_stroke(
+                                response.rect,
+                                3.0,
+                                ui.visuals().selection.stroke,
+                                egui::StrokeKind::Inside,
+                            );
+                        }
                         target.clone_from(&path);
                     }
                     if !e.dir {
@@ -308,6 +316,9 @@ impl Remote {
                 .button(tr!("Save and connect", "Kaydet ve bağlan"))
                 .clicked();
             if save || test {
+                if test {
+                    a.visible = true;
+                }
                 if let Err(e) = a.validate() {
                     self.message = e;
                 } else if locked {
@@ -329,12 +340,16 @@ impl Remote {
                     }
                     if self.save() {
                         self.views.remove(&a.id);
+                        if self.failed.as_ref().is_some_and(|j| j.account == a.id) {
+                            self.failed = None;
+                        }
                         keep = false;
                         self.message.clear();
                         if !a.visible && self.active.as_ref() == Some(&a.id) {
                             self.active = None;
                         }
                         if test {
+                            self.active = Some(a.id.clone());
                             self.browse(&a.id, a.root.clone());
                             self.manager = false;
                         }
@@ -437,7 +452,11 @@ impl Remote {
             ui.push_id(egui::Id::new(&a.id), |ui| {
                 ui.horizontal_wrapped(|ui| {
                     let mut checked = self.selected.contains(&a.id);
-                    if ui.checkbox(&mut checked, "").changed() {
+                    if ui
+                        .checkbox(&mut checked, "↗")
+                        .on_hover_text(tr!("Export selected", "Seçilenleri dışa aktar"))
+                        .changed()
+                    {
                         self.selected.retain(|id| id != &a.id);
                         if checked {
                             self.selected.push(a.id.clone());
@@ -534,7 +553,10 @@ impl Remote {
                     .filter(|a| self.selected.is_empty() || self.selected.contains(&a.id))
                     .cloned()
                     .collect::<Vec<_>>();
-                if vault_path().is_ok_and(|p| p == path) {
+                if vault_path().is_ok_and(|p| {
+                    p.to_string_lossy()
+                        .eq_ignore_ascii_case(&path.to_string_lossy())
+                }) {
                     self.message = "accounts.npvault".into();
                 } else {
                     self.message = match vault::save(
@@ -656,6 +678,31 @@ impl RustdownApp {
         {
             self.remote.disconnect(&id);
             self.show_explorer = false;
+            ui.close();
+        }
+        #[cfg(windows)]
+        if let Some(file) = self.tab().remote.as_ref().and_then(|o| o.recovery.as_ref())
+            && self.tab().reader.is_none()
+            && !self.tab().doc.dirty
+            && file.is_file()
+            && ui
+                .button(tr!(
+                    "Recover unsent changes",
+                    "Gönderilmemiş değişiklikleri kurtar"
+                ))
+                .clicked()
+        {
+            match super::recovery::read(file) {
+                Ok((codec, text)) => {
+                    let tab = self.tab_mut();
+                    tab.doc.text = std::sync::Arc::new(text);
+                    tab.encoding = codec;
+                    tab.bump_edit_seq();
+                    tab.note_text_changed(false);
+                    tab.doc.dirty = true;
+                }
+                Err(e) => self.remote.message = e,
+            }
             ui.close();
         }
         if let Some(o) = &self.tab().remote
@@ -793,7 +840,26 @@ impl RustdownApp {
                     && ui.button(tr!("Retry", "Yeniden dene")).clicked()
                     && let Some(j) = r.failed.take()
                 {
-                    r.queue.push_front(j);
+                    if let Some(id) = j.action.tab() {
+                        if let Some(tab) = self.tabs.iter().find(|t| t.id == id)
+                            && let Some(origin) = &tab.remote
+                            && origin.account == j.account
+                            && origin.path == j.path
+                        {
+                            let mut retry = j;
+                            if let Action::Save(..) = retry.action {
+                                retry.action = Action::Save(
+                                    id,
+                                    tab.doc.text.clone(),
+                                    tab.encoding,
+                                    origin.hash,
+                                );
+                            }
+                            r.queue.push_front(retry);
+                        }
+                    } else {
+                        r.queue.push_front(j);
+                    }
                 }
                 if ui.button("×").clicked() {
                     r.message.clear();
@@ -829,6 +895,10 @@ impl RustdownApp {
                     r.include = false;
                 }
             });
+            if !r.manager && r.active.is_some() && !r.queue.is_empty() {
+                self.show_explorer = true;
+                self.explorer.expand_panel();
+            }
             return;
         }
         if let Some((id, mut path, text, enc)) = r.save_as.take() {
@@ -945,7 +1015,7 @@ impl RustdownApp {
             }
             return;
         }
-        if let Some(j) = r.confirm.take() {
+        if let Some(mut j) = r.confirm.take() {
             let mut keep = true;
             egui::Modal::new("remote_confirm".into()).show(ctx, |ui| {
                 ui.set_max_width(460.0);
@@ -955,7 +1025,11 @@ impl RustdownApp {
                     }
                     ui.heading(format!("{} · {}", a.name, a.host));
                 }
-                ui.monospace(&j.path);
+                if matches!(j.action, Action::Upload(_)) {
+                    ui.add(egui::TextEdit::singleline(&mut j.path).desired_width(410.0));
+                } else {
+                    ui.monospace(&j.path);
+                }
                 let label = match &j.action {
                     Action::Delete(_) => tr!("Delete", "Sil"),
                     Action::Rename(to) => {
@@ -999,7 +1073,13 @@ impl RustdownApp {
                     _ => tr!("Upload", "Yükle"),
                 };
                 ui.horizontal(|ui| {
-                    if ui.button(label).clicked() {
+                    if ui
+                        .add_enabled(
+                            valid_path(&j.path) && !j.path.ends_with('/'),
+                            egui::Button::new(label),
+                        )
+                        .clicked()
+                    {
                         r.start(ctx, j.clone());
                         keep = false;
                     }
