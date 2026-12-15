@@ -225,7 +225,8 @@ pub(super) fn field(ui: &mut Ui, label: &str, value: &mut String, secret: bool, 
 }
 pub(super) fn actions(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
     ui.add_space(2.);
-    ui.with_layout(
+    ui.allocate_ui_with_layout(
+        vec2(ui.available_width(), 34.),
         Layout::right_to_left(Align::Center).with_main_wrap(true),
         body,
     );

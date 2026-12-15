@@ -663,7 +663,7 @@ impl Remote {
                 continue;
             }
             found = true;
-            ui.push_id(&a.id, |ui| {
+            ui.push_id(egui::Id::new(&a.id), |ui| {
                 card(ui, |ui| {
                     let details = |ui: &mut egui::Ui| identity(ui, a);
                     let controls = |ui: &mut egui::Ui| {
