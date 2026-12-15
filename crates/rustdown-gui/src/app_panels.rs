@@ -93,12 +93,13 @@ impl RustdownApp {
         });
         // Leave plain file keys for the focused row or text input. Global
         // editor commands must not delete text behind a dialog or a sidebar.
+        let file_key = ctx.input(|i| {
+            i.modifiers.is_none()
+                && (i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::F2))
+        });
         if dialog_open
-            || (crate::explorer_ui::row_focused(ctx)
-                && ctx.input(|i| {
-                    i.modifiers.is_none()
-                        && (i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::F2))
-                }))
+            || (file_key
+                && ctx.memory(|m| m.focused().is_some_and(|id| id != self.tab().editor_id())))
         {
             return;
         }

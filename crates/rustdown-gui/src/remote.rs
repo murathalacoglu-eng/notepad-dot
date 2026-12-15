@@ -995,6 +995,173 @@ mod tests {
         assert_eq!(remote.active.as_ref(), Some(&remote.accounts[1].id));
     }
     #[test]
+    fn hidden_transfers_stay_closed_on_failure_and_show_a_separate_alert() -> Result<()> {
+        use crate::test_harness::{Harness, SCREEN, find_text};
+        let mut app = RustdownApp::default();
+        let mut a = Account::new();
+        a.name = "Test".into();
+        let job = Job {
+            account: a.id.clone(),
+            path: "/".into(),
+            action: Action::List,
+        };
+        app.remote.accounts.push(a);
+        app.remote.checked = true;
+        app.remote.hide_transfers = true;
+        let (tx, rx) = mpsc::channel();
+        tx.send(Err("offline".into())).map_err(err)?;
+        app.remote.running = Some(Running {
+            job,
+            rx,
+            progress: Arc::default(),
+            start: Instant::now(),
+        });
+        assert!(!app.remote.panel_visible());
+        let harness = Harness::new();
+        let mut frame = || {
+            harness.ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(SCREEN),
+                    ..Default::default()
+                },
+                |ctx| {
+                    app.remote_frame(ctx);
+                    app.remote_status(ctx);
+                    app.remote_dialogs(ctx);
+                },
+            )
+        };
+        let _ = frame();
+        let _ = frame();
+        let output = frame();
+        assert!(find_text(&output, "İşlem başarısız").is_some());
+        assert!(find_text(&output, "Yeniden dene").is_some());
+        assert!(app.remote.failed.is_some());
+        assert!(!app.remote.panel_visible());
+        assert!(app.preferences().hide_transfers);
+        app.remote.hide_transfers = false;
+        app.remote.show_queue = true;
+        assert!(app.remote.panel_visible());
+        assert!(app.preferences().expand_transfers);
+        Ok(())
+    }
+    #[test]
+    fn focused_nested_entry_handles_delete_and_rename_but_read_only_does_not() {
+        use crate::test_harness::{Harness, SCREEN, find_text};
+        for (key, readonly) in [
+            (egui::Key::Delete, false),
+            (egui::Key::F2, false),
+            (egui::Key::Delete, true),
+            (egui::Key::F2, true),
+        ] {
+            let harness = Harness::new();
+            let mut app = RustdownApp::default();
+            let mut account = Account::new();
+            account.name = "Example".into();
+            account.readonly = readonly;
+            let id = account.id.clone();
+            app.remote.accounts.push(account);
+            app.remote.active = Some(id.clone());
+            app.show_explorer = true;
+            let mut view = View {
+                dir: "/".into(),
+                rows: vec![Entry {
+                    name: "src".into(),
+                    dir: true,
+                    size: 0,
+                }],
+                ..Default::default()
+            };
+            view.branches.insert(
+                "/src".into(),
+                vec![Entry {
+                    name: "demo2.txt".into(),
+                    dir: false,
+                    size: 100,
+                }],
+            );
+            app.remote.views.insert(id, view);
+            let mut frame = |events| {
+                harness.ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(SCREEN),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        app.handle_keyboard_shortcuts(ctx);
+                        app.show_explorer_panel(ctx);
+                        egui::CentralPanel::default().show(ctx, |_| {});
+                    },
+                )
+            };
+            let _ = frame(vec![]);
+            let _ = frame(vec![]);
+            let rect = find_text(&frame(vec![]), "demo2.txt").unwrap_or(egui::Rect::NOTHING);
+            assert!(rect.is_positive());
+            let pos = rect.center();
+            let _ = frame(vec![egui::Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                let _ = frame(vec![egui::Event::PointerButton {
+                    pos,
+                    pressed,
+                    button: egui::PointerButton::Primary,
+                    modifiers: egui::Modifiers::NONE,
+                }]);
+            }
+            let _ = frame(vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }]);
+            if readonly {
+                assert!(app.remote.rename.is_none() && app.remote.queue.is_empty());
+            } else if key == egui::Key::Delete {
+                assert_eq!(app.remote.queue.len(), 1);
+                assert_eq!(app.remote.queue[0].path, "/src/demo2.txt");
+                app.remote.next(&harness.ctx);
+                assert!(app.remote.confirm.is_some() && app.remote.running.is_none());
+            } else {
+                assert_eq!(app.remote.new_name, "demo2.txt");
+                assert!(app.remote.rename.is_some());
+            }
+        }
+    }
+    #[test]
+    fn transfers_expand_and_reserve_no_space_when_closed() {
+        use crate::test_harness::{Harness, SCREEN};
+        let harness = Harness::new();
+        let mut app = RustdownApp::default();
+        app.remote
+            .history
+            .push_back((false, "Example.txt".to_owned()));
+        let mut height = |expanded, hidden| {
+            app.remote.hide_transfers = hidden;
+            app.remote.show_queue = expanded;
+            let mut reserved = 0.;
+            for _ in 0..3 {
+                let _ = harness.ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(SCREEN),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        app.remote_status(ctx);
+                        reserved = SCREEN.height() - ctx.available_rect().height();
+                    },
+                );
+            }
+            reserved
+        };
+        let small = height(false, false);
+        assert!((25.0..55.).contains(&small), "{small}");
+        let large = height(true, false);
+        assert!(large > small + 70., "{large}");
+        assert!(height(false, true) < 1.);
+    }
+    #[test]
     fn invalid_paths_and_secrets_are_blocked() {
         for name in ["..", "/", "bad\r\nname", r"C:\x", "a/b"] {
             assert!(!safe_name(name));

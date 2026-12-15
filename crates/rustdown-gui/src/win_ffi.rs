@@ -1004,7 +1004,7 @@ pub(crate) fn drop_position(hwnd: isize) -> Option<(i32, i32)> {
     ok.then_some((point.x, point.y))
 }
 
-/// MoveFileW never overwrites an existing destination. For deletion, let
+/// `MoveFileW` never overwrites an existing destination. For deletion, let
 /// Explorer handle recycling, including its warning for permanent deletion.
 #[allow(unsafe_code)]
 pub(crate) fn explorer_operation(

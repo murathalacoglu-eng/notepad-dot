@@ -997,6 +997,38 @@ mod tests {
         let _ = fs::remove_dir_all(dir);
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn local_rename_tracks_the_open_tab_and_does_not_replace_another_file() -> Result<(), String> {
+        let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let original = tmp.path().join("before.txt");
+        let renamed = tmp.path().join("after.txt");
+        let other = tmp.path().join("other.txt");
+        fs::write(&original, b"before").map_err(|e| e.to_string())?;
+        fs::write(&other, b"keep").map_err(|e| e.to_string())?;
+        let mut app = RustdownApp::default();
+        app.open_path(original.clone());
+        let mut prompt = FilePrompt {
+            path: original.clone(),
+            name: "other.txt".to_owned(),
+            action: FileAction::Rename,
+            error: String::new(),
+            focus: false,
+        };
+        assert!(app.apply_file_action(&prompt).is_err());
+        assert_eq!(fs::read(&other).map_err(|e| e.to_string())?, b"keep");
+        prompt.name = "after.txt".into();
+        app.apply_file_action(&prompt)?;
+        assert!(renamed.is_file() && !original.exists());
+        assert_eq!(app.tab().doc.path.as_ref(), Some(&renamed));
+        prompt.path = renamed.clone();
+        prompt.action = FileAction::Delete;
+        app.tab_mut().doc.dirty = true;
+        assert!(app.apply_file_action(&prompt).is_err());
+        assert!(renamed.is_file());
+        Ok(())
+    }
+
     #[test]
     fn shortcut_toggles_the_panel() {
         let cmd = AppCommand::Explorer(ExplorerCommand::TogglePanel);

@@ -177,7 +177,7 @@ impl RustdownApp {
                             retry = ui.small_button(tr!("Retry", "Yeniden dene")).clicked();
                         }
                         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            r.running_row(ui)
+                            r.running_row(ui);
                         });
                     },
                 );
