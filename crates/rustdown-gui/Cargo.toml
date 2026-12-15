@@ -25,6 +25,16 @@ crate-type = ["cdylib"]
 workspace = true
 
 [dependencies]
+encoding_rs = "0.8"
+chardetng = "0.1"
+argon2 = "0.5"
+chacha20poly1305 = "0.10"
+sha2 = "0.10"
+base64 = "0.22"
+ssh2 = "0.9"
+suppaftp = { version = "7", features = ["native-tls"] }
+tempfile = "3"
+zeroize = "1"
 eframe = { version = "0.33", default-features = false, features = [
   "glow",
 ] }
@@ -74,6 +84,7 @@ windows-sys = { version = "0.61", features = [
   "Win32_Security",
   "Win32_Storage_FileSystem",
   "Win32_System_IO",
+  "Win32_Security_Cryptography",
   "Win32_System_LibraryLoader",
   "Win32_System_Pipes",
   "Win32_System_RemoteDesktop",

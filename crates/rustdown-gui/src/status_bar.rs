@@ -132,7 +132,7 @@ impl RustdownApp {
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if let Some(info) = info {
-                            ui.label("UTF-8");
+                            self.encoding_picker(ui);
                             ui.separator();
                             ui.label(info.line_ending.label());
                             ui.separator();

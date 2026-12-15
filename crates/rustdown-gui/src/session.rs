@@ -41,6 +41,8 @@ struct SessionFile {
 #[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 struct SessionTab {
+    codec: String,
+    source_codec: String,
     /// The file, if the tab has one.
     path: Option<String>,
     /// The file (in the session folder) holding the tab's unsaved text.
@@ -80,6 +82,10 @@ fn write_session(dir: &Path, tabs: &[Tab], active: usize) -> std::io::Result<()>
             kept.insert(name.clone());
         }
         session.tabs.push(SessionTab {
+            codec: tab.encoding.label().to_string(),
+            source_codec: tab
+                .original_encoding
+                .map_or_else(String::new, |c| c.label().to_string()),
             path: doc
                 .path
                 .as_deref()
@@ -126,9 +132,17 @@ fn read_session(dir: &Path, default_mode: Mode) -> (Vec<Tab>, usize) {
             .as_deref()
             .and_then(|name| fs::read_to_string(dir.join(name)).ok());
         let mode = Mode::from_str_lossy(&entry.mode).unwrap_or(default_mode);
+        let codec = crate::encoding::Encoding::named(&entry.codec);
+        let source = crate::encoding::Encoding::named(&entry.source_codec);
         let Some(mut tab) = restore_tab(entry, unsaved) else {
             continue;
         };
+        if let Some(enc) = codec {
+            if tab.doc.dirty || source.is_some() {
+                tab.encoding = enc;
+            }
+            tab.original_encoding = source;
+        }
         tab.mode = mode;
         if index == session.active {
             active = tabs.len();

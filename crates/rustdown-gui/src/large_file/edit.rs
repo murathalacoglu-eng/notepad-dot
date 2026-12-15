@@ -48,7 +48,7 @@ fn replace_page(path: &Path, chunk: &Chunk, text: &str) -> io::Result<()> {
         if original != *expected {
             return Err(changed());
         }
-        dest.write_all(&chunk.encoding.encode(text))?;
+        dest.write_all(&chunk.encoding.checked(text)?)?;
         let remaining = chunk.revision.len - chunk.start - expected.len() as u64;
         if io::copy(&mut Read::by_ref(&mut source).take(remaining), &mut dest)? != remaining {
             return Err(changed());

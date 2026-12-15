@@ -98,6 +98,13 @@ pub(crate) fn read_for_editor(
     path: &Path,
     base_len: usize,
 ) -> io::Result<(String, DiskRevision, Encoding)> {
+    read_as(path, base_len, None)
+}
+pub(crate) fn read_as(
+    path: &Path,
+    base_len: usize,
+    forced: Option<Encoding>,
+) -> io::Result<(String, DiskRevision, Encoding)> {
     use std::io::Read as _;
     let limit = (crate::large_file::THRESHOLD - 1).max(base_len as u64);
     let mut last_err = None;
@@ -126,12 +133,12 @@ pub(crate) fn read_for_editor(
         };
 
         if before == after && bytes.len() as u64 == after.len {
-            let encoding = Encoding::detect(path, &bytes);
+            let encoding = forced.unwrap_or_else(|| Encoding::detect(path, &bytes));
             let text = if encoding == Encoding::Utf8 {
                 String::from_utf8(bytes)
                     .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?
             } else {
-                encoding.decode(&bytes[encoding.bom().len()..])?
+                encoding.decode(bytes.strip_prefix(encoding.bom()).unwrap_or(&bytes))?
             };
             return Ok((text, after, encoding));
         }
@@ -181,7 +188,7 @@ pub(crate) fn atomic_write_text(path: &Path, contents: &str, encoding: Encoding)
 
         let result = (|| -> io::Result<()> {
             file.write_all(encoding.bom())?;
-            file.write_all(&encoding.encode(contents))?;
+            file.write_all(&encoding.checked(contents)?)?;
             file.sync_all()?;
 
             if fs::rename(&tmp_path, path).is_ok() {

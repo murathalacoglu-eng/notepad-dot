@@ -61,7 +61,8 @@ pub(crate) struct Tab {
     pub(crate) doc: Document,
     pub(crate) multi: crate::multi::Multi,
     pub(crate) reader: Option<crate::large_file::Reader>,
-    encoding: crate::encoding::Encoding,
+    pub(crate) encoding: crate::encoding::Encoding,
+    pub(crate) original_encoding: Option<crate::encoding::Encoding>,
     /// How this document is shown.  While the tab is active the app's
     /// `mode` is the live value; it is stored back here when another tab
     /// becomes active.
@@ -109,6 +110,7 @@ impl Default for Tab {
             multi: crate::multi::Multi::default(),
             reader: None,
             encoding: crate::encoding::Encoding::Utf8,
+            original_encoding: None,
             mode: crate::Mode::default(),
             disk: DiskSyncState::default(),
             nav: nav::panel::NavState::default(),
@@ -420,13 +422,16 @@ impl Tab {
         let saving_to_current_path = self.doc.path.as_deref() == Some(path.as_path());
 
         if !self.disk.awaits_answer() && saving_to_current_path {
-            match read_for_editor(&path, self.doc.base_text.len()) {
+            match crate::disk::io::read_as(&path, self.doc.base_text.len(), self.original_encoding)
+            {
                 Err(err) if err.kind() == io::ErrorKind::FileTooLarge => {
                     self.error = Some(crate::large_file::save_as_notice().to_owned());
                     return false;
                 }
                 Ok((disk_text, disk_rev, encoding)) => {
-                    self.encoding = encoding;
+                    if !self.doc.dirty {
+                        self.encoding = encoding;
+                    }
                     self.incorporate_disk_text(disk_text, disk_rev);
                 }
                 Err(err) if err.kind() == io::ErrorKind::NotFound => {}
@@ -461,6 +466,7 @@ impl Tab {
                 self.doc.dirty = false;
                 self.doc.base_text = self.doc.text.clone();
                 self.doc.disk_rev = disk_revision(&path).ok();
+                self.original_encoding = Some(self.encoding);
 
                 self.error = None;
                 self.reset_disk_sync_state();

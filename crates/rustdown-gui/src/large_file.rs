@@ -67,23 +67,19 @@ fn read_through(path: &Path, number: u64, through: u64) -> io::Result<Chunk> {
     let len = revision.len;
     let number = number.min(len.saturating_sub(1) / PAGE);
     let offset = number * PAGE;
-    let mut prefix = [0; 2];
-    if len >= 2 {
-        file.read_exact(&mut prefix)?;
-    }
-    let encoding = Encoding::detect(path, &prefix);
+    let encoding = Encoding::sample(path, &mut file)?;
     let start = offset.saturating_sub(4);
     let end = offset.saturating_add(PAGE).max(through).min(len);
-    let stop = end.saturating_add(2).min(len);
+    let stop = end.saturating_add(4).min(len);
     file.seek(SeekFrom::Start(start))?;
     let mut bytes = vec![0; (stop - start) as usize];
     file.read_exact(&mut bytes)?;
     let split = |at: u64| {
         let index = (at - start) as usize;
-        if encoding == Encoding::Utf8 {
+        if encoding.is_utf8() {
             boundary(&bytes, index)
         } else {
-            encoding.utf16_boundary(&bytes, index)
+            encoding.boundary(&bytes, index)
         }
     };
     let from = if offset == 0 {

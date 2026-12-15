@@ -32,12 +32,8 @@ fn scan(
         return Ok(None);
     }
     let mut file = File::open(path)?;
-    let mut prefix = [0; 2];
-    if rev.len >= 2 {
-        file.read_exact(&mut prefix)?;
-    }
-    let enc = Encoding::detect(path, &prefix);
-    let needle = enc.encode(query);
+    let enc = Encoding::sample(path, &mut file)?;
+    let needle = enc.checked(query)?;
     let size = needle.len() as u64;
     let first = enc.bom().len() as u64;
     if size + first > rev.len {
@@ -69,8 +65,7 @@ fn scan(
             bytes.resize((block.end - block.start + size - 1) as usize, 0);
             file.read_exact(&mut bytes)?;
             // UTF-16 byte matches starting on an odd offset are not characters.
-            let valid =
-                |i: usize| enc == Encoding::Utf8 || (block.start + i as u64).is_multiple_of(2);
+            let valid = |i: usize| (block.start + i as u64).is_multiple_of(enc.width() as u64);
             let mut lo = 0;
             let mut hi = bytes.len();
             while lo < hi {
@@ -246,7 +241,7 @@ impl Search {
                 self.job = None;
                 self.offset = Some(offset);
                 let relative = (offset - chunk.start) as usize;
-                let start = if chunk.encoding == Encoding::Utf8 {
+                let start = if chunk.encoding.is_utf8() {
                     relative
                 } else {
                     let bytes = chunk.encoding.encode(&chunk.text);
