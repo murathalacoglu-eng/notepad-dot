@@ -130,14 +130,17 @@ impl Edit {
             }
         }
         let mut action = Action::Stay;
-        egui::Modal::new(egui::Id::new(("page_edit", id))).show(ctx, |ui| {
+        crate::dialog::movable(ctx, egui::Id::new(("page_edit", id))).show(ctx, |ui| {
             let size = ctx.content_rect().size();
             ui.set_width((size.x * 0.85).min(1000.0));
-            ui.heading(format!(
+            let heading = ui.heading(format!(
                 "{} · {}",
                 tr!("Edit section", "Bölümü düzenle"),
                 chunk.number + 1
             ));
+            let mut title_bar = heading.rect;
+            title_bar.max.x = ui.max_rect().right();
+            crate::dialog::drag_title(ui, title_bar);
             ui.weak(crate::explorer_fs::display_path(path));
             if self.pending.is_some() {
                 ui.horizontal(|ui| {

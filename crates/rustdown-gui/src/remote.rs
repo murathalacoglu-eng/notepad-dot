@@ -48,7 +48,14 @@ fn join(p: &str, n: &str) -> String {
 }
 fn vault_path() -> Result<PathBuf> {
     crate::preferences::config_file_path()
-        .map(|p| p.with_file_name("accounts.npvault"))
+        .map(|p| {
+            p.with_file_name(if crate::app_identity::portable_dir().is_some() {
+                // Never overwrite the original password-protected portable vault.
+                "accounts.windows.npvault"
+            } else {
+                "accounts.npvault"
+            })
+        })
         .ok_or_else(|| "Data folder".to_owned())
 }
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -77,6 +84,7 @@ struct Account {
     user: String,
     secret: String,
     remember: bool,
+    startup: bool,
     key: String,
     pinned: String,
     port: u16,
@@ -97,9 +105,13 @@ impl Account {
             port: 22,
             timeout: 20,
             visible: true,
+            remember: true,
             root: "/".into(),
             ..Self::default()
         }
+    }
+    fn needs_login(&self) -> bool {
+        self.secret.is_empty() && (self.protocol != Protocol::Sftp || self.key.is_empty())
     }
     fn validate(&self) -> Result<()> {
         if self.name.trim().is_empty()
@@ -189,8 +201,7 @@ struct View {
 #[allow(clippy::struct_excessive_bools)]
 pub(crate) struct Remote {
     accounts: Vec<Account>,
-    pass: String,
-    loaded: bool,
+    store_error: Option<String>,
     checked: bool,
     show_queue: bool,
     paired: Option<PathBuf>,
@@ -200,7 +211,8 @@ pub(crate) struct Remote {
     manager: bool,
     archive: bool,
     draft: Option<Account>,
-    export_pass: String,
+    legacy: Option<PathBuf>,
+    legacy_pass: zeroize::Zeroizing<String>,
     include: bool,
     imports: Vec<Account>,
     selected: Vec<String>,
@@ -219,18 +231,20 @@ pub(crate) struct Remote {
     rename: Option<(String, String)>,
     remove: Option<String>,
     login: Option<Job>,
-    sessions: HashMap<String, String>,
+    login_secret: zeroize::Zeroizing<String>,
+    remember_login: bool,
 }
 impl Remote {
     fn get(&self, id: &str) -> Option<&Account> {
         self.accounts.iter().find(|a| a.id == id)
     }
     fn save(&mut self) -> bool {
-        match vault_path().and_then(|p| vault::save(&p, &self.accounts, &self.pass, true, false)) {
-            Ok(()) => {
-                self.loaded = true;
-                true
-            }
+        if let Some(e) = &self.store_error {
+            self.message.clone_from(e);
+            return false;
+        }
+        match vault_path().and_then(|p| vault::save_local(&p, &self.accounts)) {
+            Ok(()) => true,
             Err(e) => {
                 self.message = e;
                 false
@@ -312,6 +326,19 @@ impl Remote {
         }
         self.active = Some(id);
     }
+    fn connect_startup(&mut self) {
+        for index in 0..self.accounts.len() {
+            let account = &self.accounts[index];
+            if account.startup && account.visible && !account.needs_login() {
+                let id = account.id.clone();
+                let path = account.root.clone();
+                if self.active.is_none() {
+                    self.active = Some(id.clone());
+                }
+                self.browse(&id, path);
+            }
+        }
+    }
     fn next(&mut self, ctx: &egui::Context) {
         if self.running.is_some()
             || self.confirm.is_some()
@@ -335,11 +362,9 @@ impl Remote {
         if j.action.writes() && a.readonly {
             return;
         }
-        if a.secret.is_empty() && a.key.is_empty() {
-            self.login = Some(j);
-            return;
-        }
-        if a.protocol == Protocol::Ftp && !self.sessions.contains_key(&a.id) {
+        if a.needs_login() {
+            self.login_secret = zeroize::Zeroizing::default();
+            self.remember_login = a.remember;
             self.login = Some(j);
             return;
         }
@@ -507,20 +532,20 @@ impl RustdownApp {
         }
         if !self.remote.checked {
             self.remote.checked = true;
-            self.remote.loaded = true;
-            if let Ok(path) = vault_path()
-                && path.exists()
-            {
-                match vault::read(&path, "", false) {
-                    Ok(accounts) => self.remote.accounts = accounts,
-                    Err(e) => {
-                        self.remote.loaded = false;
-                        self.remote.message = if crate::app_identity::portable_dir().is_some() {
-                            String::new()
-                        } else {
-                            e
-                        };
+            match vault_path().and_then(|path| vault::load_local(&path)) {
+                Ok(accounts) => {
+                    self.remote.accounts = accounts;
+                    if self.windows.is_primary() {
+                        self.remote.connect_startup();
+                        if self.remote.active.is_some() {
+                            self.show_explorer = true;
+                            self.explorer.expand_panel();
+                        }
                     }
+                }
+                Err(e) => {
+                    self.remote.store_error = Some(e.clone());
+                    self.remote.message = e;
                 }
             }
         }
@@ -779,7 +804,6 @@ mod tests {
         for theme in [egui::Theme::Light, egui::Theme::Dark] {
             ctx.set_theme(theme);
             let mut app = RustdownApp::default();
-            app.remote.loaded = true;
             app.remote.manager = true;
             let mut sample = Account::new();
             sample.name = "Example".to_owned();
@@ -818,6 +842,25 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn direct_login_and_startup_are_scoped_to_the_chosen_account() {
+        let mut remote = Remote::default();
+        for protocol in [Protocol::Ftp, Protocol::Ftps, Protocol::Sftp] {
+            let mut account = Account::new();
+            account.protocol = protocol;
+            assert!(account.needs_login());
+            account.secret = "fixture".into();
+            assert!(!account.needs_login());
+            remote.accounts.push(account);
+        }
+        remote.accounts[0].visible = false;
+        remote.accounts[0].startup = true;
+        remote.accounts[1].startup = true;
+        remote.connect_startup();
+        assert_eq!(remote.queue.len(), 1);
+        assert_eq!(remote.queue[0].account, remote.accounts[1].id);
+        assert_eq!(remote.active.as_ref(), Some(&remote.accounts[1].id));
     }
     #[test]
     fn invalid_paths_and_secrets_are_blocked() {

@@ -1,6 +1,6 @@
 use super::{
     Account, Action, Ordering, Protocol, Remote, RustdownApp, err, join, local_name, safe_name,
-    valid_path, vault, vault_path,
+    valid_path, vault,
 };
 use eframe::egui;
 mod dialog;
@@ -272,7 +272,7 @@ impl Remote {
                         a.port = if p == Protocol::Sftp { 22 } else { 21 };
                         a.key.clear();
                         a.secret.clear();
-                        a.remember = false;
+                        a.startup = false;
                         a.pinned.clear();
                     }
                 }
@@ -447,6 +447,15 @@ impl Remote {
                     caption(ui, tr!("Timeout (s)", "Zaman aşımı (sn)"));
                     ui.add(egui::DragValue::new(&mut a.timeout).range(3..=120));
                 });
+                if dialog::switch(
+                    ui,
+                    &mut a.startup,
+                    tr!("Connect at startup", "Başlangıçta bağlan"),
+                ) && a.startup
+                {
+                    a.visible = true;
+                    a.remember = true;
+                }
                 if !a.pinned.is_empty() {
                     detail(ui, &a.pinned);
                 }
@@ -473,7 +482,6 @@ impl Remote {
                     if let Some(old) = self.accounts.iter_mut().find(|x| x.id == a.id) {
                         if a.endpoint() != old.endpoint() {
                             a.pinned.clear();
-                            self.sessions.remove(&a.id);
                         }
                         *old = a.clone();
                     } else {
@@ -508,44 +516,9 @@ impl Remote {
         }
     }
     fn profiles(&mut self, ui: &mut egui::Ui, open: &[String]) {
-        if !self.loaded {
-            card(ui, |ui| {
-                field(
-                    ui,
-                    tr!("Master password", "Ana parola"),
-                    &mut self.pass,
-                    true,
-                    "",
-                );
-            });
-            actions(ui, |ui| {
-                if primary(ui, tr!("Unlock", "Kilidi aç"), !self.pass.is_empty(), false) {
-                    match vault_path().and_then(|p| vault::read(&p, &self.pass, false)) {
-                        Ok(v) => {
-                            self.accounts = v;
-                            self.loaded = true;
-                            self.message.clear();
-                        }
-                        Err(e) => self.message = e,
-                    }
-                }
-            });
+        if let Some(error) = &self.store_error {
+            ui.label(error);
             return;
-        }
-        if self.accounts.is_empty()
-            && (self.draft.is_some() || !self.imports.is_empty())
-            && crate::app_identity::portable_dir().is_some()
-        {
-            let label = tr!("Master password", "Ana parola");
-            let hint = tr!("At least 8 characters", "En az 8 karakter");
-            if ui.available_width() >= 430. {
-                ui.horizontal(|ui| {
-                    caption(ui, label);
-                    input(ui, &mut self.pass, true, hint);
-                });
-            } else {
-                field(ui, label, &mut self.pass, true, hint);
-            }
         }
         if let Some(id) = self.remove.clone() {
             if let Some(account) = self.get(&id) {
@@ -564,7 +537,6 @@ impl Remote {
                         if self.save() {
                             self.views.remove(&id);
                             self.selected.retain(|s| s != &id);
-                            self.sessions.remove(&id);
                             self.failed = None;
                             if self.active.as_ref() == Some(&id) {
                                 self.active = None;
@@ -592,6 +564,9 @@ impl Remote {
             for (i, a) in self.imports.iter().enumerate() {
                 card(ui, |ui| {
                     identity(ui, a);
+                    if a.protocol == Protocol::Ftp {
+                        warning(ui);
+                    }
                     actions(ui, |ui| {
                         if primary(ui, tr!("Add copy", "Kopya ekle"), true, false) {
                             next = Some((i, true));
@@ -713,6 +688,7 @@ impl Remote {
                                         copy.id = vault::unique();
                                         copy.secret.clear();
                                         copy.remember = false;
+                                        copy.startup = false;
                                         copy.name.push_str(" (2)");
                                         self.draft = Some(copy);
                                         self.message.clear();
@@ -784,21 +760,52 @@ impl Remote {
             }
         }
     }
+    fn read_import(&mut self, path: std::path::PathBuf, legacy: bool) {
+        match vault::import(&path, legacy.then_some(self.legacy_pass.as_str())) {
+            Ok(vault::Import::Accounts(items)) => {
+                self.imports = items;
+                self.legacy = None;
+                self.legacy_pass = zeroize::Zeroizing::default();
+                self.message.clear();
+            }
+            Ok(vault::Import::Legacy) => {
+                self.legacy = Some(path);
+                self.message.clear();
+            }
+            Err(e) => self.message = e,
+        }
+    }
     fn archive_page(&mut self, ui: &mut egui::Ui) {
-        card(ui, |ui| {
-            field(
-                ui,
-                tr!("Transfer password", "Aktarım parolası"),
-                &mut self.export_pass,
-                true,
-                tr!("At least 8 characters", "En az 8 karakter"),
-            );
-            dialog::switch(
-                ui,
-                &mut self.include,
-                tr!("Include saved passwords", "Kayıtlı parolaları dahil et"),
-            );
-        });
+        if let Some(path) = self.legacy.clone() {
+            card(ui, |ui| {
+                field(
+                    ui,
+                    tr!(
+                        "Old encrypted file password",
+                        "Eski şifreli dosyanın parolası"
+                    ),
+                    &mut self.legacy_pass,
+                    true,
+                    "",
+                );
+            });
+            actions(ui, |ui| {
+                if primary(
+                    ui,
+                    tr!("Import", "İçe aktar"),
+                    !self.legacy_pass.is_empty(),
+                    false,
+                ) {
+                    self.read_import(path, true);
+                }
+                if cancel(ui) {
+                    self.legacy = None;
+                    self.legacy_pass = zeroize::Zeroizing::default();
+                    self.message.clear();
+                }
+            });
+            return;
+        }
         if !self.accounts.is_empty() {
             card(ui, |ui| {
                 caption(ui, tr!("Export selected", "Seçilenleri dışa aktar"));
@@ -819,13 +826,37 @@ impl Remote {
                 }
             });
         }
+        if !self.accounts.is_empty() {
+            card(ui, |ui| {
+                dialog::switch(
+                    ui,
+                    &mut self.include,
+                    tr!("Include saved passwords", "Kayıtlı parolaları dahil et"),
+                );
+                if self.include {
+                    ui.colored_label(
+                        ui.visuals().error_fg_color,
+                        tr!(
+                            "Anyone with this file can read the passwords.",
+                            "Bu dosyayı alan herkes parolaları okuyabilir."
+                        ),
+                    );
+                } else {
+                    ui.weak(tr!(
+                        "Unencrypted file. Passwords excluded.",
+                        "Dosya şifresizdir. Parolalar dahil edilmez."
+                    ));
+                }
+            });
+        }
         actions(ui, |ui| {
             let export = if self.selected.is_empty() {
                 tr!("Export all", "Tümünü dışa aktar")
             } else {
                 tr!("Export selected", "Seçilenleri dışa aktar")
             };
-            if primary(ui, export, !self.accounts.is_empty(), false)
+            if !self.accounts.is_empty()
+                && primary(ui, export, true, self.include)
                 && let Some(path) = rfd::FileDialog::new()
                     .set_file_name("Notepad.npvault")
                     .save_file()
@@ -836,41 +867,18 @@ impl Remote {
                     .filter(|a| self.selected.is_empty() || self.selected.contains(&a.id))
                     .cloned()
                     .collect::<Vec<_>>();
-                if vault_path().is_ok_and(|p| {
-                    p.to_string_lossy()
-                        .eq_ignore_ascii_case(&path.to_string_lossy())
-                }) {
-                    self.message = "accounts.npvault".into();
-                } else {
-                    self.message = match vault::save(
-                        &path,
-                        &accounts,
-                        &self.export_pass,
-                        self.include,
-                        true,
-                    ) {
-                        Ok(()) => {
-                            self.export_pass.clear();
-                            self.include = false;
-                            "✓".into()
-                        }
-                        Err(e) => e,
-                    };
-                }
+                self.message = match vault::export(&path, &accounts, self.include) {
+                    Ok(()) => "✓".into(),
+                    Err(e) => e,
+                };
+                self.include = false;
             }
             if ui.button(tr!("Import", "İçe aktar")).clicked()
                 && let Some(path) = rfd::FileDialog::new()
                     .add_filter("Notepad.", &["npvault"])
                     .pick_file()
             {
-                match vault::read(&path, &self.export_pass, true) {
-                    Ok(v) => {
-                        self.imports = v;
-                        self.export_pass.clear();
-                        self.message.clear();
-                    }
-                    Err(e) => self.message = e,
-                }
+                self.read_import(path, false);
             }
         });
     }
@@ -886,13 +894,6 @@ fn warning(ui: &mut egui::Ui) {
 }
 impl RustdownApp {
     pub(crate) fn remote_menu(&mut self, ui: &mut egui::Ui) {
-        if !self.remote.loaded {
-            if ui.button(tr!("Unlock", "Kilidi aç")).clicked() {
-                self.remote.manager = true;
-                ui.close();
-            }
-            return;
-        }
         if ui.button(tr!("New connection", "Yeni bağlantı")).clicked() {
             self.remote.message.clear();
             self.remote.manager = true;
@@ -1164,9 +1165,7 @@ impl RustdownApp {
                 .iter()
                 .filter_map(|t| t.remote.as_ref().map(|o| o.account.clone()))
                 .collect::<Vec<_>>();
-            let (id, title, mark) = if !r.loaded {
-                ("remote_unlock", tr!("Unlock", "Kilidi aç"), Mark::Key)
-            } else if r.remove.is_some() {
+            let (id, title, mark) = if r.remove.is_some() {
                 ("remove_account", tr!("Remove", "Kaldır"), Mark::Remove)
             } else if let Some(a) = &r.draft {
                 if r.get(&a.id).is_some() {
@@ -1207,7 +1206,8 @@ impl RustdownApp {
                 r.remove = None;
                 r.archive = false;
                 r.imports.clear();
-                r.export_pass.clear();
+                r.legacy = None;
+                r.legacy_pass = zeroize::Zeroizing::default();
                 r.selected.clear();
                 r.include = false;
                 r.filter.clear();
@@ -1359,18 +1359,34 @@ impl RustdownApp {
                 Mark::Key,
                 406.,
                 |ui| {
-                    if let Some(a) = r.accounts.iter_mut().find(|a| a.id == j.account) {
+                    if let Some(a) = r.accounts.iter().find(|a| a.id == j.account) {
                         card(ui, |ui| {
                             identity(ui, a);
                             if a.protocol == Protocol::Ftp {
                                 warning(ui);
                             }
-                            field(ui, tr!("Password", "Parola"), &mut a.secret, true, "");
+                            field(ui, tr!("Password", "Parola"), &mut r.login_secret, true, "");
+                            dialog::switch(
+                                ui,
+                                &mut r.remember_login,
+                                tr!("Remember password", "Parolayı hatırla"),
+                            );
                         });
                     }
                     actions(ui, |ui| {
-                        if primary(ui, tr!("Connect", "Bağlan"), true, false) {
-                            r.sessions.insert(j.account.clone(), String::new());
+                        if primary(
+                            ui,
+                            tr!("Connect", "Bağlan"),
+                            !r.login_secret.is_empty(),
+                            false,
+                        ) && let Some(account) =
+                            r.accounts.iter_mut().find(|a| a.id == j.account)
+                        {
+                            account.secret.clone_from(&r.login_secret);
+                            account.remember = r.remember_login;
+                            if r.remember_login {
+                                r.save();
+                            }
                             r.start(ctx, j.clone());
                             keep = false;
                         }
@@ -1383,6 +1399,8 @@ impl RustdownApp {
             keep &= !closed;
             if keep {
                 r.login = Some(j);
+            } else {
+                r.login_secret = zeroize::Zeroizing::default();
             }
             return;
         }
@@ -1471,7 +1489,6 @@ impl Remote {
     fn disconnect(&mut self, id: &str) {
         self.active = None;
         self.views.remove(id);
-        self.sessions.remove(id);
         self.queue.retain(|j| j.account != id);
         if let Some(run) = &self.running
             && run.job.account == id

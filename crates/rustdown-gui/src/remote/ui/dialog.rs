@@ -122,7 +122,7 @@ pub(super) fn sheet(
             spread: 0,
             color: Color32::from_black_alpha(56),
         });
-    let result = egui::Modal::new(egui::Id::new(id))
+    let result = crate::dialog::movable(ctx, egui::Id::new(id))
         .frame(frame)
         .backdrop_color(Color32::from_rgba_unmultiplied(
             9,
@@ -153,17 +153,19 @@ pub(super) fn sheet(
             w.hovered.weak_bg_fill = shade(dark, [229, 240, 254], [58, 75, 94]);
             w.hovered.bg_stroke = Stroke::new(1., ink(dark, Mark::Server));
             let mut close = false;
-            ui.horizontal(|ui| {
+            let mut title_right = ui.max_rect().right() - 44.;
+            let header = ui.horizontal(|ui| {
                 tile(ui, mark, 44.);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    close = ui
+                    let button = ui
                         .add(
                             Button::new(RichText::new("×").size(21.))
                                 .frame(false)
                                 .min_size(vec2(30., 30.)),
                         )
-                        .on_hover_text(tr!("Close", "Kapat"))
-                        .clicked();
+                        .on_hover_text(tr!("Close", "Kapat"));
+                    title_right = button.rect.left() - 5.;
+                    close = button.clicked();
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 1.;
                         ui.label(
@@ -176,6 +178,9 @@ pub(super) fn sheet(
                     });
                 });
             });
+            let mut title_bar = header.response.rect.expand2(vec2(10., 6.));
+            title_bar.max.x = title_right;
+            crate::dialog::drag_title(ui, title_bar);
             ui.add_space(4.);
             let available = (ctx.content_rect().height() - 130.).max(60.);
             egui::ScrollArea::vertical()

@@ -5,6 +5,46 @@
 
 use eframe::egui::{self, Color32, CornerRadius};
 
+/// Keep modal input blocking, moving only the sheet, never the backdrop.
+pub(crate) fn movable(ctx: &egui::Context, id: egui::Id) -> egui::Modal {
+    let offset = ctx
+        .data(|d| d.get_temp::<egui::Vec2>(id.with("sheet_offset")))
+        .unwrap_or_default();
+    egui::Modal::new(id)
+        .area(egui::Modal::default_area(id).anchor(egui::Align2::CENTER_CENTER, offset))
+}
+
+/// Register after the heading so even the text can be grabbed. The close
+/// button and all controls below the heading stay outside this hit target.
+pub(crate) fn drag_title(ui: &egui::Ui, rect: egui::Rect) {
+    let id = ui.layer_id().id;
+    let target = id.with("sheet_offset");
+    let origin = id.with("sheet_origin");
+    let drag = ui
+        .interact(rect, id.with("drag_title"), egui::Sense::click_and_drag())
+        .on_hover_cursor(egui::CursorIcon::Grab);
+    if drag.dragged() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+    }
+    if drag.double_clicked() {
+        ui.data_mut(|d| d.remove::<egui::Vec2>(target));
+        ui.ctx().request_repaint();
+    } else if drag.dragged_by(egui::PointerButton::Primary)
+        && let Some(area) = ui.memory(|m| m.area_rect(id))
+    {
+        let screen = ui.ctx().content_rect();
+        let limit = ((screen.size() - area.size()) * 0.5).max(egui::Vec2::ZERO);
+        let delta = drag.total_drag_delta().unwrap_or_default();
+        ui.data_mut(|data| {
+            let start = *data.get_temp_mut_or(origin, area.center() - screen.center());
+            data.insert_temp(target, (start + delta).clamp(-limit, limit));
+        });
+        ui.ctx().request_repaint();
+    } else {
+        ui.data_mut(|d| d.remove::<egui::Vec2>(origin));
+    }
+}
+
 /// Width of a dialog.
 const WIDTH: f32 = 456.0;
 /// Space around the title and message, and around the buttons.
@@ -72,7 +112,7 @@ pub(crate) fn show_wide(
         .shadow(visuals.popup_shadow);
     let content_width = 2.0f32.mul_add(-f32::from(PADDING), width);
     let mut chosen = None;
-    egui::Modal::new(egui::Id::new(id))
+    movable(ctx, egui::Id::new(id))
         .frame(frame)
         .show(ctx, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -88,10 +128,11 @@ pub(crate) fn show_wide(
                             0.0
                         };
                         let title_width = content_width - close;
-                        ui.allocate_ui(egui::vec2(title_width, 0.0), |ui| {
+                        let heading = ui.allocate_ui(egui::vec2(title_width, 0.0), |ui| {
                             ui.set_width(title_width);
                             ui.add(egui::Label::new(title_text(ui, title)).wrap());
                         });
+                        drag_title(ui, heading.response.rect.expand2(egui::vec2(3., 6.)));
                         if escape.is_some() && close_button(ui).clicked() {
                             dismissed = true;
                         }
@@ -229,3 +270,63 @@ fn warning_label(ui: &egui::Ui, label: &str) -> egui::text::LayoutJob {
 
 /// Segoe Fluent Icons / MDL2 Assets "Warning".
 const WARNING_GLYPH: char = '\u{E7BA}';
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_harness::{Harness, SCREEN, find_text};
+    #[test]
+    fn drag_header_keeps_the_dialog_in_the_viewport() {
+        let harness = Harness::new();
+        let ctx = &harness.ctx;
+        let frame = |events| {
+            ctx.run(
+                egui::RawInput {
+                    events,
+                    screen_rect: Some(SCREEN),
+                    ..Default::default()
+                },
+                |ctx| {
+                    show(
+                        ctx,
+                        "drag_demo",
+                        "Move me",
+                        |ui| {
+                            ui.label("Body");
+                        },
+                        &[("OK", Role::Primary)],
+                        Some(0),
+                    );
+                },
+            )
+        };
+        let _ = frame(vec![]);
+        let _ = frame(vec![]);
+        let before = find_text(&frame(vec![]), "Move me").unwrap_or(egui::Rect::NOTHING);
+        assert!(before.is_positive());
+        let pos = before.center();
+        let pointer = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            pressed,
+            button: egui::PointerButton::Primary,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let move_by = egui::vec2(88., 41.);
+        let _ = frame(vec![egui::Event::PointerMoved(pos)]);
+        let _ = frame(vec![pointer(pos, true)]);
+        let _ = frame(vec![egui::Event::PointerMoved(pos + move_by)]);
+        let after = find_text(&frame(vec![]), "Move me").unwrap_or(egui::Rect::NOTHING);
+        assert!(
+            (after.center() - pos - move_by).length() < 2.,
+            "{before:?} -> {after:?}"
+        );
+        let far = pos + egui::vec2(1200., 900.);
+        let _ = frame(vec![egui::Event::PointerMoved(far)]);
+        let _ = frame(vec![pointer(far, false)]);
+        let _ = frame(vec![]);
+        assert!(
+            ctx.memory(|m| m.area_rect(egui::Id::new("drag_demo")))
+                .is_some_and(|r| SCREEN.expand(1.).contains_rect(r))
+        );
+    }
+}
