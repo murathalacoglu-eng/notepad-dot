@@ -3,10 +3,14 @@ mod preview {
     use super::*;
     use egui::{Context, Rect, pos2};
     fn render(ctx: &Context, output: egui::FullOutput, path: &Path) -> std::io::Result<()> {
-        const W: usize = 740;
+        let width = if path.to_string_lossy().contains("narrow") {
+            378_usize
+        } else {
+            740
+        };
         const H: usize = 740;
         let atlas = ctx.fonts(|f| f.image());
-        let mut pixels = vec![218_u8; W * H * 3];
+        let mut pixels = vec![218_u8; width * H * 3];
         for clipped in ctx.tessellate(output.shapes, output.pixels_per_point) {
             let egui::epaint::Primitive::Mesh(m) = clipped.primitive else {
                 continue;
@@ -27,7 +31,8 @@ mod preview {
                     continue;
                 }
                 for y in bounds.top().floor() as usize..(bounds.bottom().ceil() as usize).min(H) {
-                    for x in bounds.left().floor() as usize..(bounds.right().ceil() as usize).min(W)
+                    for x in
+                        bounds.left().floor() as usize..(bounds.right().ceil() as usize).min(width)
                     {
                         let p = pos2(x as f32 + 0.5, y as f32 + 0.5);
                         let v = det(p - a.pos, c.pos - a.pos) / area;
@@ -35,7 +40,9 @@ mod preview {
                         let u = 1. - v - w;
                         let outside = |d: f32, a: egui::Pos2, b: egui::Pos2| {
                             d < -1e-6
-                                || (d.abs() <= 1e-6 && (a.y > b.y || (a.y == b.y && a.x > b.x)))
+                                || (bounds.width() > 700.
+                                    && d.abs() <= 1e-6
+                                    && (a.y > b.y || (a.y == b.y && a.x > b.x)))
                         };
                         if outside(u, b.pos, c.pos)
                             || outside(v, c.pos, a.pos)
@@ -53,7 +60,7 @@ mod preview {
                                 + f32::from(c.color[k]) * w)
                         };
                         for k in 0..3 {
-                            let idx = (y * W + x) * 3 + k;
+                            let idx = (y * width + x) * 3 + k;
                             pixels[idx] =
                                 (val(k) + (1. - val(3) / 255.) * f32::from(pixels[idx])) as u8;
                         }
@@ -61,7 +68,7 @@ mod preview {
                 }
             }
         }
-        let mut encoder = png::Encoder::new(fs::File::create(path)?, W as u32, H as u32);
+        let mut encoder = png::Encoder::new(fs::File::create(path)?, width as u32, H as u32);
         encoder.set_color(png::ColorType::Rgb);
         encoder.set_depth(png::BitDepth::Eight);
         encoder.write_header()?.write_image_data(&pixels)?;
