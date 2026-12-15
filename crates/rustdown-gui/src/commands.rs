@@ -324,6 +324,7 @@ impl RustdownApp {
                     self.note_saved_file();
                 }
             }
+            AppCommand::SaveAs if self.remote.writing(self.tab().id) => {}
             AppCommand::SaveAs => {
                 if self.tab_mut().save_doc(true) {
                     self.note_saved_file();

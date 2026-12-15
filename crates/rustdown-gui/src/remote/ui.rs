@@ -16,8 +16,9 @@ fn cancel(ui: &mut egui::Ui) -> bool {
     ui.button(tr!("Cancel", "İptal")).clicked()
 }
 impl Remote {
-    pub(crate) fn dialog_open(&self) -> bool {
+    pub(crate) const fn dialog_open(&self) -> bool {
         self.manager
+            || self.save_as.is_some()
             || self.confirm.is_some()
             || self.login.is_some()
             || self.trust.is_some()
@@ -43,6 +44,12 @@ impl Remote {
             return;
         };
         let readonly = a.readonly;
+        let pair = if a.local.is_empty() {
+            None
+        } else {
+            Some(std::path::PathBuf::from(&a.local))
+        };
+        let root = a.root.clone();
         let dir = self
             .views
             .get(&id)
@@ -167,6 +174,24 @@ impl Remote {
                                 todo = Some((path.clone(), Action::Download(dest)));
                             }
                             ui.close();
+                        }
+                        if !e.dir
+                            && let Some(local) = &pair
+                            && let Ok(relative) = std::path::Path::new(&path).strip_prefix(&root)
+                        {
+                            let dest = local.join(relative);
+                            if ui
+                                .button(tr!("Local folder", "Yerel klasör"))
+                                .on_hover_text(dest.display().to_string())
+                                .clicked()
+                            {
+                                if dest.is_file() {
+                                    self.paired = Some(dest);
+                                } else if dest.parent().is_some_and(std::path::Path::is_dir) {
+                                    todo = Some((path.clone(), Action::Download(dest)));
+                                }
+                                ui.close();
+                            }
                         }
                         if ui.button(tr!("Copy path", "Yolu kopyala")).clicked() {
                             ui.ctx().copy_text(path.clone());
@@ -384,8 +409,31 @@ impl Remote {
             self.draft = Some(Account::new());
         }
         let mut save = false;
+        ui.horizontal_wrapped(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.filter)
+                    .hint_text(tr!("Search", "Ara"))
+                    .desired_width(128.0),
+            );
+            for (visible, label) in [
+                (true, tr!("Show all", "Tümünü göster")),
+                (false, tr!("Hide all", "Tümünü gizle")),
+            ] {
+                if ui.button(label).clicked() {
+                    for a in &mut self.accounts {
+                        a.visible = visible;
+                    }
+                    save = true;
+                }
+            }
+        });
         let mut movement = None;
+        let filter = self.filter.to_lowercase();
         for (i, a) in self.accounts.iter_mut().enumerate() {
+            if !a.name.to_lowercase().contains(&filter) && !a.host.to_lowercase().contains(&filter)
+            {
+                continue;
+            }
             ui.push_id(egui::Id::new(&a.id), |ui| {
                 ui.horizontal_wrapped(|ui| {
                     let mut checked = self.selected.contains(&a.id);
@@ -533,6 +581,13 @@ fn warning(ui: &mut egui::Ui) {
 }
 impl RustdownApp {
     pub(crate) fn remote_menu(&mut self, ui: &mut egui::Ui) {
+        if !self.remote.loaded {
+            if ui.button(tr!("Unlock", "Kilidi aç")).clicked() {
+                self.remote.manager = true;
+                ui.close();
+            }
+            return;
+        }
         if ui.button(tr!("New connection", "Yeni bağlantı")).clicked() {
             self.remote.manager = true;
             self.remote.draft = Some(Account::new());
@@ -554,6 +609,10 @@ impl RustdownApp {
             ui.close();
         }
         ui.separator();
+        if ui.button(tr!("Transfers", "Aktarımlar")).clicked() {
+            self.remote.show_queue = !self.remote.show_queue;
+            ui.close();
+        }
         let mut changed = false;
         let mut open = None;
         for a in &mut self.remote.accounts {
@@ -597,6 +656,20 @@ impl RustdownApp {
         {
             self.remote.disconnect(&id);
             self.show_explorer = false;
+            ui.close();
+        }
+        if let Some(o) = &self.tab().remote
+            && self.tab().reader.is_none()
+            && ui
+                .button(tr!("Save remote copy", "Sunucuda farklı kaydet"))
+                .clicked()
+        {
+            self.remote.save_as = Some((
+                o.account.clone(),
+                o.path.clone(),
+                self.tab().doc.text.clone(),
+                self.tab().encoding,
+            ));
             ui.close();
         }
         if self.tab().remote.is_some()
@@ -649,11 +722,43 @@ impl RustdownApp {
             });
         }
         r.drop_target = None;
-        if r.running.is_none() && r.message.is_empty() && r.queue.is_empty() && r.failed.is_none() {
+        if !r.show_queue
+            && r.running.is_none()
+            && r.message.is_empty()
+            && r.queue.is_empty()
+            && r.failed.is_none()
+        {
             return;
         }
         egui::TopBottomPanel::bottom("transfers").show(ctx, |ui| {
+            if r.show_queue {
+                let mut remove = None;
+                egui::ScrollArea::vertical()
+                    .max_height(120.0)
+                    .show(ui, |ui| {
+                        for (i, j) in r.queue.iter().enumerate() {
+                            ui.horizontal(|ui| {
+                                if ui.small_button("×").clicked() {
+                                    remove = Some(i);
+                                }
+                                if let Some(a) = r.get(&j.account) {
+                                    ui.strong(&a.name);
+                                }
+                                ui.label(&j.path);
+                            });
+                        }
+                    });
+                if let Some(i) = remove {
+                    r.queue.remove(i);
+                }
+            }
             ui.horizontal_wrapped(|ui| {
+                if ui
+                    .small_button(if r.show_queue { "▾" } else { "▴" })
+                    .clicked()
+                {
+                    r.show_queue = !r.show_queue;
+                }
                 ui.strong(format!(
                     "{} ({})",
                     tr!("Transfers", "Aktarımlar"),
@@ -692,6 +797,7 @@ impl RustdownApp {
                 }
                 if ui.button("×").clicked() {
                     r.message.clear();
+                    r.show_queue = false;
                     r.failed = None;
                 }
             });
@@ -723,6 +829,24 @@ impl RustdownApp {
                     r.include = false;
                 }
             });
+            return;
+        }
+        if let Some((id, mut path, text, enc)) = r.save_as.take() {
+            let mut keep = true;
+            egui::Modal::new("remote_copy".into()).show(ctx, |ui| {
+                ui.heading(tr!("Save remote copy", "Sunucuda farklı kaydet"));
+                ui.text_edit_singleline(&mut path);
+                if ui.button(tr!("Save", "Kaydet")).clicked() {
+                    r.enqueue(&id, path.clone(), Action::CopyAs(text.clone(), enc));
+                    keep = false;
+                }
+                if cancel(ui) {
+                    keep = false;
+                }
+            });
+            if keep {
+                r.save_as = Some((id, path, text, enc));
+            }
             return;
         }
         if let Some((id, path)) = r.rename.take() {

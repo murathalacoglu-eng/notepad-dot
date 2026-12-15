@@ -312,10 +312,13 @@ impl RustdownApp {
             .tree
             .as_ref()
             .map(|tree| tree.root().to_path_buf());
+        self.remote.index_files(&self.tabs);
         let tab_files = self
             .tabs
             .iter()
+            .filter(|tab| tab.remote.is_none())
             .filter_map(|tab| tab.doc.path.clone())
+            .chain(self.remote.quick.keys().cloned())
             .collect();
         self.quick_open = Some(QuickOpen::new(
             ctx,
@@ -339,7 +342,11 @@ impl RustdownApp {
             }
             Outcome::Chosen(path) => {
                 self.quick_open = None;
-                self.open_path(path);
+                if let Some((id, remote)) = self.remote.quick.get(&path).cloned() {
+                    self.open_remote(&id, remote);
+                } else {
+                    self.open_path(path);
+                }
             }
         }
     }

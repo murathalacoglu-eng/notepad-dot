@@ -66,6 +66,7 @@ impl Protocol {
 }
 #[derive(Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
+#[allow(clippy::struct_excessive_bools)]
 struct Account {
     id: String,
     name: String,
@@ -132,6 +133,7 @@ enum Action {
     Open,
     Download(PathBuf),
     Upload(PathBuf),
+    CopyAs(Arc<String>, Encoding),
     Save(u64, Arc<String>, Encoding, Hash),
     Large(u64, PathBuf, Hash),
     Mkdir,
@@ -178,10 +180,17 @@ struct View {
     selected: String,
 }
 #[derive(Default)]
+#[allow(clippy::struct_excessive_bools)]
 pub(crate) struct Remote {
     accounts: Vec<Account>,
     pass: String,
     loaded: bool,
+    checked: bool,
+    show_queue: bool,
+    paired: Option<PathBuf>,
+    save_as: Option<(String, String, Arc<String>, Encoding)>,
+    filter: String,
+    pub(crate) quick: HashMap<PathBuf, (String, String)>,
     manager: bool,
     draft: Option<Account>,
     export_pass: String,
@@ -219,6 +228,20 @@ impl Remote {
                 false
             }
         }
+    }
+    pub(crate) fn writing(&self, tab: u64) -> bool {
+        self.running
+            .as_ref()
+            .is_some_and(|r| r.job.action.tab() == Some(tab))
+            || self
+                .queue
+                .iter()
+                .chain(&self.confirm)
+                .chain(&self.login)
+                .any(|j| j.action.tab() == Some(tab))
+    }
+    pub(crate) fn pending(&self) -> bool {
+        self.running.is_some() || !self.queue.is_empty() || self.confirm.is_some()
     }
     fn busy(&self, id: &str) -> bool {
         self.running.as_ref().is_some_and(|r| r.job.account == id)
@@ -350,42 +373,52 @@ impl Remote {
         true
     }
 }
-fn execute(a: &Account, j: &Job, progress: &Progress) -> Result<Outcome> {
-    let mut s = match server::connect(a)? {
+fn execute(account: &Account, job: &Job, progress: &Progress) -> Result<Outcome> {
+    let mut server = match server::connect(account)? {
         Connection::Verify(pin) => return Ok(Outcome::Trust(pin)),
         Connection::Ready(server) => server,
     };
-    let p = &j.path;
-    match &j.action {
-        Action::List => return s.list(p).map(Outcome::Listed),
+    let remote_path = &job.path;
+    match &job.action {
+        Action::List => return server.list(remote_path).map(Outcome::Listed),
         Action::Open => {
             let folder = tempfile::Builder::new()
                 .prefix("notepaddot-remote-")
                 .tempdir()
                 .map_err(err)?;
-            let ext = Path::new(p)
+            let ext = Path::new(remote_path)
                 .extension()
                 .and_then(|e| e.to_str())
                 .filter(|e| e.len() < 15 && e.chars().all(|c| c.is_ascii_alphanumeric()))
                 .unwrap_or("txt");
             let path = folder.path().join(format!("document.{ext}"));
-            let hash = s.download(p, fs::File::create(&path).map_err(err)?, progress)?;
+            let hash =
+                server.download(remote_path, fs::File::create(&path).map_err(err)?, progress)?;
             crate::explorer_fs::check_text_file(&path)?;
             return Ok(Outcome::Loaded(path, folder, hash));
         }
         Action::Download(local) => {
-            let mut t =
+            let mut temporary =
                 tempfile::NamedTempFile::new_in(local.parent().ok_or_else(|| "path".to_owned())?)
                     .map_err(err)?;
-            s.download(p, t.as_file_mut(), progress)?;
-            t.persist_noclobber(local).map_err(err)?;
+            server.download(remote_path, temporary.as_file_mut(), progress)?;
+            temporary.persist_noclobber(local).map_err(err)?;
         }
-        Action::Upload(local) => s.upload_path(p, local, progress)?,
+        Action::Upload(local) => server.upload_path(remote_path, local, progress)?,
+        Action::CopyAs(text, enc) => {
+            let bytes = enc.checked(text).map_err(err)?;
+            server.publish(
+                remote_path,
+                std::io::Read::chain(enc.bom(), bytes.as_ref()),
+                None,
+                progress,
+            )?;
+        }
         Action::Save(_, text, enc, hash) => {
             let bytes = enc.checked(text).map_err(err)?;
-            return s
+            return server
                 .publish(
-                    p,
+                    remote_path,
                     std::io::Read::chain(enc.bom(), bytes.as_ref()),
                     Some(*hash),
                     progress,
@@ -393,15 +426,20 @@ fn execute(a: &Account, j: &Job, progress: &Progress) -> Result<Outcome> {
                 .map(Outcome::Written);
         }
         Action::Large(_, path, hash) => {
-            return s
-                .publish(p, fs::File::open(path).map_err(err)?, Some(*hash), progress)
+            return server
+                .publish(
+                    remote_path,
+                    fs::File::open(path).map_err(err)?,
+                    Some(*hash),
+                    progress,
+                )
                 .map(Outcome::Written);
         }
-        Action::Mkdir => s.mkdir(p)?,
-        Action::Delete(dir) => s.remove(p, *dir)?,
-        Action::Rename(new) => s.rename(p, new, false)?,
+        Action::Mkdir => server.mkdir(remote_path)?,
+        Action::Delete(dir) => server.remove(remote_path, *dir)?,
+        Action::Rename(new) => server.rename(remote_path, new, false)?,
         Action::New => {
-            s.publish(p, std::io::empty(), None, progress)?;
+            server.publish(remote_path, std::io::empty(), None, progress)?;
         }
     }
     Ok(Outcome::Done)
@@ -423,7 +461,8 @@ impl RustdownApp {
         self.remote.enqueue(&o.account, o.path.clone(), action);
     }
     pub(crate) fn remote_frame(&mut self, ctx: &egui::Context) {
-        if !self.remote.loaded && !self.remote.manager {
+        if !self.remote.checked {
+            self.remote.checked = true;
             self.remote.loaded = true;
             if let Ok(path) = vault_path()
                 && path.exists()
@@ -432,8 +471,11 @@ impl RustdownApp {
                     Ok(accounts) => self.remote.accounts = accounts,
                     Err(e) => {
                         self.remote.loaded = false;
-                        self.remote.manager = true;
-                        self.remote.message = e;
+                        self.remote.message = if crate::app_identity::portable_dir().is_some() {
+                            String::new()
+                        } else {
+                            e
+                        };
                     }
                 }
             }
@@ -462,7 +504,7 @@ impl RustdownApp {
                         Ok(Outcome::Trust(pin)) => self.remote.trust = Some((j, pin)),
                         Ok(Outcome::Listed(rows)) => {
                             let v = self.remote.views.entry(id.clone()).or_default();
-                            v.dir = path.clone();
+                            v.dir.clone_from(path);
                             v.rows = rows;
                             v.selected.clear();
                         }
@@ -489,7 +531,7 @@ impl RustdownApp {
                                         }
                                         tab.remote = Some(Origin {
                                             account: id.clone(),
-                                            label: a.name.clone(),
+                                            label: a.name,
                                             path: path.clone(),
                                             hash,
                                             _folder: folder,
@@ -539,7 +581,16 @@ impl RustdownApp {
                 }
             }
         }
+        if let Some(local) = self.remote.paired.take() {
+            self.open_path(local);
+        }
         self.remote.next(ctx);
+        if self.remote.confirm.is_some()
+            || self.remote.login.is_some()
+            || self.remote.trust.is_some()
+        {
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
     }
 }
 
@@ -561,6 +612,48 @@ impl Remote {
         }
     }
 }
+impl Remote {
+    pub(crate) fn index_files(&mut self, tabs: &[Tab]) {
+        self.quick.clear();
+        for a in &self.accounts {
+            let cached = self.views.get(&a.id).into_iter().flat_map(|v| {
+                v.rows
+                    .iter()
+                    .filter(|e| !e.dir)
+                    .map(|e| join(&v.dir, &e.name))
+            });
+            let open = tabs
+                .iter()
+                .filter_map(|t| t.remote.as_ref())
+                .filter(|o| o.account == a.id)
+                .map(|o| o.path.clone());
+            for path in open.chain(cached) {
+                let label = PathBuf::from(format!(
+                    "{} · {} [{}]{}",
+                    a.protocol.label(),
+                    a.name,
+                    a.id.chars().take(5).collect::<String>(),
+                    path
+                ));
+                self.quick.insert(label, (a.id.clone(), path));
+            }
+        }
+    }
+}
+impl RustdownApp {
+    pub(crate) fn open_remote(&mut self, id: &str, path: String) {
+        if let Some(i) = self.tabs.iter().position(|t| {
+            t.remote
+                .as_ref()
+                .is_some_and(|o| o.account == id && o.path == path)
+        }) {
+            self.activate_tab(i);
+        } else {
+            self.remote.enqueue(id, path, Action::Open);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -611,7 +704,9 @@ mod tests {
             let dir = format!("/{}", a.protocol.label());
             client.mkdir(&dir)?;
             let file = join(&dir, "sample.txt");
-            let bytes = Encoding::Other("Windows-1254").checked("Şİğ\r\n")?;
+            let bytes = Encoding::Other("Windows-1254")
+                .checked("Şİğ\r\n")
+                .map_err(err)?;
             let first = client.publish(&file, bytes.as_ref(), None, &progress)?;
             let items = client.list(&dir)?;
             assert!(items.iter().any(|e| e.name == "sample.txt"));

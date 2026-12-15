@@ -428,8 +428,25 @@ impl crate::RustdownApp {
                                 .max_height(330.0)
                                 .show(ui, |ui| {
                                     for &enc in ALL {
-                                        if ui.selectable_label(active == enc, enc.label()).clicked()
-                                        {
+                                        let item = ui.selectable_label(active == enc, enc.label());
+                                        if reopen && item.hovered() {
+                                            let tab = self.tab();
+                                            let sample = tab
+                                                .doc
+                                                .base_text
+                                                .chars()
+                                                .take(256)
+                                                .collect::<String>();
+                                            if let Ok(bytes) = tab
+                                                .original_encoding
+                                                .unwrap_or(active)
+                                                .checked(&sample)
+                                                && let Ok(decoded) = enc.decode(&bytes)
+                                            {
+                                                item.clone().on_hover_text(decoded);
+                                            }
+                                        }
+                                        if item.clicked() {
                                             let tab = self.tab_mut();
                                             if reopen {
                                                 if let Some(path) = tab.doc.path.clone() {

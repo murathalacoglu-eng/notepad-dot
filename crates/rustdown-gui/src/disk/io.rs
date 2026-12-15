@@ -89,7 +89,7 @@ pub fn disk_revision(path: &Path) -> io::Result<DiskRevision> {
 }
 
 pub fn read_stable_utf8(path: &Path) -> io::Result<(String, DiskRevision)> {
-    read_for_editor(path, 0).map(|(text, rev, _)| (text, rev))
+    read_as(path, 0, Some(Encoding::Utf8)).map(|(text, rev, _)| (text, rev))
 }
 
 /// Bound every attempt, even if a log is growing as we read it. An existing
