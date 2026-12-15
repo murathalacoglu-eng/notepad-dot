@@ -1,5 +1,5 @@
 use super::{
-    Action, Ordering, Remote, RustdownApp,
+    Action, Remote, RustdownApp,
     dialog::{self, Mark},
     egui,
 };
@@ -7,6 +7,7 @@ use crate::{
     explorer_ui::{Icon, icon_button},
     menu,
 };
+use std::sync::atomic::Ordering;
 
 impl Action {
     pub(in crate::remote) fn label(&self) -> &'static str {
@@ -39,7 +40,7 @@ impl Remote {
     pub(in crate::remote) fn panel_visible(&self) -> bool {
         !self.hide_transfers && (self.show_queue || self.has_activity())
     }
-    fn running_row(&self, ui: &mut egui::Ui) {
+    fn running_row(&mut self, ui: &mut egui::Ui) {
         if let Some(run) = &self.running {
             let progress = &run.progress;
             let paused = progress.paused.load(Ordering::Relaxed);
@@ -59,8 +60,12 @@ impl Remote {
             {
                 progress.paused.fetch_xor(true, Ordering::Relaxed);
             }
-            if ui.small_button(tr!("Cancel", "İptal")).clicked() {
-                progress.cancel.store(true, Ordering::Relaxed);
+            if ui
+                .add_sized([68., 24.], egui::Button::new(tr!("Cancel", "İptal")))
+                .clicked()
+            {
+                self.cancel_current();
+                return;
             }
             ui.weak(format!("{kb} KiB   {speed} KiB/s"));
             ui.add(egui::Label::new(&run.job.path).truncate())
@@ -113,12 +118,10 @@ impl Remote {
                 for record in &self.history {
                     ui.horizontal(|ui| {
                         let width = ui.available_width();
-                        let (symbol, mark, tip) = record
-                            .error
-                            .as_deref()
-                            .map_or(("✓", Mark::Key, tr!("Completed", "Tamamlandı")), |e| {
-                                ("!", Mark::Alert, e)
-                            });
+                        let (symbol, mark, tip) = record.error.as_deref().map_or_else(
+                            || ("✓", Mark::Key, tr!("Completed", "Tamamlandı")),
+                            |e| ("!", Mark::Alert, e),
+                        );
                         let color = dialog::ink(ui.visuals().dark_mode, mark);
                         let (rect, status) =
                             ui.allocate_exact_size(egui::vec2(24., 24.), egui::Sense::hover());
@@ -176,6 +179,10 @@ impl RustdownApp {
             tr!("Transfers", "Aktarımlar"),
             menu::Mark::Check(visible),
         ) {
+            if visible {
+                self.remote.accounts_panel = self.remote.panel_open();
+                self.remote.disconnect_all();
+            }
             self.remote.hide_transfers = visible;
             self.remote.show_queue = !visible;
             self.save_preferences();
@@ -229,7 +236,12 @@ impl RustdownApp {
                     egui::vec2(width, 24.),
                     egui::Layout::right_to_left(egui::Align::Center),
                     |ui| {
-                        close = icon_button(ui, Icon::Close, tr!("Close", "Kapat")).clicked();
+                        close = icon_button(
+                            ui,
+                            Icon::Close,
+                            tr!("Close and disconnect", "Kapat ve bağlantıyı kes"),
+                        )
+                        .clicked();
                         if r.failed.is_some() {
                             retry = ui.small_button(tr!("Retry", "Yeniden dene")).clicked();
                         }
@@ -244,6 +256,10 @@ impl RustdownApp {
             }
         });
         if close || expand {
+            if close {
+                r.accounts_panel = r.panel_open();
+                r.disconnect_all();
+            }
             r.hide_transfers = close;
             r.show_queue = !close && !expanded;
             self.save_preferences();

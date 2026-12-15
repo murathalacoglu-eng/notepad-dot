@@ -356,7 +356,7 @@ impl RustdownApp {
     /// the window may close now; otherwise queues a prompt for every dirty
     /// tab (activating the first) and returns `false`.
     pub(crate) fn begin_window_close(&mut self) -> bool {
-        if self.remote.pending() {
+        if !self.remote.stop_for_exit() {
             return false;
         }
         if self.editing_section() {
@@ -416,6 +416,9 @@ impl RustdownApp {
     /// Send the deferred window close (last tab closed, Exit, or prompts done).
     pub(crate) fn flush_window_close(&mut self, ctx: &egui::Context) {
         if std::mem::take(&mut self.window_close_pending) {
+            if !self.remote.stop_for_exit() {
+                return;
+            }
             self.allow_window_close = true;
             crate::startup_timing::close_started();
             self.save_preferences();

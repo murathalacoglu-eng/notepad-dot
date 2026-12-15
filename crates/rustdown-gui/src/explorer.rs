@@ -241,7 +241,7 @@ impl RustdownApp {
                     self.select_sidebar_page(page);
                 } else {
                     self.explorer.hidden_tabs.push(page);
-                    if self.remote.active.is_none() && self.explorer.page == page {
+                    if !self.remote.panel_open() && self.explorer.page == page {
                         self.show_explorer = false;
                     }
                     self.save_preferences();
@@ -251,7 +251,7 @@ impl RustdownApp {
                 self.explorer
                     .hidden_tabs
                     .retain(|&p| p != SidebarPage::Folders);
-                self.show_explorer = self.remote.active.take().is_some()
+                self.show_explorer = self.remote.leave_panel()
                     || !self.show_explorer
                     || self.explorer.collapsed
                     || self.explorer.page != SidebarPage::Folders;
@@ -341,7 +341,7 @@ impl RustdownApp {
             ));
             return;
         }
-        self.remote.active = None;
+        self.remote.leave_panel();
         self.explorer.page = SidebarPage::Folders;
         self.explorer
             .hidden_tabs
@@ -521,7 +521,7 @@ impl RustdownApp {
         self.menu_toggle(
             ui,
             tr!("Explorer", "Dosya gezgini"),
-            self.remote.active.is_none()
+            !self.remote.panel_open()
                 && self.show_explorer
                 && self.explorer.page == SidebarPage::Folders,
             AppCommand::Explorer(ExplorerCommand::TogglePanel),
@@ -549,7 +549,7 @@ impl RustdownApp {
     }
 
     fn select_sidebar_page(&mut self, page: SidebarPage) {
-        let was_open = self.remote.active.take().is_none()
+        let was_open = !self.remote.leave_panel()
             && self.show_explorer
             && !self.explorer.collapsed
             && self.explorer.page == page;
@@ -569,8 +569,8 @@ impl RustdownApp {
         let tabs = SidebarPage::ALL
             .into_iter()
             .filter(|p| !self.explorer.hidden_tabs.contains(p));
-        let labels = self.remote.labels();
-        let count = tabs.clone().count() + labels.len();
+        let has_remote = self.remote.has_tab();
+        let count = tabs.clone().count() + usize::from(has_remote);
         if count == 0 {
             return;
         }
@@ -588,17 +588,20 @@ impl RustdownApp {
                             tabs,
                             count,
                             &mut self.remote,
-                            &labels,
+                            has_remote,
                         )
                     })
                     .inner
             });
-        if let Some(id) = self.remote.picked.take() {
-            if self.explorer.collapsed {
-                self.remote.active = None;
+        if std::mem::take(&mut self.remote.picked) {
+            let close = self.remote.panel_open() && self.show_explorer && !self.explorer.collapsed;
+            self.show_explorer = !close;
+            if close {
+                self.remote.disconnect_all();
+                self.remote.leave_panel();
+            } else {
+                self.remote.accounts_panel = true;
             }
-            self.remote.open_panel(id);
-            self.show_explorer = self.remote.active.is_some();
             self.explorer.expand_panel();
         }
         if let Some(page) = rail.inner {
@@ -607,7 +610,7 @@ impl RustdownApp {
         if !self.show_explorer || self.explorer.collapsed {
             return;
         }
-        if self.remote.active.is_none() && self.explorer.page == SidebarPage::Folders {
+        if !self.remote.panel_open() && self.explorer.page == SidebarPage::Folders {
             self.sync_explorer_with_active_tab();
         } else if self.explorer.page == SidebarPage::Drafts {
             self.explorer.drafts.poll(ctx);
@@ -619,7 +622,7 @@ impl RustdownApp {
             .width_range(PANEL_MIN_WIDTH..=PANEL_MAX_WIDTH)
             .frame(explorer_ui::panel_frame(&ctx.style()))
             .show(ctx, |ui| {
-                if self.remote.active.is_some() {
+                if self.remote.panel_open() {
                     ui.horizontal(|ui| {
                         ui.add_space(3.);
                         explorer_ui::pin_button(ui, self.explorer.pinned, &mut commands);

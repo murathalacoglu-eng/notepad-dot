@@ -633,21 +633,21 @@ pub(crate) fn sidebar_tabs(
     tabs: impl Iterator<Item = SidebarPage>,
     count: usize,
     remote: &mut crate::remote::Remote,
-    labels: &[(String, String)],
+    has_remote: bool,
 ) -> Option<SidebarPage> {
     let mut clicked = None;
     let mut font = tree_font(ui);
     font.size = font.size.clamp(12., 14.);
     let height = (ui.available_height() / (count as f32) - 5.).clamp(134., 166.);
     ui.spacing_mut().item_spacing.y = 5.;
-    for (page, title, id) in tabs
-        .map(|p| (Some(p), p.title(), None))
-        .chain(labels.iter().map(|(id, n)| (None, n.as_str(), Some(id))))
+    for (page, title) in tabs
+        .map(|p| (Some(p), p.title()))
+        .chain(has_remote.then_some((None, "FTP/SFTP")))
     {
-        let selected = if let Some(id) = id {
-            remote.active.as_ref() == Some(id)
+        let selected = if page.is_none() {
+            remote.panel_open() && active.is_some()
         } else {
-            remote.active.is_none() && active == page
+            !remote.panel_open() && active == page
         };
         let color = if selected {
             ui.visuals().strong_text_color()
@@ -718,20 +718,20 @@ pub(crate) fn sidebar_tabs(
         }
         if response.clicked() {
             clicked = page;
-            if let Some(id) = id {
-                remote.picked = Some(id.clone());
-            }
+            remote.picked = page.is_none();
         }
-        if let Some(id) = id {
-            if let Some(p) = response.dnd_release_payload::<std::path::PathBuf>() {
-                remote.drop_local(id, &p);
+        if page.is_none() {
+            if let Some(path) = response.dnd_release_payload::<std::path::PathBuf>()
+                && let Some(id) = remote.active.clone()
+            {
+                remote.drop_local(&id, &path);
             }
         } else if page == Some(SidebarPage::Folders)
             && let Some(item) = response.dnd_release_payload::<(String, String)>()
         {
             remote.drop_remote(&item);
         }
-        let tip = id.map_or_else(|| title.to_owned(), |id| remote.tab_tooltip(id));
+        let tip = title;
         response
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .on_hover_text(tip);

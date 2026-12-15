@@ -101,18 +101,131 @@ fn row_menu(
 }
 
 impl Remote {
-    pub(crate) fn panel_header(&self, ui: &mut egui::Ui) {
-        if let Some(a) = self.active.as_deref().and_then(|id| self.get(id)) {
-            badge(ui, a.protocol.label(), Mark::Server);
-            if a.live {
-                badge(ui, tr!("Live", "Canlı"), Mark::Remove);
-            }
-            if a.readonly {
-                ui.label("🔒")
-                    .on_hover_text(tr!("Read only", "Salt okunur"));
-            }
-            ui.add(egui::Label::new(egui::RichText::new(&a.name).strong()).truncate())
-                .on_hover_text(&a.name);
+    pub(crate) fn panel_header(&mut self, ui: &mut egui::Ui) {
+        ui.spacing_mut().item_spacing.x = 3.;
+        let mut picked = None;
+        let title = tr!("Accounts", "Hesaplar");
+        let current = self
+            .active
+            .as_deref()
+            .and_then(|id| self.get(id))
+            .map_or(title, |a| a.name.as_str());
+        egui::ComboBox::from_id_salt("ftp_accounts")
+            .width((ui.available_width() - 59.).max(55.))
+            .truncate()
+            .selected_text(current)
+            .show_ui(ui, |ui| {
+                if ui.selectable_label(self.active.is_none(), title).clicked() {
+                    picked = self.active.clone();
+                }
+                for a in self.accounts.iter().filter(|a| a.visible) {
+                    if ui
+                        .selectable_label(
+                            self.active.as_ref() == Some(&a.id),
+                            format!("[{}]  {}", a.protocol.label(), a.name),
+                        )
+                        .on_hover_text(&a.host)
+                        .clicked()
+                        && self.active.as_ref() != Some(&a.id)
+                    {
+                        picked = Some(a.id.clone());
+                    }
+                }
+            })
+            .response
+            .on_hover_text(title);
+        if let Some(id) = picked {
+            self.open_panel(id);
+        }
+        if icon_button(ui, Icon::Add, tr!("New connection", "Yeni bağlantı")).clicked() {
+            self.manager = true;
+            self.message.clear();
+            self.draft = Some(super::Account::new());
+        }
+        if icon_button(
+            ui,
+            Icon::Accounts,
+            tr!("Manage accounts", "Hesapları yönet"),
+        )
+        .clicked()
+        {
+            self.manager = true;
+            self.message.clear();
+        }
+    }
+    fn account_rows(&mut self, ui: &mut egui::Ui) {
+        ui.separator();
+        if self.accounts.is_empty() {
+            ui.vertical_centered(|ui| {
+                ui.add_space(14.);
+                if ui.button(tr!("New connection", "Yeni bağlantı")).clicked() {
+                    self.manager = true;
+                    self.message.clear();
+                    self.draft = Some(super::Account::new());
+                }
+            });
+            return;
+        }
+        let height = if self.active.is_some() {
+            (ui.available_height() * 0.32).clamp(58., 204.)
+        } else {
+            ui.available_height()
+        };
+        let mut picked = None;
+        egui::ScrollArea::vertical()
+            .id_salt("ftp_connections")
+            .max_height(height)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 1.;
+                for (id, name) in self.labels() {
+                    let Some(a) = self.get(&id) else {
+                        continue;
+                    };
+                    let expanded = self.active.as_ref() == Some(&id);
+                    let text = format!("[{}:{}]", a.protocol.label(), name);
+                    let response = account_row(ui, &text, expanded, self.views.contains_key(&id));
+                    if response.clicked() {
+                        picked = Some(id.clone());
+                    }
+                    if let Some(path) = response.dnd_release_payload::<PathBuf>() {
+                        self.drop_local(&id, &path);
+                    }
+                    menu::context_menu(&response, |ui| {
+                        if menu::plain_row(
+                            ui,
+                            if expanded {
+                                tr!("Disconnect", "Bağlantıyı kes")
+                            } else {
+                                tr!("Connect", "Bağlan")
+                            },
+                            menu::Mark::None,
+                        ) {
+                            picked = Some(id.clone());
+                        }
+                        if menu::plain_row(
+                            ui,
+                            tr!("Edit connection", "Bağlantıyı düzenle"),
+                            menu::Mark::None,
+                        ) {
+                            self.draft = self.get(&id).cloned();
+                            self.manager = true;
+                            self.message.clear();
+                        }
+                    });
+                    response.on_hover_text(format!(
+                        "{}\n{}",
+                        self.tab_tooltip(&id),
+                        if expanded {
+                            tr!("Disconnect", "Bağlantıyı kes")
+                        } else {
+                            tr!("Connect", "Bağlan")
+                        }
+                    ));
+                }
+            });
+        if let Some(id) = picked {
+            self.open_panel(id);
         }
     }
     fn file_toolbar(&mut self, ui: &mut egui::Ui, id: &str, dir: &str, readonly: bool) {
@@ -159,15 +272,8 @@ impl Remote {
                     self.enqueue(id, join(dir, name), Action::Upload(folder));
                 }
             }
-            if icon_button(
-                ui,
-                Icon::Accounts,
-                tr!("Manage accounts", "Hesapları yönet"),
-            )
-            .clicked()
-            {
-                self.message.clear();
-                self.manager = true;
+            if icon_button(ui, Icon::Close, tr!("Disconnect", "Bağlantıyı kes")).clicked() {
+                self.disconnect(id);
             }
         });
         let path = ui
@@ -180,6 +286,8 @@ impl Remote {
         });
     }
     pub(crate) fn panel(&mut self, ui: &mut egui::Ui) {
+        self.drop_target = None;
+        self.account_rows(ui);
         let Some(id) = self.active.clone() else {
             return;
         };
@@ -195,7 +303,17 @@ impl Remote {
             .map_or_else(|| root.clone(), |v| v.dir.clone());
         let mut target = dir.clone();
         let mut command = None;
-        ui.add_space(3.);
+        if a.live || readonly {
+            ui.horizontal(|ui| {
+                if a.live {
+                    badge(ui, tr!("Live", "Canlı"), Mark::Remove);
+                }
+                if readonly {
+                    badge(ui, tr!("Read only", "Salt okunur"), Mark::Server);
+                }
+            });
+        }
+        let top = ui.cursor().top();
         ui.separator();
         ui.scope(|ui| {
             ui.set_width((ui.available_width() - 12.).max(60.));
@@ -204,12 +322,21 @@ impl Remote {
                 ui.vertical(|ui| self.file_toolbar(ui, &id, &dir, readonly));
             });
         });
+        if self.active.is_none() {
+            return;
+        }
         let busy = self.busy(&id);
         if busy {
             ui.horizontal(|ui| {
                 ui.spinner();
                 ui.weak(tr!("Loading…", "Yükleniyor…"));
+                if ui.button(tr!("Cancel", "İptal")).clicked() {
+                    self.disconnect(&id);
+                }
             });
+        }
+        if self.active.is_none() {
+            return;
         }
         if let Some(view) = self.views.get_mut(&id) {
             ui.horizontal(|ui| {
@@ -343,7 +470,8 @@ impl Remote {
                 }
             });
         }
-        let rect = ui.max_rect();
+        let mut rect = ui.max_rect();
+        rect.min.y = top;
         self.drop_target = Some((rect, id.clone(), target.clone()));
         if !readonly
             && ui.input(|i| {
@@ -384,4 +512,65 @@ impl Remote {
             None => {}
         }
     }
+}
+
+fn account_row(ui: &mut egui::Ui, text: &str, expanded: bool, listed: bool) -> egui::Response {
+    use egui::{Rect, Stroke, StrokeKind, vec2};
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), 29.), egui::Sense::click());
+    let painter = ui.painter();
+    let visuals = ui.visuals();
+    let accent = crate::ui_style::accent_fill(visuals);
+    let surface = rect.shrink2(vec2(5., 1.));
+    if expanded || response.hovered() {
+        painter.rect_filled(
+            surface,
+            5.,
+            if expanded {
+                visuals.selection.bg_fill.gamma_multiply(0.28)
+            } else {
+                visuals.widgets.hovered.weak_bg_fill
+            },
+        );
+    }
+    let mark = surface.left_center() + vec2(10., 0.);
+    let pen = Stroke::new(1.45, visuals.weak_text_color());
+    let points = if expanded {
+        [vec2(-3.5, -2.), vec2(0., 1.5), vec2(3.5, -2.)]
+    } else {
+        [vec2(-2., -3.5), vec2(1.5, 0.), vec2(-2., 3.5)]
+    };
+    painter.add(egui::Shape::line(points.map(|p| mark + p).to_vec(), pen));
+    let c = mark + vec2(19., 0.);
+    let blue = Stroke::new(1.3, accent);
+    let display = Rect::from_center_size(c - vec2(1., 1.5), vec2(13., 10.));
+    painter.rect_filled(display, 2., accent.gamma_multiply(0.16));
+    painter.rect_stroke(display, 2., blue, StrokeKind::Middle);
+    painter.line_segment([c - vec2(1., -4.), c - vec2(1., -6.)], blue);
+    painter.line_segment([c + vec2(-5., 6.), c + vec2(3., 6.)], blue);
+    let dot = c + vec2(5., 3.);
+    painter.circle_filled(dot, 4.4, visuals.panel_fill);
+    painter.circle_filled(
+        dot,
+        3.3,
+        if listed {
+            super::dialog::ink(visuals.dark_mode, Mark::Key)
+        } else {
+            accent
+        },
+    );
+    let pos = c + vec2(15., 0.);
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        text.to_owned(),
+        explorer_ui::tree_font(ui),
+        visuals.text_color(),
+    );
+    job.wrap = egui::text::TextWrapping::truncate_at_width((surface.right() - pos.x - 5.).max(1.));
+    let galley = painter.layout_job(job);
+    painter.galley(
+        pos - vec2(0., galley.size().y / 2.),
+        galley,
+        visuals.text_color(),
+    );
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
