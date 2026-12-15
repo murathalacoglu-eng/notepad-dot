@@ -3,15 +3,8 @@ use super::{
     valid_path, vault, vault_path,
 };
 use eframe::egui;
-fn field(ui: &mut egui::Ui, label: &str, value: &mut String, secret: bool) {
-    ui.label(label);
-    ui.add(
-        egui::TextEdit::singleline(value)
-            .password(secret)
-            .desired_width(255.0),
-    );
-    ui.end_row();
-}
+mod dialog;
+use dialog::{Mark, actions, badge, caption, card, detail, field, identity, input, primary, sheet};
 fn cancel(ui: &mut egui::Ui) -> bool {
     ui.button(tr!("Cancel", "İptal")).clicked()
 }
@@ -255,45 +248,152 @@ impl Remote {
         }
     }
     fn account_form(&mut self, ui: &mut egui::Ui, mut a: Account, locked: bool) {
-        egui::Grid::new("ftp_form")
-            .spacing([16.0, 6.0])
-            .show(ui, |ui| {
-                field(ui, tr!("Name", "Ad"), &mut a.name, false);
-                ui.label(tr!("Protocol", "Protokol"));
+        let wide = ui.available_width() >= 430.;
+        card(ui, |ui| {
+            ui.columns(3, |parts| {
+                for (column, p) in
+                    parts
+                        .iter_mut()
+                        .zip([Protocol::Sftp, Protocol::Ftps, Protocol::Ftp])
+                {
+                    let selected = a.protocol == p;
+                    let size = egui::vec2(column.available_width(), 34.);
+                    let name = egui::RichText::new(p.label()).strong();
+                    let button = if selected {
+                        egui::Button::new(name.color(egui::Color32::WHITE))
+                            .fill(egui::Color32::from_rgb(0, 99, 184))
+                            .stroke(egui::Stroke::NONE)
+                    } else {
+                        egui::Button::new(name)
+                    };
+                    if column.add_sized(size, button.selected(selected)).clicked() && !selected {
+                        a.protocol = p;
+                        a.port = if p == Protocol::Sftp { 22 } else { 21 };
+                        a.key.clear();
+                        a.secret.clear();
+                        a.remember = false;
+                        a.pinned.clear();
+                    }
+                }
+            });
+            if a.protocol == Protocol::Ftp {
+                warning(ui);
+            }
+            field(ui, tr!("Name", "Ad"), &mut a.name, false, "");
+            if wide {
+                ui.horizontal_top(|ui| {
+                    let size = egui::vec2(ui.available_width() - 106., 0.);
+                    ui.allocate_ui_with_layout(
+                        size,
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            field(
+                                ui,
+                                tr!("Host", "Sunucu"),
+                                &mut a.host,
+                                false,
+                                "server.example.com",
+                            );
+                        },
+                    );
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 4.;
+                        caption(ui, tr!("Port", "Port"));
+                        ui.add_sized(
+                            [ui.available_width(), 32.],
+                            egui::DragValue::new(&mut a.port).range(1..=65535),
+                        );
+                    });
+                });
+                ui.columns(2, |cols| {
+                    field(
+                        &mut cols[0],
+                        tr!("Username", "Kullanıcı adı"),
+                        &mut a.user,
+                        false,
+                        "",
+                    );
+                    field(
+                        &mut cols[1],
+                        tr!("Password", "Parola"),
+                        &mut a.secret,
+                        true,
+                        "",
+                    );
+                });
+            } else {
+                field(
+                    ui,
+                    tr!("Host", "Sunucu"),
+                    &mut a.host,
+                    false,
+                    "server.example.com",
+                );
                 ui.horizontal(|ui| {
-                    for p in [Protocol::Sftp, Protocol::Ftps, Protocol::Ftp] {
-                        if ui.selectable_value(&mut a.protocol, p, p.label()).changed() {
-                            a.port = if p == Protocol::Sftp { 22 } else { 21 };
-                            a.key.clear();
-                            a.secret.clear();
-                            a.remember = false;
-                            a.pinned.clear();
-                        }
+                    caption(ui, tr!("Port", "Port"));
+                    ui.add(egui::DragValue::new(&mut a.port).range(1..=65535));
+                });
+                field(ui, tr!("Username", "Kullanıcı adı"), &mut a.user, false, "");
+                field(ui, tr!("Password", "Parola"), &mut a.secret, true, "");
+            }
+            if a.protocol == Protocol::Sftp {
+                caption(ui, tr!("Private key", "Özel anahtar"));
+                ui.horizontal(|ui| {
+                    let width = (ui.available_width() - 62.).max(45.);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut a.key)
+                            .margin(egui::Margin::symmetric(9, 7))
+                            .desired_width(width),
+                    );
+                    if ui
+                        .button("…")
+                        .on_hover_text(tr!("Private key", "Özel anahtar"))
+                        .clicked()
+                        && let Some(path) = rfd::FileDialog::new().pick_file()
+                    {
+                        a.key = path.display().to_string();
                     }
                 });
-                ui.end_row();
-                field(ui, tr!("Host", "Sunucu"), &mut a.host, false);
-                ui.label(tr!("Port", "Port"));
-                ui.add(egui::DragValue::new(&mut a.port).range(1..=65535));
-                ui.end_row();
-                field(ui, tr!("Username", "Kullanıcı adı"), &mut a.user, false);
-                field(ui, tr!("Password", "Parola"), &mut a.secret, true);
-                if a.protocol == Protocol::Sftp {
-                    ui.label(tr!("Private key", "Özel anahtar"));
-                    ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(&mut a.key).desired_width(207.0));
-                        if ui.button("…").clicked()
-                            && let Some(p) = rfd::FileDialog::new().pick_file()
-                        {
-                            a.key = p.display().to_string();
-                        }
-                    });
-                    ui.end_row();
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(
+                    &mut a.remember,
+                    tr!("Remember password", "Parolayı hatırla"),
+                );
+                ui.checkbox(&mut a.visible, tr!("Show in sidebar", "Sol panelde göster"));
+            });
+        });
+        card(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(&mut a.readonly, tr!("Read only", "Salt okunur"));
+                ui.checkbox(&mut a.live, tr!("Live", "Canlı"));
+                if a.live {
+                    badge(ui, tr!("Live", "Canlı"), Mark::Remove);
                 }
-                field(ui, tr!("Remote folder", "Uzak klasör"), &mut a.root, false);
-                field(ui, tr!("Local folder", "Yerel klasör"), &mut a.local, false);
-                ui.label(tr!("Encoding", "Kodlama"));
+            });
+            ui.separator();
+            egui::CollapsingHeader::new(
+                egui::RichText::new(tr!("Advanced settings", "Gelişmiş ayarlar")).strong(),
+            )
+            .id_salt(("remote_options", &a.id))
+            .show_unindented(ui, |ui| {
+                field(
+                    ui,
+                    tr!("Remote folder", "Uzak klasör"),
+                    &mut a.root,
+                    false,
+                    "/",
+                );
+                field(
+                    ui,
+                    tr!("Local folder", "Yerel klasör"),
+                    &mut a.local,
+                    false,
+                    "",
+                );
+                caption(ui, tr!("Encoding", "Kodlama"));
                 egui::ComboBox::from_id_salt("remote_encoding")
+                    .width(ui.available_width())
                     .selected_text(if a.codec.is_empty() { "Auto" } else { &a.codec })
                     .show_ui(ui, |ui| {
                         ui.selectable_value(&mut a.codec, String::new(), "Auto");
@@ -301,10 +401,10 @@ impl Remote {
                             ui.selectable_value(&mut a.codec, enc.label().to_string(), enc.label());
                         }
                     });
-                ui.end_row();
                 if a.protocol != Protocol::Sftp {
-                    ui.label(tr!("File name encoding", "Dosya adı kodlaması"));
+                    caption(ui, tr!("File name encoding", "Dosya adı kodlaması"));
                     egui::ComboBox::from_id_salt("ftp_names")
+                        .width(ui.available_width())
                         .selected_text(if a.filename_codec.is_empty() {
                             "UTF-8"
                         } else {
@@ -322,33 +422,20 @@ impl Remote {
                                 }
                             }
                         });
-                    ui.end_row();
                 }
-                ui.label(tr!("Timeout (s)", "Zaman aşımı (sn)"));
-                ui.add(egui::DragValue::new(&mut a.timeout).range(3..=120));
-                ui.end_row();
+                ui.horizontal_wrapped(|ui| {
+                    caption(ui, tr!("Timeout (s)", "Zaman aşımı (sn)"));
+                    ui.add(egui::DragValue::new(&mut a.timeout).range(3..=120));
+                });
+                if !a.pinned.is_empty() {
+                    detail(ui, &a.pinned);
+                }
             });
-        ui.horizontal_wrapped(|ui| {
-            ui.checkbox(&mut a.visible, tr!("Show in sidebar", "Sol panelde göster"));
-            ui.checkbox(
-                &mut a.remember,
-                tr!("Remember password", "Parolayı hatırla"),
-            );
-            ui.checkbox(&mut a.readonly, tr!("Read only", "Salt okunur"));
-            ui.checkbox(&mut a.live, tr!("Live", "Canlı"));
         });
-        if a.protocol == Protocol::Ftp {
-            warning(ui);
-        }
-        if !a.pinned.is_empty() {
-            ui.small(&a.pinned);
-        }
         let mut keep = true;
-        ui.horizontal(|ui| {
+        actions(ui, |ui| {
+            let test = primary(ui, tr!("Save and connect", "Kaydet ve bağlan"), true, false);
             let save = ui.button(tr!("Save", "Kaydet")).clicked();
-            let test = ui
-                .button(tr!("Save and connect", "Kaydet ve bağlan"))
-                .clicked();
             if save || test {
                 if test {
                     a.visible = true;
@@ -402,23 +489,73 @@ impl Remote {
     }
     fn profiles(&mut self, ui: &mut egui::Ui, open: &[String]) {
         if !self.loaded {
-            ui.label(tr!("Master password", "Ana parola"));
-            ui.add(egui::TextEdit::singleline(&mut self.pass).password(true));
-            if ui.button(tr!("Unlock", "Kilidi aç")).clicked() {
-                match vault_path().and_then(|p| vault::read(&p, &self.pass, false)) {
-                    Ok(v) => {
-                        self.accounts = v;
-                        self.loaded = true;
-                        self.message.clear();
+            card(ui, |ui| {
+                field(
+                    ui,
+                    tr!("Master password", "Ana parola"),
+                    &mut self.pass,
+                    true,
+                    "",
+                )
+            });
+            actions(ui, |ui| {
+                if primary(ui, tr!("Unlock", "Kilidi aç"), !self.pass.is_empty(), false) {
+                    match vault_path().and_then(|p| vault::read(&p, &self.pass, false)) {
+                        Ok(v) => {
+                            self.accounts = v;
+                            self.loaded = true;
+                            self.message.clear();
+                        }
+                        Err(e) => self.message = e,
                     }
-                    Err(e) => self.message = e,
                 }
-            }
+            });
             return;
         }
         if crate::app_identity::portable_dir().is_some() && self.accounts.is_empty() {
-            ui.label(tr!("Master password", "Ana parola"));
-            ui.add(egui::TextEdit::singleline(&mut self.pass).password(true));
+            card(ui, |ui| {
+                field(
+                    ui,
+                    tr!("Master password", "Ana parola"),
+                    &mut self.pass,
+                    true,
+                    tr!("At least 8 characters", "En az 8 karakter"),
+                );
+            });
+        }
+        if let Some(id) = self.remove.clone() {
+            if let Some(account) = self.get(&id) {
+                card(ui, |ui| identity(ui, account));
+            }
+            actions(ui, |ui| {
+                if primary(ui, tr!("Confirm removal", "Kaldırmayı onayla"), true, true) {
+                    if self.busy(&id) || open.contains(&id) {
+                        self.message = tr!(
+                            "Close files and transfers first",
+                            "Önce dosyaları ve aktarımları kapatın"
+                        )
+                        .into();
+                    } else if let Some(index) = self.accounts.iter().position(|a| a.id == id) {
+                        let removed = self.accounts.remove(index);
+                        if self.save() {
+                            self.views.remove(&id);
+                            self.selected.retain(|s| s != &id);
+                            self.sessions.remove(&id);
+                            self.failed = None;
+                            if self.active.as_ref() == Some(&id) {
+                                self.active = None;
+                            }
+                            self.remove = None;
+                        } else {
+                            self.accounts.insert(index, removed);
+                        }
+                    }
+                }
+                if cancel(ui) {
+                    self.remove = None;
+                }
+            });
+            return;
         }
         if let Some(a) = self.draft.take() {
             let locked = open.contains(&a.id) || self.busy(&a.id);
@@ -429,14 +566,16 @@ impl Remote {
             ui.strong(tr!("Import", "İçe aktar"));
             let mut next = None;
             for (i, a) in self.imports.iter().enumerate() {
-                ui.horizontal(|ui| {
-                    ui.label(format!("{} · {} · {}", a.name, a.protocol.label(), a.host));
-                    if ui.button(tr!("Add copy", "Kopya ekle")).clicked() {
-                        next = Some((i, true));
-                    }
-                    if ui.button(tr!("Skip", "Atla")).clicked() {
-                        next = Some((i, false));
-                    }
+                card(ui, |ui| {
+                    identity(ui, a);
+                    actions(ui, |ui| {
+                        if primary(ui, tr!("Add copy", "Kopya ekle"), true, false) {
+                            next = Some((i, true));
+                        }
+                        if ui.button(tr!("Skip", "Atla")).clicked() {
+                            next = Some((i, false));
+                        }
+                    });
                 });
             }
             if let Some((i, add)) = next {
@@ -454,21 +593,59 @@ impl Remote {
             }
             return;
         }
-        if ui.button(tr!("New connection", "Yeni bağlantı")).clicked() {
-            self.draft = Some(Account::new());
+        if self.archive {
+            self.archive_page(ui);
+            return;
+        }
+        ui.horizontal_wrapped(|ui| {
+            if primary(ui, tr!("New connection", "Yeni bağlantı"), true, false) {
+                self.draft = Some(Account::new());
+                self.message.clear();
+            }
+            if ui
+                .button(tr!("Import / Export", "İçe aktar / Dışa aktar"))
+                .clicked()
+            {
+                self.archive = true;
+                self.message.clear();
+            }
+        });
+        if self.accounts.is_empty() {
+            card(ui, |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(18.);
+                    dialog::illustration(ui);
+                    ui.label(
+                        egui::RichText::new(tr!("No connections yet", "Henüz bağlantı yok"))
+                            .size(17.)
+                            .strong(),
+                    );
+                    ui.weak(tr!(
+                        "Add a server or import a backup.",
+                        "Bir sunucu ekleyin veya yedeğinizi içe aktarın."
+                    ));
+                    ui.add_space(18.);
+                });
+            });
+            return;
         }
         let mut save = false;
+        input(ui, &mut self.filter, false, tr!("Search", "Ara"));
         ui.horizontal_wrapped(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.filter)
-                    .hint_text(tr!("Search", "Ara"))
-                    .desired_width(128.0),
+            badge(
+                ui,
+                &format!(
+                    "{} / {}",
+                    self.accounts.iter().filter(|a| a.visible).count(),
+                    self.accounts.len()
+                ),
+                Mark::Server,
             );
             for (visible, label) in [
                 (true, tr!("Show all", "Tümünü göster")),
                 (false, tr!("Hide all", "Tümünü gizle")),
             ] {
-                if ui.button(label).clicked() {
+                if ui.small_button(label).clicked() {
                     for a in &mut self.accounts {
                         a.visible = visible;
                     }
@@ -477,81 +654,94 @@ impl Remote {
             }
         });
         let mut movement = None;
+        let mut connect = None;
         let filter = self.filter.to_lowercase();
+        let mut found = false;
         for (i, a) in self.accounts.iter_mut().enumerate() {
             if !a.name.to_lowercase().contains(&filter) && !a.host.to_lowercase().contains(&filter)
             {
                 continue;
             }
-            ui.push_id(egui::Id::new(&a.id), |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    let mut checked = self.selected.contains(&a.id);
-                    if ui
-                        .checkbox(&mut checked, "↗")
-                        .on_hover_text(tr!("Export selected", "Seçilenleri dışa aktar"))
-                        .changed()
-                    {
-                        self.selected.retain(|id| id != &a.id);
-                        if checked {
-                            self.selected.push(a.id.clone());
-                        }
+            found = true;
+            ui.push_id(&a.id, |ui| {
+                card(ui, |ui| {
+                    let details = |ui: &mut egui::Ui| identity(ui, a);
+                    let controls = |ui: &mut egui::Ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.button(tr!("Connect", "Bağlan")).clicked() {
+                                connect = Some(a.id.clone());
+                            }
+                            if ui.button(tr!("Edit", "Düzenle")).clicked() {
+                                self.draft = Some(a.clone());
+                                self.message.clear();
+                            }
+                            let more = ui.button("•••").on_hover_text(tr!("Settings", "Ayarlar"));
+                            crate::menu::popup_menu(&more).show(|ui| {
+                                use crate::menu::{Mark as MenuMark, plain_row};
+                                if i > 0
+                                    && plain_row(ui, tr!("Move up", "Yukarı taşı"), MenuMark::None)
+                                {
+                                    movement = Some(i);
+                                    ui.close();
+                                }
+                                if plain_row(ui, tr!("Duplicate", "Çoğalt"), MenuMark::None) {
+                                    let mut copy = a.clone();
+                                    copy.id = vault::unique();
+                                    copy.secret.clear();
+                                    copy.remember = false;
+                                    copy.name.push_str(" (2)");
+                                    self.draft = Some(copy);
+                                    self.message.clear();
+                                    ui.close();
+                                }
+                                if plain_row(ui, tr!("Remove", "Kaldır"), MenuMark::None) {
+                                    self.remove = Some(a.id.clone());
+                                    ui.close();
+                                }
+                            });
+                        });
+                    };
+                    if ui.available_width() >= 490. {
+                        ui.horizontal(|ui| {
+                            let size = egui::vec2(ui.available_width() - 245., 0.);
+                            ui.allocate_ui_with_layout(
+                                size,
+                                egui::Layout::top_down(egui::Align::Min),
+                                details,
+                            );
+                            ui.vertical(controls);
+                        });
+                    } else {
+                        details(ui);
+                        ui.vertical(controls);
                     }
-                    if ui
-                        .checkbox(&mut a.visible, &a.name)
-                        .on_hover_text(tr!("Show in sidebar", "Sol panelde göster"))
-                        .changed()
-                    {
-                        save = true;
-                    }
-                    ui.weak(a.protocol.label());
-                    if ui.button("↑").clicked() && i > 0 {
-                        movement = Some(i);
-                    }
-                    if ui.button(tr!("Edit", "Düzenle")).clicked() {
-                        self.draft = Some(a.clone());
-                    }
-                    if ui.button(tr!("Duplicate", "Çoğalt")).clicked() {
-                        let mut c = a.clone();
-                        c.id = vault::unique();
-                        c.secret.clear();
-                        c.remember = false;
-                        c.name.push_str(" (2)");
-                        self.draft = Some(c);
-                    }
-                    if ui.button(tr!("Remove", "Kaldır")).clicked() {
-                        self.remove = Some(a.id.clone());
-                    }
-                });
+                    save |= ui
+                        .checkbox(&mut a.visible, tr!("Show in sidebar", "Sol panelde göster"))
+                        .changed();
+                })
             });
+        }
+        if !found {
+            ui.weak(tr!("No results", "Sonuç yok"));
+        }
+        if let Some(id) = connect {
+            if let Some(a) = self.accounts.iter_mut().find(|a| a.id == id) {
+                a.visible = true;
+                save = true;
+            }
+            self.active = Some(id.clone());
+            if let Some(a) = self.get(&id) {
+                let dir = self
+                    .views
+                    .get(&id)
+                    .map_or_else(|| a.root.clone(), |v| v.dir.clone());
+                self.browse(&id, dir);
+            }
+            self.manager = false;
         }
         if let Some(i) = movement {
             self.accounts.swap(i, i - 1);
             save = true;
-        }
-        if let Some(id) = self.remove.clone() {
-            ui.horizontal(|ui| {
-                if ui
-                    .button(tr!("Confirm removal", "Kaldırmayı onayla"))
-                    .clicked()
-                {
-                    if self.busy(&id) || open.contains(&id) {
-                        self.message = tr!(
-                            "Close files and transfers first",
-                            "Önce dosyaları ve aktarımları kapatın"
-                        )
-                        .into();
-                    } else {
-                        self.accounts.retain(|a| a.id != id);
-                        self.views.remove(&id);
-                        self.failed = None;
-                        save = true;
-                    }
-                    self.remove = None;
-                }
-                if cancel(ui) {
-                    self.remove = None;
-                }
-            });
         }
         if save {
             self.save();
@@ -563,20 +753,48 @@ impl Remote {
                 self.active = None;
             }
         }
-        ui.separator();
-        ui.label(tr!("Transfer password", "Aktarım parolası"));
-        ui.add(egui::TextEdit::singleline(&mut self.export_pass).password(true));
-        ui.checkbox(
-            &mut self.include,
-            tr!("Include saved passwords", "Kayıtlı parolaları dahil et"),
-        );
-        ui.horizontal_wrapped(|ui| {
+    }
+    fn archive_page(&mut self, ui: &mut egui::Ui) {
+        card(ui, |ui| {
+            field(
+                ui,
+                tr!("Transfer password", "Aktarım parolası"),
+                &mut self.export_pass,
+                true,
+                tr!("At least 8 characters", "En az 8 karakter"),
+            );
+            ui.checkbox(
+                &mut self.include,
+                tr!("Include saved passwords", "Kayıtlı parolaları dahil et"),
+            );
+        });
+        if !self.accounts.is_empty() {
+            card(ui, |ui| {
+                caption(ui, tr!("Export selected", "Seçilenleri dışa aktar"));
+                for a in &self.accounts {
+                    let mut checked = self.selected.contains(&a.id);
+                    ui.push_id(&a.id, |ui| {
+                        if ui
+                            .checkbox(&mut checked, &a.name)
+                            .on_hover_text(&a.host)
+                            .changed()
+                        {
+                            self.selected.retain(|id| id != &a.id);
+                            if checked {
+                                self.selected.push(a.id.clone());
+                            }
+                        }
+                    });
+                }
+            });
+        }
+        actions(ui, |ui| {
             let export = if self.selected.is_empty() {
                 tr!("Export all", "Tümünü dışa aktar")
             } else {
                 tr!("Export selected", "Seçilenleri dışa aktar")
             };
-            if ui.button(export).clicked()
+            if primary(ui, export, !self.accounts.is_empty(), false)
                 && let Some(path) = rfd::FileDialog::new()
                     .set_file_name("Notepad.npvault")
                     .save_file()
@@ -645,6 +863,7 @@ impl RustdownApp {
             return;
         }
         if ui.button(tr!("New connection", "Yeni bağlantı")).clicked() {
+            self.remote.message.clear();
             self.remote.manager = true;
             self.remote.draft = Some(Account::new());
             ui.close();
@@ -661,6 +880,7 @@ impl RustdownApp {
             .clicked()
         {
             self.remote.manager = true;
+            self.remote.archive = true;
             self.remote.draft = None;
             ui.close();
         }
@@ -911,24 +1131,54 @@ impl RustdownApp {
                 .iter()
                 .filter_map(|t| t.remote.as_ref().map(|o| o.account.clone()))
                 .collect::<Vec<_>>();
-            egui::Modal::new("remote_accounts".into()).show(ctx, |ui| {
-                ui.set_width(474.0_f32.min(ctx.content_rect().width() - 36.0));
-                ui.heading(tr!("Manage accounts", "Hesapları yönet"));
-                ui.separator();
-                egui::ScrollArea::vertical()
-                    .max_height(ctx.content_rect().height() * 0.65)
-                    .show(ui, |ui| r.profiles(ui, &open));
-                if !r.message.is_empty() {
-                    ui.label(&r.message);
+            let (id, title, mark) = if !r.loaded {
+                ("remote_unlock", tr!("Unlock", "Kilidi aç"), Mark::Key)
+            } else if r.remove.is_some() {
+                ("remove_account", tr!("Remove", "Kaldır"), Mark::Remove)
+            } else if let Some(a) = &r.draft {
+                if r.get(&a.id).is_some() {
+                    (
+                        "edit_account",
+                        tr!("Edit connection", "Bağlantıyı düzenle"),
+                        Mark::Server,
+                    )
+                } else {
+                    (
+                        "new_account",
+                        tr!("New connection", "Yeni bağlantı"),
+                        Mark::Server,
+                    )
                 }
-                if ui.button(tr!("Close", "Kapat")).clicked() {
-                    r.manager = false;
-                    r.draft = None;
-                    r.imports.clear();
-                    r.export_pass.clear();
-                    r.include = false;
+            } else if r.archive {
+                (
+                    "transfer_accounts",
+                    tr!("Import / Export", "İçe aktar / Dışa aktar"),
+                    Mark::Transfer,
+                )
+            } else {
+                (
+                    "remote_accounts",
+                    tr!("Manage accounts", "Hesapları yönet"),
+                    Mark::Server,
+                )
+            };
+            let closed = sheet(ctx, id, title, mark, 550., |ui| {
+                r.profiles(ui, &open);
+                if !r.message.is_empty() {
+                    ui.label(egui::RichText::new(&r.message).strong());
                 }
             });
+            if closed || !r.manager {
+                r.manager = false;
+                r.draft = None;
+                r.remove = None;
+                r.archive = false;
+                r.imports.clear();
+                r.export_pass.clear();
+                r.selected.clear();
+                r.include = false;
+                r.filter.clear();
+            }
             if !r.manager && r.active.is_some() && !r.queue.is_empty() {
                 self.show_explorer = true;
                 self.explorer.expand_panel();
@@ -937,17 +1187,36 @@ impl RustdownApp {
         }
         if let Some((id, mut path, text, enc)) = r.save_as.take() {
             let mut keep = true;
-            egui::Modal::new("remote_copy".into()).show(ctx, |ui| {
-                ui.heading(tr!("Save remote copy", "Sunucuda farklı kaydet"));
-                ui.text_edit_singleline(&mut path);
-                if ui.button(tr!("Save", "Kaydet")).clicked() {
-                    r.enqueue(&id, path.clone(), Action::CopyAs(text.clone(), enc));
-                    keep = false;
-                }
-                if cancel(ui) {
-                    keep = false;
-                }
-            });
+            let closed = sheet(
+                ctx,
+                "remote_copy",
+                tr!("Save remote copy", "Sunucuda farklı kaydet"),
+                Mark::File,
+                442.,
+                |ui| {
+                    card(ui, |ui| {
+                        if let Some(account) = r.get(&id) {
+                            identity(ui, account);
+                        }
+                        input(ui, &mut path, false, "/");
+                    });
+                    actions(ui, |ui| {
+                        if primary(
+                            ui,
+                            tr!("Save", "Kaydet"),
+                            valid_path(&path) && !path.ends_with('/'),
+                            false,
+                        ) {
+                            r.enqueue(&id, path.clone(), Action::CopyAs(text.clone(), enc));
+                            keep = false;
+                        }
+                        if cancel(ui) {
+                            keep = false;
+                        }
+                    });
+                },
+            );
+            keep &= !closed;
             if keep {
                 r.save_as = Some((id, path, text, enc));
             }
@@ -955,37 +1224,49 @@ impl RustdownApp {
         }
         if let Some((id, path)) = r.rename.take() {
             let mut keep = true;
-            egui::Modal::new("ftp_name".into()).show(ctx, |ui| {
-                ui.label(&path);
-                ui.text_edit_singleline(&mut r.new_name);
-                ui.add_enabled_ui(safe_name(&r.new_name), |ui| {
-                    if let Some(old) = path.strip_prefix('=') {
-                        if ui.button(tr!("Rename", "Yeniden adlandır")).clicked()
-                            && let Some((parent, _)) = old.rsplit_once('/')
+            let old = path.strip_prefix('=');
+            let title = if old.is_some() {
+                tr!("Rename", "Yeniden adlandır")
+            } else {
+                tr!("Create", "Oluştur")
+            };
+            let closed = sheet(ctx, "ftp_name", title, Mark::File, 442., |ui| {
+                card(ui, |ui| {
+                    detail(ui, old.unwrap_or(&path));
+                    field(ui, tr!("Name", "Ad"), &mut r.new_name, false, "");
+                });
+                actions(ui, |ui| {
+                    let valid = safe_name(&r.new_name);
+                    if let Some(previous) = old {
+                        if primary(ui, title, valid, false)
+                            && let Some((parent, _)) = previous.rsplit_once('/')
                         {
                             r.enqueue(
                                 &id,
-                                old.to_string(),
+                                previous.to_string(),
                                 Action::Rename(join(parent, &r.new_name)),
                             );
                             keep = false;
                         }
                     } else {
-                        for (title, kind) in [
-                            (tr!("New folder", "Yeni klasör"), Action::Mkdir),
-                            (tr!("New file", "Yeni dosya"), Action::New),
-                        ] {
-                            if ui.button(title).clicked() {
-                                r.enqueue(&id, join(&path, &r.new_name), kind);
-                                keep = false;
-                            }
+                        if primary(ui, tr!("New file", "Yeni dosya"), valid, false) {
+                            r.enqueue(&id, join(&path, &r.new_name), Action::New);
+                            keep = false;
+                        }
+                        if ui
+                            .add_enabled(valid, egui::Button::new(tr!("New folder", "Yeni klasör")))
+                            .clicked()
+                        {
+                            r.enqueue(&id, join(&path, &r.new_name), Action::Mkdir);
+                            keep = false;
                         }
                     }
+                    if cancel(ui) {
+                        keep = false;
+                    }
                 });
-                if cancel(ui) {
-                    keep = false;
-                }
             });
+            keep &= !closed;
             if keep {
                 r.rename = Some((id, path));
             }
@@ -993,28 +1274,44 @@ impl RustdownApp {
         }
         if let Some((job, pin)) = r.trust.take() {
             let mut keep = true;
-            egui::Modal::new("ssh_fingerprint".into()).show(ctx, |ui| {
-                ui.heading(tr!("Verify SSH host key", "SSH sunucu anahtarını doğrula"));
-                if let Some(a) = r.get(&job.account) {
-                    ui.label(format!("{} · {}:{}", a.name, a.host, a.port));
-                }
-                ui.monospace(&pin);
-                if ui
-                    .button(tr!("Trust and connect", "Güven ve bağlan"))
-                    .clicked()
-                {
-                    if let Some(a) = r.accounts.iter_mut().find(|a| a.id == job.account) {
-                        a.pinned.clone_from(&pin);
-                    }
-                    if r.save() {
-                        r.start(ctx, job.clone());
-                        keep = false;
-                    }
-                }
-                if cancel(ui) {
-                    keep = false;
-                }
-            });
+            let closed = sheet(
+                ctx,
+                "ssh_fingerprint",
+                tr!("Verify SSH host key", "SSH sunucu anahtarını doğrula"),
+                Mark::Key,
+                470.,
+                |ui| {
+                    card(ui, |ui| {
+                        if let Some(a) = r.get(&job.account) {
+                            identity(ui, a);
+                        }
+                        ui.separator();
+                        detail(ui, &pin);
+                        if ui.small_button(tr!("Copy", "Kopyala")).clicked() {
+                            ctx.copy_text(pin.clone());
+                        }
+                    });
+                    actions(ui, |ui| {
+                        if primary(ui, tr!("Trust and connect", "Güven ve bağlan"), true, false) {
+                            if let Some(a) = r.accounts.iter_mut().find(|a| a.id == job.account) {
+                                a.pinned.clone_from(&pin);
+                            }
+                            if r.save() {
+                                r.start(ctx, job.clone());
+                                keep = false;
+                            } else if let Some(a) =
+                                r.accounts.iter_mut().find(|a| a.id == job.account)
+                            {
+                                a.pinned.clear();
+                            }
+                        }
+                        if cancel(ui) {
+                            keep = false;
+                        }
+                    });
+                },
+            );
+            keep &= !closed;
             if keep {
                 r.trust = Some((job, pin));
             }
@@ -1022,28 +1319,35 @@ impl RustdownApp {
         }
         if let Some(j) = r.login.take() {
             let mut keep = true;
-            egui::Modal::new("remote_password".into()).show(ctx, |ui| {
-                if let Some(a) = r.accounts.iter_mut().find(|a| a.id == j.account) {
-                    ui.heading(&a.name);
-                    ui.label(&a.host);
-                    if a.protocol == Protocol::Ftp {
-                        warning(ui);
+            let closed = sheet(
+                ctx,
+                "remote_password",
+                tr!("Connect", "Bağlan"),
+                Mark::Key,
+                406.,
+                |ui| {
+                    if let Some(a) = r.accounts.iter_mut().find(|a| a.id == j.account) {
+                        card(ui, |ui| {
+                            identity(ui, a);
+                            if a.protocol == Protocol::Ftp {
+                                warning(ui);
+                            }
+                            field(ui, tr!("Password", "Parola"), &mut a.secret, true, "");
+                        });
                     }
-                    ui.add(
-                        egui::TextEdit::singleline(&mut a.secret)
-                            .password(true)
-                            .hint_text(tr!("Password", "Parola")),
-                    );
-                    if ui.button(tr!("Connect", "Bağlan")).clicked() {
-                        r.sessions.insert(j.account.clone(), String::new());
-                        r.start(ctx, j.clone());
-                        keep = false;
-                    }
-                }
-                if cancel(ui) {
-                    keep = false;
-                }
-            });
+                    actions(ui, |ui| {
+                        if primary(ui, tr!("Connect", "Bağlan"), true, false) {
+                            r.sessions.insert(j.account.clone(), String::new());
+                            r.start(ctx, j.clone());
+                            keep = false;
+                        }
+                        if cancel(ui) {
+                            keep = false;
+                        }
+                    });
+                },
+            );
+            keep &= !closed;
             if keep {
                 r.login = Some(j);
             }
@@ -1051,19 +1355,25 @@ impl RustdownApp {
         }
         if let Some(mut j) = r.confirm.take() {
             let mut keep = true;
-            egui::Modal::new("remote_confirm".into()).show(ctx, |ui| {
-                ui.set_max_width(460.0);
-                if let Some(a) = r.get(&j.account) {
-                    if a.live {
-                        ui.colored_label(ui.visuals().warn_fg_color, tr!("Live", "Canlı"));
+            let (title, mark) = match &j.action {
+                Action::Delete(_) => (tr!("Delete", "Sil"), Mark::Remove),
+                Action::Rename(_) => (tr!("Rename", "Yeniden adlandır"), Mark::File),
+                Action::Mkdir => (tr!("New folder", "Yeni klasör"), Mark::File),
+                Action::New => (tr!("New file", "Yeni dosya"), Mark::File),
+                _ => (tr!("Upload", "Yükle"), Mark::Transfer),
+            };
+            let closed = sheet(ctx, "remote_confirm", title, mark, 480., |ui| {
+                card(ui, |ui| {
+                    if let Some(a) = r.get(&j.account) {
+                        identity(ui, a);
                     }
-                    ui.heading(format!("{} · {}", a.name, a.host));
-                }
-                if matches!(j.action, Action::Upload(_)) {
-                    ui.add(egui::TextEdit::singleline(&mut j.path).desired_width(410.0));
-                } else {
-                    ui.monospace(&j.path);
-                }
+                    ui.separator();
+                    if matches!(j.action, Action::Upload(_)) {
+                        input(ui, &mut j.path, false, "/");
+                    } else {
+                        detail(ui, &j.path);
+                    }
+                });
                 let label = match &j.action {
                     Action::Delete(_) => tr!("Delete", "Sil"),
                     Action::Rename(to) => {
@@ -1092,11 +1402,7 @@ impl RustdownApp {
                                 })
                                 .find(|(a, b)| a != b);
                                 if let Some((a, b)) = change {
-                                    ui.monospace(format!(
-                                        "− {}\n+ {}",
-                                        a.unwrap_or("").chars().take(90).collect::<String>(),
-                                        b.unwrap_or("").chars().take(90).collect::<String>()
-                                    ));
+                                    dialog::diff(ui, a, b);
                                 } else {
                                     break;
                                 }
@@ -1106,14 +1412,13 @@ impl RustdownApp {
                     }
                     _ => tr!("Upload", "Yükle"),
                 };
-                ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(
-                            valid_path(&j.path) && !j.path.ends_with('/'),
-                            egui::Button::new(label),
-                        )
-                        .clicked()
-                    {
+                actions(ui, |ui| {
+                    if primary(
+                        ui,
+                        label,
+                        valid_path(&j.path) && !j.path.ends_with('/'),
+                        mark == Mark::Remove,
+                    ) {
                         r.start(ctx, j.clone());
                         keep = false;
                     }
@@ -1122,6 +1427,7 @@ impl RustdownApp {
                     }
                 });
             });
+            keep &= !closed;
             if keep {
                 r.confirm = Some(j);
             }

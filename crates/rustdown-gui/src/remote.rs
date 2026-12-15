@@ -198,6 +198,7 @@ pub(crate) struct Remote {
     filter: String,
     pub(crate) quick: HashMap<PathBuf, (String, String)>,
     manager: bool,
+    archive: bool,
     draft: Option<Account>,
     export_pass: String,
     include: bool,
@@ -769,6 +770,48 @@ mod tests {
             .enqueue(&staging.id, "/blocked".into(), Action::New);
         assert_eq!(app.remote.queue.len(), 2);
         Ok(())
+    }
+    #[test]
+    fn connection_dialogs_distinguish_forms_and_do_not_paint_passwords() {
+        use crate::test_harness::{Harness, SCREEN, find_text};
+        let harness = Harness::new();
+        let ctx = &harness.ctx;
+        for theme in [egui::Theme::Light, egui::Theme::Dark] {
+            ctx.set_theme(theme);
+            let mut app = RustdownApp::default();
+            app.remote.loaded = true;
+            app.remote.manager = true;
+            let mut sample = Account::new();
+            sample.name = "Example".to_owned();
+            sample.secret = "secret-sample".to_owned();
+            sample.host = "files.example.org".to_owned();
+            app.remote.accounts.push(sample.clone());
+            for label in [
+                "Hesapları yönet",
+                "Bağlantıyı düzenle",
+                "İçe aktar / Dışa aktar",
+            ] {
+                app.remote.draft = (label == "Bağlantıyı düzenle").then(|| sample.clone());
+                app.remote.archive = label == "İçe aktar / Dışa aktar";
+                let mut frame = || {
+                    ctx.run(
+                        egui::RawInput {
+                            screen_rect: Some(SCREEN),
+                            ..Default::default()
+                        },
+                        |ctx| app.remote_dialogs(ctx),
+                    )
+                };
+                let _ = frame();
+                let _ = frame();
+                let output = frame();
+                assert!(
+                    find_text(&output, label).is_some_and(|rect| SCREEN.contains_rect(rect)),
+                    "{label}"
+                );
+                assert!(find_text(&output, "secret-sample").is_none());
+            }
+        }
     }
     #[test]
     fn invalid_paths_and_secrets_are_blocked() {
