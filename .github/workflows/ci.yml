@@ -72,3 +72,8 @@ jobs:
 
       - name: Test
         run: cargo test --workspace --locked
+
+      - name: Check FTP and SFTP transfers and reject untrusted TLS on loopback
+        run: |
+          python -m pip install asyncssh pyftpdlib pyopenssl
+          python tools/remote-fixture.py

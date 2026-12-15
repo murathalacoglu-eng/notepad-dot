@@ -301,9 +301,10 @@ impl RustdownApp {
 
     /// Run one command against the app / active tab.
     pub(crate) fn execute(&mut self, cmd: AppCommand, ctx: &egui::Context) {
+        let remote_document = self.tab().remote.is_some();
         if let Some(reader) = self.tab_mut().reader.as_mut() {
             match cmd {
-                AppCommand::Save if self.tabs[self.active].remote.is_some() => {}
+                AppCommand::Save if remote_document => {}
                 AppCommand::Find => return reader.search.request(None),
                 AppCommand::FindNext => return reader.search.request(Some(true)),
                 AppCommand::FindPrevious => return reader.search.request(Some(false)),

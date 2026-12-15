@@ -1,7 +1,7 @@
 use super::{Account, Result};
 use chacha20poly1305::{
     KeyInit as _, XChaCha20Poly1305,
-    aead::{Aead as _, OsRng, RngCore as _},
+    aead::{Aead as _, OsRng, rand_core::RngCore as _},
 };
 use serde::{Deserialize, Serialize};
 use std::{fs, io::Write as _, path::Path};

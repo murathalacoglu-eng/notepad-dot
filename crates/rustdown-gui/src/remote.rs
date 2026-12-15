@@ -542,3 +542,93 @@ impl RustdownApp {
         self.remote.next(ctx);
     }
 }
+
+impl Remote {
+    pub(crate) fn drop_local(&mut self, id: &str, path: &Path) {
+        if let Some(a) = self.get(id)
+            && let Ok(n) = local_name(path)
+        {
+            let dir = self.views.get(id).map_or(&a.root, |v| &v.dir);
+            self.enqueue(id, join(dir, n), Action::Upload(path.to_path_buf()));
+        }
+    }
+    pub(crate) fn drop_remote(&mut self, item: &(String, String)) {
+        if let Some(dir) = rfd::FileDialog::new().pick_folder()
+            && let Some(name) = item.1.rsplit('/').next()
+            && safe_name(name)
+        {
+            self.enqueue(&item.0, item.1.clone(), Action::Download(dir.join(name)));
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn invalid_paths_and_secrets_are_blocked() {
+        for name in ["..", "/", "bad\r\nname", r"C:\x", "a/b"] {
+            assert!(!safe_name(name));
+        }
+        assert!(!valid_path("/test/../dir"));
+        for n in [".env", ".env.test", ".git", "id_ed25519", "secret.pem"] {
+            assert!(sensitive(n));
+        }
+    }
+    #[test]
+    #[ignore = "requires the isolated servers from tools/remote-fixture.py"]
+    fn loopback_transfers() -> Result<()> {
+        let progress = Progress::default();
+        for (protocol, var) in [
+            (Protocol::Ftp, "TEST_FTP_PORT"),
+            (Protocol::Sftp, "TEST_SSH_PORT"),
+            (Protocol::Ftps, "TEST_FTPS_PORT"),
+        ] {
+            let mut a = Account::new();
+            a.host = "127.0.0.1".into();
+            a.name = "fixture".into();
+            a.user = a.name.clone();
+            a.secret = std::env::var("TEST_TRANSFER_PASSWORD").map_err(err)?;
+            a.protocol = protocol;
+            a.port = std::env::var(var).map_err(err)?.parse().map_err(err)?;
+            if protocol == Protocol::Ftps {
+                assert!(
+                    server::connect(&a).is_err(),
+                    "self-signed certificate must be rejected"
+                );
+                continue;
+            }
+            if protocol == Protocol::Sftp {
+                let Connection::Verify(pin) = server::connect(&a)? else {
+                    return Err("Missing host verification".into());
+                };
+                a.pinned = "changed".into();
+                assert!(server::connect(&a).is_err());
+                a.pinned = pin;
+            }
+            let Connection::Ready(mut client) = server::connect(&a)? else {
+                return Err("Missing session".into());
+            };
+            let dir = format!("/{}", a.protocol.label());
+            client.mkdir(&dir)?;
+            let file = join(&dir, "sample.txt");
+            let bytes = Encoding::Other("Windows-1254").checked("Şİğ\r\n")?;
+            let first = client.publish(&file, bytes.as_ref(), None, &progress)?;
+            let items = client.list(&dir)?;
+            assert!(items.iter().any(|e| e.name == "sample.txt"));
+            let mut read = Vec::new();
+            assert_eq!(client.download(&file, &mut read, &progress)?, first);
+            assert_eq!(read, bytes.as_ref());
+            assert!(
+                client
+                    .publish(&file, &b"wrong"[..], Some([0; 32]), &progress)
+                    .is_err()
+            );
+            assert_eq!(client.download(&file, std::io::sink(), &progress)?, first);
+            let updated = client.publish(&file, &b"edited"[..], Some(first), &progress)?;
+            assert_ne!(updated, first);
+            client.remove(&file, false)?;
+            client.remove(&dir, true)?;
+        }
+        Ok(())
+    }
+}

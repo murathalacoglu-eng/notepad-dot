@@ -264,7 +264,10 @@ fn tree_row(
     // Ids come from the path, so an open context menu stays on its row
     // when rows above it appear or disappear.
     let id = egui::Id::new(("explorer_row", row.is_entry(), &row.path));
-    let response = ui.interact(rect, id, Sense::click());
+    let response = ui.interact(rect, id, Sense::click_and_drag());
+    if row.is_entry() && response.drag_started() {
+        response.dnd_set_drag_payload(row.path.clone());
+    }
 
     let visuals = ui.visuals();
     let painter = ui.painter();
@@ -749,6 +752,15 @@ pub(crate) fn sidebar_tabs(
             if let Some(id) = id {
                 remote.picked = Some(id.clone());
             }
+        }
+        if let Some(id) = id {
+            if let Some(p) = response.dnd_release_payload::<std::path::PathBuf>() {
+                remote.drop_local(id, &p);
+            }
+        } else if page == Some(SidebarPage::Folders)
+            && let Some(item) = response.dnd_release_payload::<(String, String)>()
+        {
+            remote.drop_remote(&item);
         }
         response.on_hover_text(title);
     }

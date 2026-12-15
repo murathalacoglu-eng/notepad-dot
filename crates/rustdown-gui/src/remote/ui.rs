@@ -1,6 +1,6 @@
 use super::{
-    Account, Action, Encoding, Ordering, Protocol, Remote, RustdownApp, err, join, local_name,
-    safe_name, vault, vault_path,
+    Account, Action, Ordering, Protocol, Remote, RustdownApp, err, join, local_name, safe_name,
+    vault, vault_path,
 };
 use eframe::egui;
 fn field(ui: &mut egui::Ui, label: &str, value: &mut String, secret: bool) {
@@ -132,6 +132,9 @@ impl Remote {
                     );
                     if response.clicked() {
                         v.selected.clone_from(&e.name);
+                    }
+                    if !e.dir && response.drag_started() {
+                        response.dnd_set_drag_payload((id.clone(), path.clone()));
                     }
                     if response.double_clicked()
                         || (response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
@@ -383,7 +386,7 @@ impl Remote {
         let mut save = false;
         let mut movement = None;
         for (i, a) in self.accounts.iter_mut().enumerate() {
-            ui.push_id(&a.id, |ui| {
+            ui.push_id(egui::Id::new(&a.id), |ui| {
                 ui.horizontal_wrapped(|ui| {
                     let mut checked = self.selected.contains(&a.id);
                     if ui.checkbox(&mut checked, "").changed() {
