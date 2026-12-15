@@ -33,7 +33,14 @@ mod preview {
                         let v = det(p - a.pos, c.pos - a.pos) / area;
                         let w = det(b.pos - a.pos, p - a.pos) / area;
                         let u = 1. - v - w;
-                        if u < -0.000001 || v < -0.000001 || w < -0.000001 {
+                        let outside = |d: f32, a: egui::Pos2, b: egui::Pos2| {
+                            d < -1e-6
+                                || (d.abs() <= 1e-6 && (a.y > b.y || (a.y == b.y && a.x > b.x)))
+                        };
+                        if outside(u, b.pos, c.pos)
+                            || outside(v, c.pos, a.pos)
+                            || outside(w, a.pos, b.pos)
+                        {
                             continue;
                         }
                         let uv = a.uv.to_vec2() * u + b.uv.to_vec2() * v + c.uv.to_vec2() * w;
