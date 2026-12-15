@@ -352,6 +352,10 @@ impl RustdownApp {
             if !self.tabs[index].doc.dirty {
                 continue;
             }
+            if self.tabs[index].remote.is_some() {
+                self.remote_save(index);
+                continue;
+            }
             if self.tabs[index].doc.path.is_none() {
                 // Show which document the Save As dialog is for.
                 self.activate_tab(index);

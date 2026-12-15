@@ -303,6 +303,7 @@ impl RustdownApp {
     pub(crate) fn execute(&mut self, cmd: AppCommand, ctx: &egui::Context) {
         if let Some(reader) = self.tab_mut().reader.as_mut() {
             match cmd {
+                AppCommand::Save if self.tabs[self.active].remote.is_some() => {}
                 AppCommand::Find => return reader.search.request(None),
                 AppCommand::FindNext => return reader.search.request(Some(true)),
                 AppCommand::FindPrevious => return reader.search.request(Some(false)),
@@ -316,6 +317,7 @@ impl RustdownApp {
             AppCommand::NewTab => self.new_tab(),
             AppCommand::OpenDialog => self.open_file_dialog(),
             AppCommand::OpenPath(path) => self.open_path(path),
+            AppCommand::Save if self.tab().remote.is_some() => self.remote_save(self.active),
             AppCommand::Save => {
                 if self.tab_mut().save_doc(false) {
                     self.note_saved_file();

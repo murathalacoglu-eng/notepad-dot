@@ -60,6 +60,7 @@ pub(crate) struct Tab {
     pub(crate) id: TabId,
     pub(crate) doc: Document,
     pub(crate) multi: crate::multi::Multi,
+    pub(crate) remote: Option<crate::remote::Origin>,
     pub(crate) reader: Option<crate::large_file::Reader>,
     pub(crate) encoding: crate::encoding::Encoding,
     pub(crate) original_encoding: Option<crate::encoding::Encoding>,
@@ -108,6 +109,7 @@ impl Default for Tab {
             id: next_tab_id(),
             doc: Document::default(),
             multi: crate::multi::Multi::default(),
+            remote: None,
             reader: None,
             encoding: crate::encoding::Encoding::Utf8,
             original_encoding: None,
@@ -169,6 +171,13 @@ impl Tab {
 
     #[must_use]
     pub(crate) fn title(&self) -> Cow<'_, str> {
+        if let Some(o) = &self.remote {
+            return Cow::Owned(format!(
+                "{} · {}",
+                o.path.rsplit('/').next().unwrap_or_default(),
+                o.label
+            ));
+        }
         self.doc.title()
     }
 
@@ -225,7 +234,7 @@ impl Tab {
     }
 
     pub(crate) fn tick_auto_save(&mut self, ctx: &egui::Context, enabled: bool) {
-        if !self.doc.dirty || self.doc.path.is_none() {
+        if self.remote.is_some() || !self.doc.dirty || self.doc.path.is_none() {
             self.auto_save_due_at = None;
             return;
         }
@@ -412,7 +421,7 @@ impl Tab {
     /// Returns `false` when the dialog was cancelled, the write failed, or a
     /// question about the changed file must be answered first.
     pub(crate) fn save_doc(&mut self, save_as: bool) -> bool {
-        if self.reader.is_some() {
+        if self.reader.is_some() || (!save_as && self.remote.is_some()) {
             return false;
         }
         let Some((path, update_doc_path)) = self.save_path_choice(save_as) else {
@@ -460,6 +469,7 @@ impl Tab {
         match write {
             Ok(()) => {
                 if update_doc_path {
+                    self.remote = None;
                     self.doc.path = Some(path.clone());
                     self.doc.image_uri_scheme = default_image_uri_scheme(Some(path.as_path()));
                 }

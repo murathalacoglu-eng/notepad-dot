@@ -84,6 +84,7 @@ mod nav;
 mod preferences;
 mod print;
 mod quick_open;
+mod remote;
 mod scroll_math;
 mod search;
 mod session;
@@ -375,6 +376,7 @@ struct RustdownApp {
 
     /// Explorer folder tree (shown while `show_explorer` is set).
     explorer: explorer::ExplorerState,
+    remote: remote::Remote,
     /// Single-instance inbox and file-association notice (Windows).
     windows: windows_integration::WindowsState,
     /// View → Theme (persisted).
@@ -474,6 +476,7 @@ impl Default for RustdownApp {
             window_close_pending: false,
             last_viewport_title: String::new(),
             explorer: explorer::ExplorerState::default(),
+            remote: remote::Remote::default(),
             windows: windows_integration::WindowsState::default(),
             theme: ui_style::ThemeChoice::default(),
             language: i18n::Language::default(),
@@ -678,6 +681,7 @@ impl eframe::App for RustdownApp {
         self.sync_font_atlas(ctx);
         self.sync_zoom(ctx);
         self.sync_theme_caches(ctx);
+        self.remote_frame(ctx);
         self.handle_close_request(ctx);
         self.windows_integration_frame(ctx);
         self.tick_disk_sync(ctx);
@@ -700,6 +704,7 @@ impl eframe::App for RustdownApp {
             self.show_menu_bar(ctx);
             self.show_status_bar(ctx);
         }
+        self.remote_status(ctx);
         if self.search.visible && self.tab().reader.is_none() {
             self.show_search_bar(ctx);
         }
@@ -710,6 +715,7 @@ impl eframe::App for RustdownApp {
         self.show_terminal(ctx);
         self.show_content_panels(ctx);
 
+        self.remote_dialogs(ctx);
         self.show_goto_dialog(ctx);
         self.show_close_prompt(ctx);
         self.show_disk_change_dialog(ctx);

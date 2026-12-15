@@ -68,6 +68,9 @@ fn write_session(dir: &Path, tabs: &[Tab], active: usize) -> std::io::Result<()>
     let mut session = SessionFile::default();
     let mut kept = HashSet::new();
     for (index, tab) in tabs.iter().enumerate() {
+        if tab.remote.is_some() {
+            continue;
+        }
         let doc = &tab.doc;
         // Nothing to bring back from an empty Untitled tab.
         if doc.path.is_none() && doc.text.is_empty() {

@@ -116,7 +116,7 @@ fn no_folder(ui: &mut egui::Ui, font: &FontId, out: &mut Vec<ExplorerCommand>) {
     });
 }
 
-fn pin_button(ui: &mut egui::Ui, pinned: bool, out: &mut Vec<ExplorerCommand>) {
+pub(crate) fn pin_button(ui: &mut egui::Ui, pinned: bool, out: &mut Vec<ExplorerCommand>) {
     let hint = if pinned {
         tr!("Unpin panel", "Sabitlemeyi kaldır")
     } else {
@@ -665,15 +665,23 @@ pub(crate) fn sidebar_tabs(
     active: Option<SidebarPage>,
     tabs: impl Iterator<Item = SidebarPage>,
     count: usize,
+    remote: &mut crate::remote::Remote,
+    labels: &[(String, String)],
 ) -> Option<SidebarPage> {
     let mut clicked = None;
     let font = tree_font(ui);
     let count = count as f32;
     let height = ((6.0_f32.mul_add(1.0 - count, ui.available_height())) / count).max(27.0);
     ui.spacing_mut().item_spacing.y = 6.0;
-    for page in tabs {
-        let title = page.title();
-        let selected = active == Some(page);
+    for (page, title, id) in tabs
+        .map(|p| (Some(p), p.title(), None))
+        .chain(labels.iter().map(|(id, n)| (None, n.as_str(), Some(id))))
+    {
+        let selected = if let Some(id) = id {
+            remote.active.as_ref() == Some(id)
+        } else {
+            remote.active.is_none() && active == page
+        };
         let color = if selected {
             ui.visuals().strong_text_color()
         } else {
@@ -710,9 +718,19 @@ pub(crate) fn sidebar_tabs(
         );
         let center = Pos2::new(rect.center().x + 1.0, rect.top() + 13.0);
         match page {
-            SidebarPage::Folders => paint_folder(painter, center),
-            SidebarPage::Drafts => paint_file(painter, center, false, accent),
-            SidebarPage::Recent => {
+            None => {
+                for d in [-3.5, 3.5] {
+                    painter.rect_stroke(
+                        Rect::from_center_size(center + vec2(0.0, d), vec2(14.0, 5.0)),
+                        1.0,
+                        Stroke::new(1.4, accent),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+            }
+            Some(SidebarPage::Folders) => paint_folder(painter, center),
+            Some(SidebarPage::Drafts) => paint_file(painter, center, false, accent),
+            Some(SidebarPage::Recent) => {
                 let stroke = Stroke::new(1.5, accent);
                 painter.circle_stroke(center, 6.5, stroke);
                 painter.line_segment([center - vec2(0.0, 4.0), center], stroke);
@@ -727,7 +745,10 @@ pub(crate) fn sidebar_tabs(
             );
         }
         if response.clicked() {
-            clicked = Some(page);
+            clicked = page;
+            if let Some(id) = id {
+                remote.picked = Some(id.clone());
+            }
         }
         response.on_hover_text(title);
     }

@@ -483,7 +483,16 @@ impl RustdownApp {
             slide_in(ui);
             self.view_menu(ui);
         });
-        for title in [&file.response, &edit.response, &view.response] {
+        let ftp = ui.menu_button("FTP/SFTP", |ui| {
+            slide_in(ui);
+            self.remote_menu(ui);
+        });
+        for title in [
+            &file.response,
+            &edit.response,
+            &view.response,
+            &ftp.response,
+        ] {
             register_bar_menu(title, true);
         }
     }
@@ -1265,7 +1274,7 @@ mod tests {
         let mut ui = Harness::new();
         let mut app = RustdownApp::default();
         let output = ui.settle(&mut app);
-        for label in ["Dosya", "Düzenle", "Görünüm"] {
+        for label in ["Dosya", "Düzenle", "Görünüm", "FTP/SFTP"] {
             assert!(find_text(&output, label).is_some(), "{label}");
         }
         for label in ["Format", "Help"] {

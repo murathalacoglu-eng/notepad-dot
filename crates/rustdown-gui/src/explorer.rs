@@ -196,7 +196,7 @@ fn list_drafts(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
 }
 
 impl ExplorerState {
-    const fn expand_panel(&mut self) {
+    pub(crate) const fn expand_panel(&mut self) {
         self.collapsed = false;
         self.hide_at = None;
     }
@@ -545,7 +545,8 @@ impl RustdownApp {
         let tabs = SidebarPage::ALL
             .into_iter()
             .filter(|p| !self.explorer.hidden_tabs.contains(p));
-        let count = tabs.clone().count();
+        let labels = self.remote.labels();
+        let count = tabs.clone().count() + labels.len();
         if count == 0 {
             return;
         }
@@ -553,14 +554,39 @@ impl RustdownApp {
             .resizable(false)
             .exact_width(30.0)
             .frame(explorer_ui::panel_frame(&ctx.style()))
-            .show(ctx, |ui| explorer_ui::sidebar_tabs(ui, active, tabs, count));
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical()
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                    .show(ui, |ui| {
+                        explorer_ui::sidebar_tabs(
+                            ui,
+                            active,
+                            tabs,
+                            count,
+                            &mut self.remote,
+                            &labels,
+                        )
+                    })
+                    .inner
+            });
+        if let Some(id) = self.remote.picked.take() {
+            if self.explorer.collapsed {
+                self.remote.active = None;
+            }
+            self.remote.open_panel(id);
+            self.show_explorer = self.remote.active.is_some();
+            self.explorer.expand_panel();
+        }
         if let Some(page) = rail.inner {
+            if self.remote.active.take().is_some() {
+                self.show_explorer = false;
+            }
             self.select_sidebar_page(page);
         }
         if !self.show_explorer || self.explorer.collapsed {
             return;
         }
-        if self.explorer.page == SidebarPage::Folders {
+        if self.remote.active.is_none() && self.explorer.page == SidebarPage::Folders {
             self.sync_explorer_with_active_tab();
         } else if self.explorer.page == SidebarPage::Drafts {
             self.explorer.drafts.poll(ctx);
@@ -571,17 +597,27 @@ impl RustdownApp {
             .default_width(PANEL_DEFAULT_WIDTH)
             .width_range(PANEL_MIN_WIDTH..=PANEL_MAX_WIDTH)
             .frame(explorer_ui::panel_frame(&ctx.style()))
-            .show(ctx, |ui| match self.explorer.page {
-                SidebarPage::Folders => {
-                    explorer_ui::panel_contents(ui, &mut self.explorer, &mut commands);
+            .show(ctx, |ui| {
+                if self.remote.active.is_some() {
+                    ui.horizontal(|ui| {
+                        explorer_ui::pin_button(ui, self.explorer.pinned, &mut commands);
+                        self.remote.panel_header(ui);
+                    });
+                    self.remote.panel(ui);
+                    return;
                 }
-                SidebarPage::Recent | SidebarPage::Drafts => explorer_ui::file_list_panel(
-                    ui,
-                    &mut self.explorer,
-                    &self.recent_files,
-                    self.tabs[self.active].doc.path.as_deref(),
-                    &mut commands,
-                ),
+                match self.explorer.page {
+                    SidebarPage::Folders => {
+                        explorer_ui::panel_contents(ui, &mut self.explorer, &mut commands);
+                    }
+                    SidebarPage::Recent | SidebarPage::Drafts => explorer_ui::file_list_panel(
+                        ui,
+                        &mut self.explorer,
+                        &self.recent_files,
+                        self.tabs[self.active].doc.path.as_deref(),
+                        &mut commands,
+                    ),
+                }
             });
         let (now, interacting) = ctx.input(|i| {
             (

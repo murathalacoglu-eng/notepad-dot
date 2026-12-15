@@ -1,0 +1,324 @@
+//! All network operations run on a worker, never on the egui thread.
+use super::{Account, Protocol, Result, err, safe_name};
+use base64::{Engine as _, engine::general_purpose::STANDARD_NO_PAD};
+use sha2::{Digest as _, Sha256};
+use std::{
+    fs,
+    io::{Read, Write},
+    net::{TcpStream, ToSocketAddrs as _},
+    path::Path,
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+    time::Duration,
+};
+use suppaftp::{NativeTlsConnector, NativeTlsFtpStream as Ftp, native_tls::TlsConnector};
+pub(super) type Hash = [u8; 32];
+#[derive(Default)]
+pub(super) struct Progress {
+    pub bytes: AtomicU64,
+    pub cancel: AtomicBool,
+    pub paused: AtomicBool,
+}
+impl Progress {
+    fn check(&self) -> Result<()> {
+        while self.paused.load(Ordering::Relaxed) && !self.cancel.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if self.cancel.load(Ordering::Relaxed) {
+            return Err(tr!("Cancelled", "İptal edildi").to_owned());
+        }
+        Ok(())
+    }
+    fn copy(&self, mut src: impl Read, mut dst: impl Write) -> Result<Hash> {
+        let mut hash = Sha256::new();
+        let mut buf = vec![0; 65536];
+        loop {
+            self.check()?;
+            let n = src.read(&mut buf).map_err(err)?;
+            if n == 0 {
+                break;
+            }
+            dst.write_all(&buf[..n]).map_err(err)?;
+            hash.update(&buf[..n]);
+            self.bytes.fetch_add(n as u64, Ordering::Relaxed);
+        }
+        dst.flush().map_err(err)?;
+        Ok(hash.finalize().into())
+    }
+}
+#[derive(Clone)]
+pub(super) struct Entry {
+    pub name: String,
+    pub dir: bool,
+    pub size: u64,
+}
+pub(super) enum Server {
+    Ssh(ssh2::Sftp),
+    Ftp(Box<Ftp>),
+}
+pub(super) enum Connection {
+    Ready(Server),
+    Verify(String),
+}
+fn socket(addr: std::net::SocketAddr, timeout: Duration) -> std::io::Result<TcpStream> {
+    let stream = TcpStream::connect_timeout(&addr, timeout)?;
+    stream.set_read_timeout(Some(timeout))?;
+    stream.set_write_timeout(Some(timeout))?;
+    Ok(stream)
+}
+pub(super) fn connect(a: &Account) -> Result<Connection> {
+    a.validate()?;
+    let timeout = Duration::from_secs(u64::from(a.timeout.clamp(3, 120)));
+    let stream = (a.host.as_str(), a.port)
+        .to_socket_addrs()
+        .map_err(err)?
+        .find_map(|addr| socket(addr, timeout).ok())
+        .ok_or_else(|| tr!("Connection failed", "Bağlantı kurulamadı").to_owned())?;
+    if a.protocol == Protocol::Sftp {
+        let mut session = ssh2::Session::new().map_err(err)?;
+        session.set_timeout(u32::from(a.timeout.clamp(3, 120)) * 1000);
+        session.set_tcp_stream(stream);
+        session.handshake().map_err(err)?;
+        let (key, _) = session
+            .host_key()
+            .ok_or_else(|| "SSH host key".to_owned())?;
+        let pin = format!("SHA256:{}", STANDARD_NO_PAD.encode(Sha256::digest(key)));
+        if a.pinned.is_empty() {
+            return Ok(Connection::Verify(pin));
+        }
+        if a.pinned != pin {
+            return Err(tr!("SSH host key changed", "SSH sunucu anahtarı değişti").to_owned());
+        }
+        if a.key.is_empty() {
+            session.userauth_password(&a.user, &a.secret)
+        } else {
+            session.userauth_pubkey_file(
+                &a.user,
+                None,
+                Path::new(&a.key),
+                (!a.secret.is_empty()).then_some(a.secret.as_str()),
+            )
+        }
+        .map_err(|_| tr!("Authentication failed", "Kimlik doğrulanamadı").to_owned())?;
+        return Ok(Connection::Ready(Server::Ssh(session.sftp().map_err(err)?)));
+    }
+    let peer = stream.peer_addr().map_err(err)?.ip();
+    let mut ftp = Ftp::connect_with_stream(stream).map_err(err)?;
+    if a.protocol == Protocol::Ftps {
+        let tls = NativeTlsConnector::from(TlsConnector::new().map_err(err)?);
+        ftp = ftp.into_secure(tls, &a.host).map_err(err)?;
+    }
+    ftp = ftp.passive_stream_builder(move |mut addr| {
+        addr.set_ip(peer);
+        socket(addr, timeout).map_err(suppaftp::FtpError::ConnectionError)
+    });
+    ftp.login(&a.user, &a.secret)
+        .map_err(|_| tr!("Authentication failed", "Kimlik doğrulanamadı").to_owned())?;
+    ftp.transfer_type(suppaftp::types::FileType::Binary)
+        .map_err(err)?;
+    Ok(Connection::Ready(Server::Ftp(Box::new(ftp))))
+}
+impl Server {
+    pub fn list(&mut self, path: &str) -> Result<Vec<Entry>> {
+        let mut items = Vec::new();
+        match self {
+            Self::Ssh(s) => {
+                for (p, stat) in s.readdir(Path::new(path)).map_err(err)? {
+                    if !stat.is_dir() && !stat.is_file() {
+                        continue;
+                    }
+                    if let Some(name) = p
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .filter(|n| safe_name(n))
+                    {
+                        items.push(Entry {
+                            name: name.to_owned(),
+                            dir: stat.is_dir(),
+                            size: stat.size.unwrap_or(0),
+                        });
+                    }
+                }
+            }
+            Self::Ftp(f) => {
+                let lines = f
+                    .mlsd(Some(path))
+                    .or_else(|_| f.list(Some(path)))
+                    .map_err(err)?;
+                for line in lines {
+                    if line.starts_with("total ")
+                        || line.to_ascii_lowercase().contains("type=cdir;")
+                        || line.to_ascii_lowercase().contains("type=pdir;")
+                    {
+                        continue;
+                    }
+                    let item = suppaftp::list::File::try_from(line).map_err(|_| {
+                        tr!(
+                            "Unsupported directory listing",
+                            "Desteklenmeyen dizin listesi"
+                        )
+                        .to_owned()
+                    })?;
+                    if !item.is_symlink() && safe_name(item.name()) {
+                        items.push(Entry {
+                            name: item.name().to_string(),
+                            dir: item.is_directory(),
+                            size: item.size() as u64,
+                        });
+                    }
+                }
+            }
+        }
+        items.sort_by(|a, b| b.dir.cmp(&a.dir).then_with(|| a.name.cmp(&b.name)));
+        Ok(items)
+    }
+    pub fn download(&mut self, path: &str, dst: impl Write, progress: &Progress) -> Result<Hash> {
+        match self {
+            Self::Ssh(s) => progress.copy(s.open(Path::new(path)).map_err(err)?, dst),
+            Self::Ftp(f) => {
+                let mut stream = f.retr_as_stream(path).map_err(err)?;
+                let hash = progress.copy(&mut stream, dst)?;
+                f.finalize_retr_stream(stream).map_err(err)?;
+                Ok(hash)
+            }
+        }
+    }
+    pub fn mkdir(&mut self, p: &str) -> Result<()> {
+        match self {
+            Self::Ssh(s) => s.mkdir(Path::new(p), 0o755).map_err(err),
+            Self::Ftp(f) => f.mkdir(p).map_err(err),
+        }
+    }
+    pub fn remove(&mut self, p: &str, dir: bool) -> Result<()> {
+        match self {
+            Self::Ssh(s) => if dir {
+                s.rmdir(Path::new(p))
+            } else {
+                s.unlink(Path::new(p))
+            }
+            .map_err(err),
+            Self::Ftp(f) => if dir { f.rmdir(p) } else { f.rm(p) }.map_err(err),
+        }
+    }
+    pub fn rename(&mut self, p: &str, to: &str, overwrite: bool) -> Result<()> {
+        match self {
+            Self::Ssh(s) => s
+                .rename(
+                    Path::new(p),
+                    Path::new(to),
+                    Some(if overwrite {
+                        ssh2::RenameFlags::OVERWRITE | ssh2::RenameFlags::ATOMIC
+                    } else {
+                        ssh2::RenameFlags::empty()
+                    }),
+                )
+                .map_err(err),
+            Self::Ftp(f) => f.rename(p, to).map_err(err),
+        }
+    }
+    fn put(&mut self, path: &str, src: impl Read, progress: &Progress) -> Result<Hash> {
+        match self {
+            Self::Ssh(s) => {
+                let mut file = s
+                    .open_mode(
+                        Path::new(path),
+                        ssh2::OpenFlags::WRITE
+                            | ssh2::OpenFlags::CREATE
+                            | ssh2::OpenFlags::EXCLUSIVE,
+                        0o600,
+                        ssh2::OpenType::File,
+                    )
+                    .map_err(err)?;
+                let hash = progress.copy(src, &mut file)?;
+                file.close().map_err(err)?;
+                Ok(hash)
+            }
+            Self::Ftp(f) => {
+                let mut stream = f.put_with_stream(path).map_err(err)?;
+                let hash = progress.copy(src, &mut stream)?;
+                f.finalize_put_stream(stream).map_err(err)?;
+                Ok(hash)
+            }
+        }
+    }
+    pub fn publish(
+        &mut self,
+        path: &str,
+        src: impl Read,
+        expected: Option<Hash>,
+        progress: &Progress,
+    ) -> Result<Hash> {
+        let (parent, name) = path.rsplit_once('/').ok_or_else(|| "path".to_owned())?;
+        let temp = format!("{parent}/.notepaddot-{}.tmp", super::vault::unique());
+        let result = (|| {
+            let hash = self.put(&temp, src, progress)?;
+            if self.download(&temp, std::io::sink(), progress)? != hash {
+                return Err("SHA-256".to_owned());
+            }
+            let conflict = || {
+                tr!(
+                    "Remote file changed or exists",
+                    "Uzak dosya değişti veya mevcut"
+                )
+                .to_owned()
+            };
+            if let Some(base) = expected {
+                if self.download(path, std::io::sink(), progress)? != base {
+                    return Err(conflict());
+                }
+                if let Self::Ssh(s) = self {
+                    let stat = s.lstat(Path::new(path)).map_err(err)?;
+                    if !stat.is_file() {
+                        return Err(conflict());
+                    }
+                    if let Some(mode) = stat.perm {
+                        s.setstat(
+                            Path::new(&temp),
+                            ssh2::FileStat {
+                                size: None,
+                                uid: None,
+                                gid: None,
+                                perm: Some(mode & 0o777),
+                                atime: None,
+                                mtime: None,
+                            },
+                        )
+                        .map_err(err)?;
+                    }
+                }
+            } else if self
+                .list(if parent.is_empty() { "/" } else { parent })?
+                .iter()
+                .any(|e| e.name == name)
+            {
+                return Err(conflict());
+            }
+            progress.check()?;
+            self.rename(&temp, path, expected.is_some())?;
+            Ok(hash)
+        })();
+        if result.is_err() {
+            let _ = self.remove(&temp, false);
+        }
+        result
+    }
+    pub fn upload_path(&mut self, path: &str, local: &Path, progress: &Progress) -> Result<()> {
+        progress.check()?;
+        let meta = fs::symlink_metadata(local).map_err(err)?;
+        if meta.is_symlink() {
+            return Err(tr!("Link skipped", "Bağlantı atlandı").to_owned());
+        }
+        if meta.is_dir() {
+            self.mkdir(path)?;
+            for entry in fs::read_dir(local).map_err(err)? {
+                let child = entry.map_err(err)?.path();
+                let name = super::local_name(&child)?;
+                if !super::sensitive(name) {
+                    self.upload_path(&super::join(path, name), &child, progress)?;
+                }
+            }
+        } else if meta.is_file() {
+            self.publish(path, fs::File::open(local).map_err(err)?, None, progress)?;
+        }
+        Ok(())
+    }
+}

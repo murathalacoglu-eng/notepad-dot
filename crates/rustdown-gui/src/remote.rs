@@ -1,0 +1,544 @@
+//! Remote documents belong to their opening account, not the current sidebar.
+mod server;
+mod ui;
+mod vault;
+use crate::{RustdownApp, encoding::Encoding, tab::Tab};
+use eframe::egui;
+use serde::{Deserialize, Serialize};
+use server::{Connection, Entry, Hash, Progress};
+use std::{
+    collections::{HashMap, VecDeque},
+    fs,
+    path::{Path, PathBuf},
+    sync::{Arc, atomic::Ordering, mpsc},
+    time::{Duration, Instant},
+};
+type Result<T> = std::result::Result<T, String>;
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+fn safe_name(n: &str) -> bool {
+    !n.is_empty()
+        && !matches!(n, "." | "..")
+        && !n.contains(['/', '\\', ':', '\0', '\r', '\n'])
+        && !n.chars().any(char::is_control)
+}
+fn valid_path(p: &str) -> bool {
+    p.starts_with('/') && p.split('/').filter(|s| !s.is_empty()).all(safe_name)
+}
+fn local_name(p: &Path) -> Result<&str> {
+    p.file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| safe_name(n))
+        .ok_or_else(|| "Invalid name".to_owned())
+}
+fn sensitive(n: &str) -> bool {
+    let n = n.to_ascii_lowercase();
+    n.starts_with(".env")
+        || matches!(n.as_str(), ".git" | ".ssh" | "id_rsa" | "id_ed25519")
+        || [".pem", ".key", ".ppk", ".pfx", ".npvault"]
+            .iter()
+            .any(|s| n.ends_with(s))
+}
+fn join(p: &str, n: &str) -> String {
+    format!("{}/{n}", p.trim_end_matches('/'))
+}
+fn vault_path() -> Result<PathBuf> {
+    crate::preferences::config_file_path()
+        .map(|p| p.with_file_name("accounts.npvault"))
+        .ok_or_else(|| "Data folder".to_owned())
+}
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+enum Protocol {
+    #[default]
+    Sftp,
+    Ftps,
+    Ftp,
+}
+impl Protocol {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Sftp => "SFTP",
+            Self::Ftps => "FTPS",
+            Self::Ftp => "FTP",
+        }
+    }
+}
+#[derive(Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+struct Account {
+    id: String,
+    name: String,
+    host: String,
+    user: String,
+    secret: String,
+    remember: bool,
+    key: String,
+    pinned: String,
+    port: u16,
+    protocol: Protocol,
+    root: String,
+    visible: bool,
+    readonly: bool,
+    live: bool,
+    timeout: u16,
+    local: String,
+    codec: String,
+}
+impl Account {
+    fn new() -> Self {
+        Self {
+            id: vault::unique(),
+            port: 22,
+            timeout: 20,
+            visible: true,
+            root: "/".into(),
+            ..Self::default()
+        }
+    }
+    fn validate(&self) -> Result<()> {
+        if self.name.trim().is_empty()
+            || self.host.trim().is_empty()
+            || self.user.is_empty()
+            || self.port == 0
+            || !valid_path(&self.root)
+            || self.host.contains(['@', '/', '\\'])
+            || [&self.name, &self.user, &self.host, &self.secret]
+                .iter()
+                .any(|s| s.contains(['\0', '\r', '\n']))
+        {
+            return Err(tr!(
+                "Check connection settings",
+                "Bağlantı ayarlarını kontrol edin"
+            )
+            .to_owned());
+        }
+        Ok(())
+    }
+    fn endpoint(&self) -> (&str, &str, u16, Protocol) {
+        (&self.host, &self.user, self.port, self.protocol)
+    }
+}
+pub(crate) struct Origin {
+    pub(crate) account: String,
+    pub(crate) label: String,
+    pub(crate) path: String,
+    hash: Hash,
+    _folder: tempfile::TempDir,
+}
+#[derive(Clone)]
+enum Action {
+    List,
+    Open,
+    Download(PathBuf),
+    Upload(PathBuf),
+    Save(u64, Arc<String>, Encoding, Hash),
+    Large(u64, PathBuf, Hash),
+    Mkdir,
+    Delete(bool),
+    Rename(String),
+    New,
+}
+impl Action {
+    const fn writes(&self) -> bool {
+        !matches!(self, Self::List | Self::Open | Self::Download(_))
+    }
+    const fn tab(&self) -> Option<u64> {
+        match self {
+            Self::Save(id, ..) | Self::Large(id, ..) => Some(*id),
+            _ => None,
+        }
+    }
+}
+#[derive(Clone)]
+struct Job {
+    account: String,
+    path: String,
+    action: Action,
+}
+enum Outcome {
+    Listed(Vec<Entry>),
+    Loaded(PathBuf, tempfile::TempDir, Hash),
+    Written(Hash),
+    Trust(String),
+    Done,
+}
+struct Running {
+    job: Job,
+    rx: mpsc::Receiver<Result<Outcome>>,
+    progress: Arc<Progress>,
+    start: Instant,
+}
+#[derive(Default)]
+struct View {
+    dir: String,
+    rows: Vec<Entry>,
+    filter: String,
+    hidden: bool,
+    selected: String,
+}
+#[derive(Default)]
+pub(crate) struct Remote {
+    accounts: Vec<Account>,
+    pass: String,
+    loaded: bool,
+    manager: bool,
+    draft: Option<Account>,
+    export_pass: String,
+    include: bool,
+    imports: Vec<Account>,
+    selected: Vec<String>,
+    pub(crate) active: Option<String>,
+    views: HashMap<String, View>,
+    queue: VecDeque<Job>,
+    running: Option<Running>,
+    confirm: Option<Job>,
+    trust: Option<(Job, String)>,
+    failed: Option<Job>,
+    message: String,
+    drop_target: Option<(egui::Rect, String, String)>,
+    pub(crate) picked: Option<String>,
+    new_name: String,
+    rename: Option<(String, String)>,
+    remove: Option<String>,
+    login: Option<Job>,
+    sessions: HashMap<String, String>,
+}
+impl Remote {
+    fn get(&self, id: &str) -> Option<&Account> {
+        self.accounts.iter().find(|a| a.id == id)
+    }
+    fn save(&mut self) -> bool {
+        match vault_path().and_then(|p| vault::save(&p, &self.accounts, &self.pass, true, false)) {
+            Ok(()) => {
+                self.loaded = true;
+                true
+            }
+            Err(e) => {
+                self.message = e;
+                false
+            }
+        }
+    }
+    fn busy(&self, id: &str) -> bool {
+        self.running.as_ref().is_some_and(|r| r.job.account == id)
+            || self
+                .queue
+                .iter()
+                .chain(&self.confirm)
+                .chain(&self.login)
+                .any(|j| j.account == id)
+            || self.trust.as_ref().is_some_and(|(j, _)| j.account == id)
+    }
+    fn enqueue(&mut self, id: &str, path: String, action: Action) {
+        if !valid_path(&path) || self.queue.len() >= 1000 {
+            self.message = tr!(
+                "Invalid path or full queue",
+                "Geçersiz yol veya kuyruk dolu"
+            )
+            .into();
+            return;
+        }
+        if action.writes() && self.get(id).is_none_or(|a| a.readonly) {
+            self.message = tr!("Read only", "Salt okunur").into();
+            return;
+        }
+        if let Some(tab) = action.tab()
+            && (self.queue.iter().any(|j| j.action.tab() == Some(tab))
+                || self
+                    .running
+                    .as_ref()
+                    .is_some_and(|r| r.job.action.tab() == Some(tab)))
+        {
+            self.message = tr!("Transfer in progress", "Aktarım sürüyor").into();
+            return;
+        }
+        self.queue.push_back(Job {
+            account: id.to_string(),
+            path,
+            action,
+        });
+    }
+    fn browse(&mut self, id: &str, path: String) {
+        self.enqueue(id, path, Action::List);
+    }
+    pub(crate) fn labels(&self) -> Vec<(String, String)> {
+        self.accounts
+            .iter()
+            .filter(|a| a.visible)
+            .map(|a| (a.id.clone(), a.name.clone()))
+            .collect()
+    }
+    pub(crate) fn open_panel(&mut self, id: String) {
+        if self.active.as_ref() == Some(&id) {
+            self.active = None;
+            return;
+        }
+        if !self.views.contains_key(&id)
+            && let Some(a) = self.get(&id)
+        {
+            self.browse(&id, a.root.clone());
+        }
+        self.active = Some(id);
+    }
+    fn next(&mut self, ctx: &egui::Context) {
+        if self.running.is_some()
+            || self.confirm.is_some()
+            || self.trust.is_some()
+            || self.login.is_some()
+        {
+            return;
+        }
+        if let Some(j) = self.queue.pop_front() {
+            if j.action.writes() {
+                self.confirm = Some(j);
+            } else {
+                self.start(ctx, j);
+            }
+        }
+    }
+    fn start(&mut self, ctx: &egui::Context, j: Job) {
+        let Some(a) = self.get(&j.account).cloned() else {
+            return;
+        };
+        if j.action.writes() && a.readonly {
+            return;
+        }
+        if a.secret.is_empty() && a.key.is_empty() {
+            self.login = Some(j);
+            return;
+        }
+        if a.protocol == Protocol::Ftp && !self.sessions.contains_key(&a.id) {
+            self.login = Some(j);
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let progress = Arc::new(Progress::default());
+        self.running = Some(Running {
+            job: j.clone(),
+            rx,
+            progress: progress.clone(),
+            start: Instant::now(),
+        });
+        let repaint = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(execute(&a, &j, &progress));
+            repaint.request_repaint();
+        });
+    }
+    pub(crate) fn dropped(&mut self, ctx: &egui::Context) -> bool {
+        let Some((rect, id, path)) = self.drop_target.clone() else {
+            return false;
+        };
+        let Some(files) = ctx.input(|i| {
+            (!i.raw.dropped_files.is_empty()
+                && i.pointer
+                    .hover_pos()
+                    .or_else(|| i.pointer.latest_pos())
+                    .is_some_and(|p| rect.contains(p)))
+            .then(|| i.raw.dropped_files.clone())
+        }) else {
+            return false;
+        };
+        for file in files {
+            if let Some(p) = file.path
+                && let Ok(n) = local_name(&p)
+            {
+                self.enqueue(&id, join(&path, n), Action::Upload(p));
+            }
+        }
+        true
+    }
+}
+fn execute(a: &Account, j: &Job, progress: &Progress) -> Result<Outcome> {
+    let mut s = match server::connect(a)? {
+        Connection::Verify(pin) => return Ok(Outcome::Trust(pin)),
+        Connection::Ready(server) => server,
+    };
+    let p = &j.path;
+    match &j.action {
+        Action::List => return s.list(p).map(Outcome::Listed),
+        Action::Open => {
+            let folder = tempfile::Builder::new()
+                .prefix("notepaddot-remote-")
+                .tempdir()
+                .map_err(err)?;
+            let ext = Path::new(p)
+                .extension()
+                .and_then(|e| e.to_str())
+                .filter(|e| e.len() < 15 && e.chars().all(|c| c.is_ascii_alphanumeric()))
+                .unwrap_or("txt");
+            let path = folder.path().join(format!("document.{ext}"));
+            let hash = s.download(p, fs::File::create(&path).map_err(err)?, progress)?;
+            crate::explorer_fs::check_text_file(&path)?;
+            return Ok(Outcome::Loaded(path, folder, hash));
+        }
+        Action::Download(local) => {
+            let mut t =
+                tempfile::NamedTempFile::new_in(local.parent().ok_or_else(|| "path".to_owned())?)
+                    .map_err(err)?;
+            s.download(p, t.as_file_mut(), progress)?;
+            t.persist_noclobber(local).map_err(err)?;
+        }
+        Action::Upload(local) => s.upload_path(p, local, progress)?,
+        Action::Save(_, text, enc, hash) => {
+            let bytes = enc.checked(text).map_err(err)?;
+            return s
+                .publish(
+                    p,
+                    std::io::Read::chain(enc.bom(), bytes.as_ref()),
+                    Some(*hash),
+                    progress,
+                )
+                .map(Outcome::Written);
+        }
+        Action::Large(_, path, hash) => {
+            return s
+                .publish(p, fs::File::open(path).map_err(err)?, Some(*hash), progress)
+                .map(Outcome::Written);
+        }
+        Action::Mkdir => s.mkdir(p)?,
+        Action::Delete(dir) => s.remove(p, *dir)?,
+        Action::Rename(new) => s.rename(p, new, false)?,
+        Action::New => {
+            s.publish(p, std::io::empty(), None, progress)?;
+        }
+    }
+    Ok(Outcome::Done)
+}
+impl RustdownApp {
+    pub(crate) fn remote_save(&mut self, index: usize) {
+        let tab = &self.tabs[index];
+        let Some(o) = &tab.remote else {
+            return;
+        };
+        let action = if tab.reader.is_some() {
+            let Some(p) = tab.doc.path.clone() else {
+                return;
+            };
+            Action::Large(tab.id, p, o.hash)
+        } else {
+            Action::Save(tab.id, tab.doc.text.clone(), tab.encoding, o.hash)
+        };
+        self.remote.enqueue(&o.account, o.path.clone(), action);
+    }
+    pub(crate) fn remote_frame(&mut self, ctx: &egui::Context) {
+        if !self.remote.loaded && !self.remote.manager {
+            self.remote.loaded = true;
+            if let Ok(path) = vault_path()
+                && path.exists()
+            {
+                match vault::read(&path, "", false) {
+                    Ok(accounts) => self.remote.accounts = accounts,
+                    Err(e) => {
+                        self.remote.loaded = false;
+                        self.remote.manager = true;
+                        self.remote.message = e;
+                    }
+                }
+            }
+        }
+        if let Some(r) = self.remote.running.take() {
+            match r.rx.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => {
+                    self.remote.running = Some(r);
+                    ctx.request_repaint_after(Duration::from_millis(150));
+                }
+                other => {
+                    let j = r.job;
+                    let id = &j.account;
+                    let path = &j.path;
+                    let Some(a) = self.remote.get(id).cloned() else {
+                        return;
+                    };
+                    self.remote.message = format!("✓ {} · {}", a.name, path);
+                    match other.unwrap_or_else(|_| {
+                        Err(tr!("Connection failed", "Bağlantı kurulamadı").to_owned())
+                    }) {
+                        Err(e) => {
+                            self.remote.message = format!("{} · {path} · {e}", a.name);
+                            self.remote.failed = Some(j);
+                        }
+                        Ok(Outcome::Trust(pin)) => self.remote.trust = Some((j, pin)),
+                        Ok(Outcome::Listed(rows)) => {
+                            let v = self.remote.views.entry(id.clone()).or_default();
+                            v.dir = path.clone();
+                            v.rows = rows;
+                            v.selected.clear();
+                        }
+                        Ok(Outcome::Loaded(local, folder, hash)) => {
+                            if let Some(idx) = self.tabs.iter().position(|t| {
+                                t.remote
+                                    .as_ref()
+                                    .is_some_and(|o| o.account == *id && o.path == *path)
+                            }) {
+                                self.activate_tab(idx);
+                            } else {
+                                match Tab::from_path(local.clone()) {
+                                    Ok(mut tab) => {
+                                        if tab.reader.is_none()
+                                            && let Some(enc) = Encoding::named(&a.codec)
+                                            && tab.encoding.bom().is_empty()
+                                            && !tab.encoding.is_utf8()
+                                            && let Ok((text, rev, _)) =
+                                                crate::disk::io::read_as(&local, 0, Some(enc))
+                                        {
+                                            tab.load_document(local, text, Some(rev));
+                                            tab.encoding = enc;
+                                            tab.original_encoding = Some(enc);
+                                        }
+                                        tab.remote = Some(Origin {
+                                            account: id.clone(),
+                                            label: a.name.clone(),
+                                            path: path.clone(),
+                                            hash,
+                                            _folder: folder,
+                                        });
+                                        tab.mode = crate::Mode::Raw;
+                                        self.add_tab(tab);
+                                    }
+                                    Err(e) => self.remote.message = err(e),
+                                }
+                            }
+                        }
+                        Ok(Outcome::Written(hash)) => {
+                            if let Some(index) = j.action.tab().and_then(|n| self.tab_index(n)) {
+                                let t = &mut self.tabs[index];
+                                if let Some(o) = &mut t.remote {
+                                    o.hash = hash;
+                                    if let Action::Save(_, text, encoding, _) = j.action {
+                                        t.doc.base_text = text;
+                                        t.doc.dirty =
+                                            t.doc.text != t.doc.base_text || encoding != t.encoding;
+                                        if let Some(local) = &t.doc.path
+                                            && crate::disk::io::atomic_write_text(
+                                                local,
+                                                &t.doc.base_text,
+                                                encoding,
+                                            )
+                                            .is_ok()
+                                        {
+                                            t.doc.disk_rev =
+                                                crate::disk::io::disk_revision(local).ok();
+                                            t.original_encoding = Some(encoding);
+                                        }
+                                    } else {
+                                        t.doc.dirty = false;
+                                    }
+                                }
+                            }
+                        }
+                        Ok(Outcome::Done) => {
+                            if j.action.writes()
+                                && let Some(v) = self.remote.views.get(id)
+                            {
+                                self.remote.browse(id, v.dir.clone());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        self.remote.next(ctx);
+    }
+}

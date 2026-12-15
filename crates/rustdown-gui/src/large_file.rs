@@ -33,6 +33,7 @@ struct Chunk {
 }
 
 pub(crate) struct Reader {
+    pub(crate) saved: bool,
     len: u64,
     target: u64,
     current: Option<Chunk>,
@@ -105,6 +106,7 @@ impl Reader {
     pub(crate) fn new(len: u64) -> Self {
         Self {
             len,
+            saved: false,
             target: 0,
             current: None,
             edit: None,
@@ -164,6 +166,7 @@ impl Reader {
                 edit::Action::Stay => {}
                 edit::Action::Cancel => self.edit = None,
                 edit::Action::Saved => {
+                    self.saved = true;
                     self.edit = None;
                     self.search.reset();
                     self.current = None;

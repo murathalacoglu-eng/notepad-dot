@@ -149,7 +149,7 @@ fn invalid() -> io::Error {
     io::ErrorKind::InvalidData.into()
 }
 impl Encoding {
-    pub(crate) fn label(self) -> &'static str {
+    pub(crate) const fn label(self) -> &'static str {
         match self {
             Utf8 => "UTF-8",
             Utf8Bom => "UTF-8 BOM",

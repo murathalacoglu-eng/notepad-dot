@@ -79,7 +79,11 @@ impl RustdownApp {
             return;
         }
 
+        let upload = self.remote.dropped(ctx);
         let dropped = ctx.input(|i| {
+            if upload {
+                return Vec::new();
+            }
             dropped_text_paths(
                 i.raw
                     .dropped_files
@@ -293,6 +297,9 @@ impl RustdownApp {
                 .frame(panel_frame)
                 .show(ctx, |ui| {
                     reader.show(ui, path, tab.id, wrap);
+                    if std::mem::take(&mut reader.saved) && tab.remote.is_some() {
+                        tab.doc.dirty = true;
+                    }
                 });
             return;
         }

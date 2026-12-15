@@ -333,6 +333,7 @@ impl RustdownApp {
     /// ignored.
     pub(crate) fn dialog_open(&self) -> bool {
         self.editing_section()
+            || self.remote.dialog_open()
             || self.shortcuts.open
             || self.close_prompt.is_some()
             || self.goto_dialog.is_some()
@@ -352,7 +353,7 @@ impl RustdownApp {
         for tab in &mut self.tabs {
             tab.flush_draft();
         }
-        if self.keeps_session() {
+        if self.keeps_session() && !self.tabs.iter().any(|t| t.remote.is_some() && t.doc.dirty) {
             // Unsaved text is kept for the next start, so nothing to ask.
             self.save_session();
             return true;
@@ -438,6 +439,10 @@ impl RustdownApp {
         if let Some(index) = self.tab_index(id) {
             if choice == CloseChoice::Save {
                 self.activate_tab(index);
+                if self.tabs[index].remote.is_some() {
+                    self.remote_save(index);
+                    return;
+                }
                 if !self.tabs[index].save_doc(false) {
                     return;
                 }

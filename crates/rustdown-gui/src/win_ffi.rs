@@ -917,3 +917,55 @@ mod bold_key {
 }
 
 pub(crate) use bold_key::BoldKey;
+
+/// Protect a per-user account vault with Windows DPAPI.
+#[allow(unsafe_code)]
+pub(crate) fn protect_profile(input: &[u8], protect: bool) -> io::Result<Vec<u8>> {
+    use windows_sys::Win32::{
+        Foundation::LocalFree,
+        Security::Cryptography::{
+            CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
+        },
+    };
+    let blob = CRYPT_INTEGER_BLOB {
+        cbData: u32::try_from(input.len()).map_err(io::Error::other)?,
+        pbData: input.as_ptr().cast_mut(),
+    };
+    let mut out = CRYPT_INTEGER_BLOB {
+        cbData: 0,
+        pbData: ptr::null_mut(),
+    };
+    // SAFETY: DPAPI reads the live input slice and initializes out on success.
+    let ok = unsafe {
+        if protect {
+            CryptProtectData(
+                &raw const blob,
+                ptr::null(),
+                ptr::null(),
+                ptr::null(),
+                ptr::null(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &raw mut out,
+            )
+        } else {
+            CryptUnprotectData(
+                &raw const blob,
+                ptr::null_mut(),
+                ptr::null(),
+                ptr::null(),
+                ptr::null(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &raw mut out,
+            )
+        }
+    };
+    if ok == 0 || out.pbData.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: The returned DPAPI allocation contains cbData bytes and must be freed once.
+    unsafe {
+        let bytes = std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec();
+        LocalFree(out.pbData.cast());
+        Ok(bytes)
+    }
+}

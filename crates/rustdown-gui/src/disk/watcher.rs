@@ -10,7 +10,7 @@ use std::time::Instant;
 use eframe::egui;
 use notify::{Event, RecursiveMode, Watcher};
 
-use crate::disk::io::{DiskRevision, disk_revision, read_for_editor};
+use crate::disk::io::{DiskRevision, disk_revision};
 use crate::disk::sync::{DiskChangeChoice, DiskReadMessage, DiskReloadOutcome, PendingDiskChange};
 use crate::document::DocumentStats;
 use crate::line_ending::EndOfLine;
@@ -24,7 +24,9 @@ impl RustdownApp {
     /// user activates it.
     pub(crate) fn tick_disk_sync(&mut self, ctx: &egui::Context) {
         for tab in &mut self.tabs {
-            tab.tick_disk_sync(ctx);
+            if tab.remote.is_none() {
+                tab.tick_disk_sync(ctx);
+            }
         }
     }
 }
@@ -286,6 +288,7 @@ impl Tab {
         let edit_seq = self.doc.edit_seq;
         let dirty = self.doc.dirty;
         let base_len = self.doc.base_text.len();
+        let codec = self.original_encoding;
 
         self.disk.reload_nonce = self.disk.reload_nonce.wrapping_add(1);
         let nonce = self.disk.reload_nonce;
@@ -293,19 +296,20 @@ impl Tab {
         self.disk.reload_in_flight = true;
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let outcome = read_for_editor(&path, base_len).map(|(disk_text, disk_rev, _)| {
-                if dirty {
-                    DiskReloadOutcome::Changed {
-                        disk_text,
-                        disk_rev,
+            let outcome =
+                crate::disk::io::read_as(&path, base_len, codec).map(|(disk_text, disk_rev, _)| {
+                    if dirty {
+                        DiskReloadOutcome::Changed {
+                            disk_text,
+                            disk_rev,
+                        }
+                    } else {
+                        DiskReloadOutcome::Replace {
+                            disk_text,
+                            disk_rev,
+                        }
                     }
-                } else {
-                    DiskReloadOutcome::Replace {
-                        disk_text,
-                        disk_rev,
-                    }
-                }
-            });
+                });
 
             let _ = tx.send(DiskReadMessage {
                 path,
