@@ -70,6 +70,7 @@ impl Remote {
                 todo = Some((dir.clone(), Action::List));
             }
             if ui.button("⚙").clicked() {
+                self.message.clear();
                 self.manager = true;
             }
             if !readonly {
@@ -531,16 +532,20 @@ impl Remote {
             });
             return;
         }
-        if crate::app_identity::portable_dir().is_some() && self.accounts.is_empty() {
-            card(ui, |ui| {
-                field(
-                    ui,
-                    tr!("Master password", "Ana parola"),
-                    &mut self.pass,
-                    true,
-                    tr!("At least 8 characters", "En az 8 karakter"),
-                );
-            });
+        if self.accounts.is_empty()
+            && (self.draft.is_some() || !self.imports.is_empty())
+            && crate::app_identity::portable_dir().is_some()
+        {
+            let label = tr!("Master password", "Ana parola");
+            let hint = tr!("At least 8 characters", "En az 8 karakter");
+            if ui.available_width() >= 430. {
+                ui.horizontal(|ui| {
+                    caption(ui, label);
+                    input(ui, &mut self.pass, true, hint);
+                });
+            } else {
+                field(ui, label, &mut self.pass, true, hint);
+            }
         }
         if let Some(id) = self.remove.clone() {
             if let Some(account) = self.get(&id) {
@@ -684,61 +689,65 @@ impl Remote {
             found = true;
             ui.push_id(egui::Id::new(&a.id), |ui| {
                 card(ui, |ui| {
+                    let mut visible = a.visible;
                     let details = |ui: &mut egui::Ui| identity(ui, a);
-                    let controls = |ui: &mut egui::Ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            if ui.button(tr!("Connect", "Bağlan")).clicked() {
-                                connect = Some(a.id.clone());
-                            }
-                            if ui.button(tr!("Edit", "Düzenle")).clicked() {
-                                self.draft = Some(a.clone());
-                                self.message.clear();
-                            }
-                            let more = ui.button("•••").on_hover_text(tr!("Settings", "Ayarlar"));
-                            crate::menu::popup_menu(&more).show(|ui| {
-                                use crate::menu::{Mark as MenuMark, plain_row};
-                                if i > 0
-                                    && plain_row(ui, tr!("Move up", "Yukarı taşı"), MenuMark::None)
-                                {
-                                    movement = Some(i);
-                                    ui.close();
-                                }
-                                if plain_row(ui, tr!("Duplicate", "Çoğalt"), MenuMark::None) {
-                                    let mut copy = a.clone();
-                                    copy.id = vault::unique();
-                                    copy.secret.clear();
-                                    copy.remember = false;
-                                    copy.name.push_str(" (2)");
-                                    self.draft = Some(copy);
+                    let mut controls = |ui: &mut egui::Ui| {
+                        ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                let more =
+                                    ui.button("•••").on_hover_text(tr!("Settings", "Ayarlar"));
+                                crate::menu::popup_menu(&more).show(|ui| {
+                                    use crate::menu::{Mark as MenuMark, plain_row};
+                                    if i > 0
+                                        && plain_row(
+                                            ui,
+                                            tr!("Move up", "Yukarı taşı"),
+                                            MenuMark::None,
+                                        )
+                                    {
+                                        movement = Some(i);
+                                        ui.close();
+                                    }
+                                    if plain_row(ui, tr!("Duplicate", "Çoğalt"), MenuMark::None) {
+                                        let mut copy = a.clone();
+                                        copy.id = vault::unique();
+                                        copy.secret.clear();
+                                        copy.remember = false;
+                                        copy.name.push_str(" (2)");
+                                        self.draft = Some(copy);
+                                        self.message.clear();
+                                        ui.close();
+                                    }
+                                    if plain_row(ui, tr!("Remove", "Kaldır"), MenuMark::None) {
+                                        self.remove = Some(a.id.clone());
+                                        ui.close();
+                                    }
+                                });
+                                if ui.button(tr!("Edit", "Düzenle")).clicked() {
+                                    self.draft = Some(a.clone());
                                     self.message.clear();
-                                    ui.close();
                                 }
-                                if plain_row(ui, tr!("Remove", "Kaldır"), MenuMark::None) {
-                                    self.remove = Some(a.id.clone());
-                                    ui.close();
+                                if ui.button(tr!("Connect", "Bağlan")).clicked() {
+                                    connect = Some(a.id.clone());
                                 }
                             });
+                            save |= dialog::switch(
+                                ui,
+                                &mut visible,
+                                tr!("Show in sidebar", "Sol panelde göster"),
+                            );
                         });
                     };
                     if ui.available_width() >= 490. {
-                        ui.horizontal(|ui| {
-                            let size = egui::vec2(ui.available_width() - 245., 0.);
-                            ui.allocate_ui_with_layout(
-                                size,
-                                egui::Layout::top_down(egui::Align::Min),
-                                details,
-                            );
-                            ui.vertical(controls);
+                        ui.columns(2, |cols| {
+                            details(&mut cols[0]);
+                            controls(&mut cols[1]);
                         });
                     } else {
                         details(ui);
                         ui.vertical(controls);
                     }
-                    save |= dialog::switch(
-                        ui,
-                        &mut a.visible,
-                        tr!("Show in sidebar", "Sol panelde göster"),
-                    );
+                    a.visible = visible;
                 });
             });
         }
@@ -894,6 +903,7 @@ impl RustdownApp {
             .button(tr!("Manage accounts", "Hesapları yönet"))
             .clicked()
         {
+            self.remote.message.clear();
             self.remote.manager = true;
             ui.close();
         }
@@ -902,6 +912,7 @@ impl RustdownApp {
             .clicked()
         {
             self.remote.manager = true;
+            self.remote.message.clear();
             self.remote.archive = true;
             self.remote.draft = None;
             ui.close();
