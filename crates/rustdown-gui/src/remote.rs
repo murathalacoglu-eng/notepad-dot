@@ -846,10 +846,12 @@ mod tests {
     #[test]
     fn account_titles_drag_and_double_click_to_center() {
         use crate::test_harness::{Harness, SCREEN, find_text};
-        let harness = Harness::new();
-        let mut app = RustdownApp::default();
-        app.remote.manager = true;
         for title in ["Hesapları yönet", "Yeni bağlantı", "İçe aktar / Dışa aktar"] {
+            // Each case gets an independent click history. Otherwise the next
+            // pair falls within egui's triple-click interval in simulated time.
+            let harness = Harness::new();
+            let mut app = RustdownApp::default();
+            app.remote.manager = true;
             app.remote.draft = (title == "Yeni bağlantı").then(Account::new);
             app.remote.archive = title == "İçe aktar / Dışa aktar";
             let mut frame = |events| {
