@@ -522,3 +522,62 @@ impl Server {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        net::TcpListener,
+        sync::{Arc, mpsc},
+    };
+    #[test]
+    fn cancel_interrupts_an_unresponsive_ftp_greeting() -> Result<()> {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(err)?;
+        let mut profile = Account::new();
+        profile.name = "Test".into();
+        profile.host = "127.0.0.1".into();
+        profile.port = listener.local_addr().map_err(err)?.port();
+        profile.protocol = Protocol::Ftp;
+        profile.user = "user".into();
+        profile.timeout = 30;
+        let progress = Arc::new(Progress::default());
+        let worker = progress.clone();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(connect(&profile, &worker).is_err());
+        });
+        let start = std::time::Instant::now();
+        while progress.handles().control.is_none() {
+            if start.elapsed() > Duration::from_secs(4) {
+                return Err("Missing connection".into());
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let (_peer, _) = listener.accept().map_err(err)?;
+        assert!(progress.stop());
+        assert!(rx.recv_timeout(Duration::from_secs(2)).map_err(err)?);
+        assert!(progress.check().is_err());
+        Ok(())
+    }
+    #[test]
+    fn cancel_closes_the_passive_socket_and_releases_pause() -> Result<()> {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(err)?;
+        let mut data = TcpStream::connect(listener.local_addr().map_err(err)?).map_err(err)?;
+        let (_peer, _) = listener.accept().map_err(err)?;
+        let progress = Progress::default();
+        progress.handles().watch(&data, true).map_err(err)?;
+        data.set_read_timeout(Some(Duration::from_secs(5)))
+            .map_err(err)?;
+        progress.paused.store(true, Ordering::Relaxed);
+        assert!(progress.stop());
+        assert!(progress.stop());
+        assert!(progress.check().is_err());
+        assert!(!progress.paused.load(Ordering::Relaxed));
+        let mut buf = [0; 1];
+        let start = std::time::Instant::now();
+        assert!(matches!(data.read(&mut buf), Ok(0) | Err(_)));
+        assert!(start.elapsed() < Duration::from_secs(2));
+        assert!(progress.handles().watch(&data, false).is_err());
+        Ok(())
+    }
+}
