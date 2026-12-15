@@ -1,6 +1,5 @@
 use super::{
-    Account, Action, Ordering, Protocol, Remote, RustdownApp, err, join, safe_name, valid_path,
-    vault,
+    Account, Action, Protocol, Remote, RustdownApp, err, join, safe_name, valid_path, vault,
 };
 use eframe::egui;
 mod dialog;
@@ -1019,11 +1018,15 @@ impl RustdownApp {
                             }
                         }
                         if cancel(ui) {
+                            r.disconnect(&job.account);
                             keep = false;
                         }
                     });
                 },
             );
+            if closed {
+                r.disconnect(&job.account);
+            }
             keep &= !closed;
             if keep {
                 r.trust = Some((job, pin));
@@ -1071,11 +1074,15 @@ impl RustdownApp {
                             keep = false;
                         }
                         if cancel(ui) {
+                            r.disconnect(&j.account);
                             keep = false;
                         }
                     });
                 },
             );
+            if closed {
+                r.disconnect(&j.account);
+            }
             keep &= !closed;
             if keep {
                 r.login = Some(j);
@@ -1093,6 +1100,15 @@ impl RustdownApp {
                 Action::New => (tr!("New file", "Yeni dosya"), Mark::File),
                 _ => (tr!("Upload", "Yükle"), Mark::Transfer),
             };
+            let blocked = matches!(j.action, Action::Delete(_) | Action::Rename(_))
+                && self.tabs.iter().any(|tab| {
+                    tab.remote
+                        .as_ref()
+                        .is_some_and(|o| j.affected_suffix(o).is_some())
+                        && (matches!(j.action, Action::Delete(_))
+                            || tab.doc.dirty
+                            || r.writing(tab.id))
+                });
             let closed = sheet(ctx, "remote_confirm", title, mark, 480., |ui| {
                 card(ui, |ui| {
                     if let Some(a) = r.get(&j.account) {
@@ -1143,21 +1159,34 @@ impl RustdownApp {
                     }
                     _ => tr!("Upload", "Yükle"),
                 };
+                if blocked {
+                    ui.colored_label(
+                        ui.visuals().warn_fg_color,
+                        tr!(
+                            "Close files and transfers first",
+                            "Önce dosyaları ve aktarımları kapatın"
+                        ),
+                    );
+                }
                 actions(ui, |ui| {
                     if primary(
                         ui,
                         label,
-                        valid_path(&j.path) && !j.path.ends_with('/'),
+                        !blocked && valid_path(&j.path) && !j.path.ends_with('/'),
                         mark == Mark::Remove,
                     ) {
                         r.start(ctx, j.clone());
                         keep = false;
                     }
                     if cancel(ui) {
+                        r.disconnect(&j.account);
                         keep = false;
                     }
                 });
             });
+            if closed {
+                r.disconnect(&j.account);
+            }
             keep &= !closed;
             if keep {
                 r.confirm = Some(j);
@@ -1166,14 +1195,31 @@ impl RustdownApp {
     }
 }
 impl Remote {
-    fn disconnect(&mut self, id: &str) {
-        self.active = None;
+    pub(super) fn disconnect(&mut self, id: &str) {
+        if self.active.as_deref() == Some(id) {
+            self.active = None;
+        }
+        if self.failed.as_ref().is_some_and(|j| j.account == id) {
+            self.failed = None;
+            self.failure_notice = None;
+        }
+        if self.login.as_ref().is_some_and(|j| j.account == id) {
+            self.login = None;
+            self.login_secret = zeroize::Zeroizing::default();
+        }
+        if self.confirm.as_ref().is_some_and(|j| j.account == id) {
+            self.confirm = None;
+        }
+        if self.trust.as_ref().is_some_and(|(j, _)| j.account == id) {
+            self.trust = None;
+        }
+        self.drop_target = None;
         self.views.remove(id);
         self.queue.retain(|j| j.account != id);
         if let Some(run) = &self.running
             && run.job.account == id
         {
-            run.progress.cancel.store(true, Ordering::Relaxed);
+            self.cancel_current();
         }
         if let Some(a) = self.accounts.iter_mut().find(|a| a.id == id && !a.remember) {
             a.secret.clear();

@@ -185,6 +185,17 @@ struct Job {
     path: String,
     action: Action,
 }
+impl Job {
+    fn affected_suffix<'a>(&self, origin: &'a Origin) -> Option<&'a str> {
+        if origin.account != self.account {
+            return None;
+        }
+        origin
+            .path
+            .strip_prefix(&self.path)
+            .filter(|s| s.is_empty() || s.starts_with('/'))
+    }
+}
 enum Outcome {
     Listed(Vec<Entry>),
     Loaded(PathBuf, tempfile::TempDir, Hash),
@@ -266,7 +277,9 @@ pub(crate) struct Remote {
     message: String,
     pub(crate) drag_pos: Option<egui::Pos2>,
     drop_target: Option<(egui::Rect, String, String)>,
-    pub(crate) picked: Option<String>,
+    pub(crate) picked: bool,
+    pub(crate) accounts_panel: bool,
+    pub(crate) exit_after_replace: bool,
     new_name: String,
     rename: Option<(String, String)>,
     remove: Option<String>,
@@ -306,8 +319,62 @@ impl Remote {
                 .chain(&self.login)
                 .any(|j| j.action.tab() == Some(tab))
     }
-    pub(crate) fn pending(&self) -> bool {
-        self.running.is_some() || !self.queue.is_empty() || self.confirm.is_some()
+    pub(crate) const fn panel_open(&self) -> bool {
+        self.accounts_panel || self.active.is_some()
+    }
+    pub(crate) fn leave_panel(&mut self) -> bool {
+        let open = self.panel_open();
+        self.accounts_panel = false;
+        self.active = None;
+        open
+    }
+    pub(crate) fn cancel_current(&mut self) -> bool {
+        let Some(run) = self.running.take() else {
+            return true;
+        };
+        if !run.progress.stop() {
+            self.running = Some(run);
+            return false;
+        }
+        let account = self
+            .get(&run.job.account)
+            .map_or_else(String::new, |a| a.name.clone());
+        self.message = tr!("Cancelled", "İptal edildi").to_owned();
+        self.history.push_front(TransferLog {
+            account,
+            operation: run.job.action.label(),
+            path: run.job.path,
+            error: Some(self.message.clone()),
+        });
+        self.history.truncate(50);
+        true
+    }
+    pub(crate) fn disconnect_all(&mut self) -> bool {
+        self.queue.clear();
+        self.confirm = None;
+        self.login = None;
+        self.login_secret = zeroize::Zeroizing::default();
+        self.trust = None;
+        self.failed = None;
+        self.failure_notice = None;
+        self.drop_target = None;
+        self.rename = None;
+        self.save_as = None;
+        self.views.clear();
+        self.active = None;
+        for account in &mut self.accounts {
+            if !account.remember {
+                account.secret.clear();
+            }
+        }
+        self.cancel_current()
+    }
+    pub(crate) fn stop_for_exit(&mut self) -> bool {
+        self.manager = false;
+        self.draft = None;
+        self.archive = false;
+        self.exit_after_replace = !self.disconnect_all();
+        !self.exit_after_replace
     }
     fn busy(&self, id: &str) -> bool {
         self.running.as_ref().is_some_and(|r| r.job.account == id)
@@ -358,6 +425,9 @@ impl Remote {
             )
         })
     }
+    pub(crate) fn has_tab(&self) -> bool {
+        self.accounts.is_empty() || self.accounts.iter().any(|a| a.visible)
+    }
     pub(crate) fn labels(&self) -> Vec<(String, String)> {
         self.accounts
             .iter()
@@ -366,11 +436,13 @@ impl Remote {
             .collect()
     }
     pub(crate) fn open_panel(&mut self, id: String) {
+        self.accounts_panel = true;
         if self.active.as_ref() == Some(&id) {
-            self.active = None;
+            self.disconnect(&id);
             return;
         }
-        if !self.views.contains_key(&id)
+        if !self.busy(&id)
+            && !self.views.contains_key(&id)
             && let Some(a) = self.get(&id)
         {
             self.browse(&id, a.root.clone());
@@ -459,10 +531,11 @@ impl Remote {
     }
 }
 fn execute(account: &Account, job: &Job, progress: &Progress) -> Result<Outcome> {
-    let mut server = match server::connect(account)? {
+    let mut server = match server::connect(account, progress)? {
         Connection::Verify(pin) => return Ok(Outcome::Trust(pin)),
         Connection::Ready(server) => server,
     };
+    progress.check()?;
     let remote_path = &job.path;
     match &job.action {
         Action::List | Action::Expand => return server.list(remote_path).map(Outcome::Listed),
@@ -487,6 +560,7 @@ fn execute(account: &Account, job: &Job, progress: &Progress) -> Result<Outcome>
                 tempfile::NamedTempFile::new_in(local.parent().ok_or_else(|| "path".to_owned())?)
                     .map_err(err)?;
             server.download(remote_path, temporary.as_file_mut(), progress)?;
+            progress.check()?;
             temporary.persist_noclobber(local).map_err(err)?;
         }
         Action::Upload(local) => server.upload_path(remote_path, local, progress)?,
@@ -729,6 +803,27 @@ impl RustdownApp {
                             }
                         }
                         Ok(Outcome::Done) => {
+                            if let Action::Rename(new) = &j.action {
+                                for origin in self.tabs.iter_mut().filter_map(|t| t.remote.as_mut())
+                                {
+                                    if let Some(suffix) = j.affected_suffix(origin) {
+                                        let renamed = format!("{new}{suffix}");
+                                        for pending in &mut self.remote.queue {
+                                            if pending.account == *id
+                                                && pending.path == origin.path
+                                                && pending.action.tab().is_some()
+                                            {
+                                                pending.path.clone_from(&renamed);
+                                            }
+                                        }
+                                        origin.path = renamed;
+                                        #[cfg(windows)]
+                                        {
+                                            origin.recovery = recovery::location(&a, &origin.path);
+                                        }
+                                    }
+                                }
+                            }
                             if j.action.writes()
                                 && let Some(v) = self.remote.views.get(id)
                             {
@@ -746,6 +841,11 @@ impl RustdownApp {
         }
         if let Some(local) = self.remote.paired.take() {
             self.open_path(local);
+        }
+        if self.remote.exit_after_replace && self.remote.running.is_none() {
+            self.remote.exit_after_replace = false;
+            self.request_exit();
+            return;
         }
         self.remote.next(ctx);
         if self.remote.confirm.is_some()
@@ -1199,20 +1299,20 @@ mod tests {
             if protocol == Protocol::Ftps {
                 a.host = "localhost".into();
                 assert!(
-                    server::connect(&a).is_err(),
+                    server::connect(&a, &progress).is_err(),
                     "untrusted certificate must be rejected"
                 );
             }
             if protocol == Protocol::Sftp {
-                let Connection::Verify(pin) = server::connect(&a)? else {
+                let Connection::Verify(pin) = server::connect(&a, &progress)? else {
                     return Err("Missing host verification".into());
                 };
                 a.pinned = "changed".into();
-                assert!(server::connect(&a).is_err());
+                assert!(server::connect(&a, &progress).is_err());
                 a.pinned = pin;
             }
             // Only this test connector trusts the ephemeral loopback CA.
-            let Connection::Ready(mut client) = server::connect_using(&a, || {
+            let Connection::Ready(mut client) = server::connect_using(&a, &progress, || {
                 use suppaftp::native_tls::{Certificate, TlsConnector};
                 let path = std::env::var("TEST_TRANSFER_CA").map_err(err)?;
                 let ca = Certificate::from_der(&fs::read(path).map_err(err)?).map_err(err)?;

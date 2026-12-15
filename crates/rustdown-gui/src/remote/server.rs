@@ -13,13 +13,58 @@ use std::{
 use suppaftp::{NativeTlsConnector, NativeTlsFtpStream as Ftp, native_tls::TlsConnector};
 pub(super) type Hash = [u8; 32];
 #[derive(Default)]
+struct Sockets {
+    control: Option<TcpStream>,
+    data: Option<TcpStream>,
+    stopped: bool,
+    replacing: bool,
+}
+impl Sockets {
+    fn watch(&mut self, stream: &TcpStream, data: bool) -> std::io::Result<()> {
+        if self.stopped {
+            return Err(std::io::ErrorKind::Interrupted.into());
+        }
+        let slot = if data {
+            &mut self.data
+        } else {
+            &mut self.control
+        };
+        *slot = Some(stream.try_clone()?);
+        Ok(())
+    }
+}
+#[derive(Default)]
 pub(super) struct Progress {
     pub bytes: AtomicU64,
     pub cancel: AtomicBool,
     pub paused: AtomicBool,
+    sockets: std::sync::Arc<std::sync::Mutex<Sockets>>,
 }
 impl Progress {
-    fn check(&self) -> Result<()> {
+    fn handles(&self) -> std::sync::MutexGuard<'_, Sockets> {
+        self.sockets
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+    // A second handle wakes blocked reads, TLS handshakes and writes. Never
+    // hold the mutex across I/O. Finish a two-rename replacement or rollback.
+    pub(super) fn stop(&self) -> bool {
+        self.cancel.store(true, Ordering::Release);
+        self.paused.store(false, Ordering::Release);
+        let (control, data) = {
+            let mut sockets = self.handles();
+            if sockets.replacing {
+                return false;
+            }
+            sockets.stopped = true;
+            (sockets.control.take(), sockets.data.take())
+        };
+        for stream in [data, control].into_iter().flatten() {
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+        }
+        true
+    }
+    pub(super) fn check(&self) -> Result<()> {
         while self.paused.load(Ordering::Relaxed) && !self.cancel.load(Ordering::Relaxed) {
             std::thread::sleep(Duration::from_millis(100));
         }
@@ -34,6 +79,7 @@ impl Progress {
         loop {
             self.check()?;
             let n = src.read(&mut buf).map_err(err)?;
+            self.check()?;
             if n == 0 {
                 break;
             }
@@ -104,16 +150,18 @@ fn auth_error() -> String {
     )
     .into()
 }
-pub(super) fn connect(a: &Account) -> Result<Connection> {
-    connect_using(a, || TlsConnector::new().map_err(err))
+pub(super) fn connect(a: &Account, progress: &Progress) -> Result<Connection> {
+    connect_using(a, progress, || TlsConnector::new().map_err(err))
 }
 pub(super) fn connect_using(
     a: &Account,
+    progress: &Progress,
     tls: impl FnOnce() -> Result<TlsConnector>,
 ) -> Result<Connection> {
+    progress.check()?;
     a.validate()?;
     let timeout = Duration::from_secs(u64::from(a.timeout.clamp(3, 120)));
-    let mut addresses = (a.host.as_str(), a.port).to_socket_addrs().map_err(|_| {
+    let addresses = (a.host.as_str(), a.port).to_socket_addrs().map_err(|_| {
         tr!(
             "Check the server name and internet connection.",
             "Sunucu adını ve internet bağlantınızı kontrol edin."
@@ -121,7 +169,9 @@ pub(super) fn connect_using(
         .to_owned()
     })?;
     let mut failure = std::io::ErrorKind::NotConnected;
+    progress.check()?;
     let stream = addresses
+        .take_while(|_| !progress.cancel.load(Ordering::Acquire))
         .find_map(|addr| match socket(addr, timeout) {
             Ok(stream) => Some(stream),
             Err(e) => {
@@ -130,6 +180,8 @@ pub(super) fn connect_using(
             }
         })
         .ok_or_else(|| network_error(failure).to_owned())?;
+    progress.handles().watch(&stream, false).map_err(err)?;
+    progress.check()?;
     if a.protocol == Protocol::Sftp {
         let mut session = ssh2::Session::new().map_err(err)?;
         session.set_timeout(u32::from(a.timeout.clamp(3, 120)) * 1000);
@@ -172,9 +224,16 @@ pub(super) fn connect_using(
         let tls = NativeTlsConnector::from(tls()?);
         ftp = ftp.into_secure(tls, &a.host).map_err(err)?;
     }
+    let handles = progress.sockets.clone();
     ftp = ftp.passive_stream_builder(move |mut addr| {
         addr.set_ip(peer);
-        socket(addr, timeout).map_err(suppaftp::FtpError::ConnectionError)
+        let stream = socket(addr, timeout).map_err(suppaftp::FtpError::ConnectionError)?;
+        handles
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .watch(&stream, true)
+            .map_err(suppaftp::FtpError::ConnectionError)?;
+        Ok(stream)
     });
     ftp.login(&a.user, &a.secret).map_err(|e| match e {
         suppaftp::FtpError::ConnectionError(io) => network_error(io.kind()).to_owned(),
@@ -257,7 +316,9 @@ impl Server {
             Self::Ssh(s) => progress.copy(s.open(Path::new(path)).map_err(err)?, dst),
             Self::Ftp(f) => {
                 let mut stream = f.retr_as_stream(path).map_err(err)?;
-                let hash = progress.copy(&mut stream, dst)?;
+                let result = progress.copy(&mut stream, dst);
+                progress.handles().data = None;
+                let hash = result?;
                 stream.finish().map_err(err)?;
                 Ok(hash)
             }
@@ -315,7 +376,10 @@ impl Server {
             }
             Self::Ftp(f) => {
                 let mut stream = f.put_with_stream(path).map_err(err)?;
-                let hash = progress.copy(src, &mut stream)?;
+                let result = progress.copy(src, &mut stream);
+                // Closing the last data handle signals EOF to the FTP server.
+                progress.handles().data = None;
+                let hash = result?;
                 stream.finish().map_err(err)?;
                 Ok(hash)
             }
@@ -342,15 +406,26 @@ impl Server {
         }
         progress.check()?;
         let backup = format!("{temp}.bak");
-        self.rename(path, &backup, false)?;
-        if let Err(e) = self.rename(temp, path, false) {
-            if let Err(rollback) = self.rename(&backup, path, false) {
-                return Err(format!("{e} · {backup} · {rollback}"));
+        {
+            let mut sockets = progress.handles();
+            if sockets.stopped {
+                return Err(tr!("Cancelled", "İptal edildi").into());
             }
-            return Err(e);
+            sockets.replacing = true;
         }
-        self.remove(&backup, false)
-            .map_err(|e| format!("{e} · {backup}"))
+        let result = (|| {
+            self.rename(path, &backup, false)?;
+            if let Err(e) = self.rename(temp, path, false) {
+                if let Err(rollback) = self.rename(&backup, path, false) {
+                    return Err(format!("{e} · {backup} · {rollback}"));
+                }
+                return Err(e);
+            }
+            self.remove(&backup, false)
+                .map_err(|e| format!("{e} · {backup}"))
+        })();
+        progress.handles().replacing = false;
+        result
     }
     pub fn publish(
         &mut self,
