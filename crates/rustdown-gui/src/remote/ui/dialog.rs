@@ -14,14 +14,14 @@ pub(super) enum Mark {
     File,
 }
 
-fn shade(dark: bool, light: [u8; 3], night: [u8; 3]) -> Color32 {
+const fn shade(dark: bool, light: [u8; 3], night: [u8; 3]) -> Color32 {
     let [r, g, b] = if dark { night } else { light };
     Color32::from_rgb(r, g, b)
 }
-fn edge(dark: bool) -> Color32 {
+const fn edge(dark: bool) -> Color32 {
     shade(dark, [212, 222, 233], [66, 76, 91])
 }
-fn ink(dark: bool, mark: Mark) -> Color32 {
+const fn ink(dark: bool, mark: Mark) -> Color32 {
     match mark {
         Mark::Key => shade(dark, [8, 119, 102], [92, 219, 186]),
         Mark::Transfer => shade(dark, [102, 77, 185], [187, 168, 255]),
@@ -132,6 +132,9 @@ pub(super) fn sheet(
         ))
         .show(ctx, |ui| {
             ui.set_width(width.min((ctx.content_rect().width() - 70.).max(180.)));
+            // Override the area's remembered height so opening a shorter page
+            // first does not permanently clip the account editor to that page.
+            ui.set_max_height((ctx.content_rect().height() - 64.).max(114.));
             let spacing = ui.spacing_mut();
             spacing.item_spacing = vec2(10., 9.);
             spacing.interact_size.y = 32.;
@@ -145,6 +148,7 @@ pub(super) fn sheet(
                 state.expansion = 0.;
             }
             w.inactive.bg_stroke = Stroke::new(1., edge(dark));
+            w.inactive.bg_fill = shade(dark, [240, 244, 250], [59, 68, 82]);
             w.inactive.weak_bg_fill = shade(dark, [255, 255, 255], [48, 55, 68]);
             w.hovered.weak_bg_fill = shade(dark, [229, 240, 254], [58, 75, 94]);
             w.hovered.bg_stroke = Stroke::new(1., ink(dark, Mark::Server));
@@ -168,7 +172,7 @@ pub(super) fn sheet(
                                 .strong()
                                 .color(ink(dark, mark)),
                         );
-                        ui.label(RichText::new(title).size(20.).strong());
+                        ui.label(emphasis(ui, title, 20.));
                     });
                 });
             });
@@ -204,8 +208,60 @@ pub(super) fn card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
         });
 }
 
+fn emphasis(ui: &Ui, text: &str, size: f32) -> RichText {
+    let label = RichText::new(text).size(size).strong();
+    if crate::ui_style::has_bold_family(ui) {
+        label.family(crate::ui_style::bold_family())
+    } else {
+        label
+    }
+}
 pub(super) fn caption(ui: &mut Ui, label: &str) {
-    ui.label(RichText::new(label).size(13.).strong());
+    ui.label(emphasis(ui, label, 13.));
+}
+pub(super) fn switch(ui: &mut Ui, value: &mut bool, label: &str) -> bool {
+    let text = ui.visuals().text_color();
+    let galley = ui.painter().layout(
+        label.to_owned(),
+        egui::TextStyle::Body.resolve(ui.style()),
+        text,
+        (ui.available_width() - 46.).max(60.),
+    );
+    let size = vec2(galley.size().x + 46., galley.size().y.max(28.));
+    let (rect, mut response) = ui.allocate_exact_size(size, Sense::click());
+    if response.clicked() {
+        *value = !*value;
+        response.mark_changed();
+    }
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), *value, label)
+    });
+    let dark = ui.visuals().dark_mode;
+    let on = ui.ctx().animate_bool(response.id, *value);
+    let color = shade(dark, [158, 170, 186], [87, 100, 118])
+        .lerp_to_gamma(Color32::from_rgb(0, 110, 195), on);
+    let track = Rect::from_center_size(rect.left_center() + vec2(18., 0.), vec2(36., 20.));
+    let painter = ui.painter();
+    painter.rect_filled(track, 10., color);
+    painter.circle_filled(
+        track.left_center() + vec2(16.0f32.mul_add(on, 10.), 0.),
+        7.,
+        Color32::WHITE,
+    );
+    if response.hovered() || response.has_focus() {
+        painter.rect_stroke(
+            track.expand(2.),
+            12.,
+            Stroke::new(1., ink(dark, Mark::Server)),
+            StrokeKind::Outside,
+        );
+    }
+    painter.galley(
+        rect.left_center() + vec2(46., -galley.size().y / 2.),
+        galley,
+        text,
+    );
+    response.changed()
 }
 pub(super) fn input(ui: &mut Ui, value: &mut String, secret: bool, hint: &str) {
     ui.add(
@@ -265,6 +321,7 @@ pub(super) fn badge(ui: &mut Ui, text: &str, mark: Mark) {
 }
 pub(super) fn identity(ui: &mut Ui, a: &Account) {
     ui.vertical(|ui| {
+        ui.spacing_mut().interact_size.y = 20.;
         ui.spacing_mut().item_spacing.y = 3.;
         ui.horizontal_wrapped(|ui| {
             badge(
@@ -283,7 +340,7 @@ pub(super) fn identity(ui: &mut Ui, a: &Account) {
                 badge(ui, tr!("Read only", "Salt okunur"), Mark::File);
             }
         });
-        ui.add(Label::new(RichText::new(&a.name).size(16.).strong()).truncate())
+        ui.add(Label::new(emphasis(ui, &a.name, 16.)).truncate())
             .on_hover_text(&a.name);
         let host = format!("{}:{}", a.host, a.port);
         ui.add(Label::new(RichText::new(&host).weak()).truncate())
@@ -327,7 +384,7 @@ pub(super) fn illustration(ui: &mut Ui) {
     for x in [-40., 40.] {
         for step in -2_i16..=2 {
             painter.circle_filled(
-                center + vec2(x + 7. * f32::from(step), 0.),
+                center + vec2(7.0f32.mul_add(f32::from(step), x), 0.),
                 1.8,
                 ink(dark, Mark::Server).gamma_multiply(0.45),
             );

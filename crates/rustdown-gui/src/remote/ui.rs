@@ -355,21 +355,40 @@ impl Remote {
                     }
                 });
             }
-            ui.horizontal_wrapped(|ui| {
-                ui.checkbox(
+            if wide {
+                ui.columns(2, |cols| {
+                    dialog::switch(
+                        &mut cols[0],
+                        &mut a.remember,
+                        tr!("Remember password", "Parolayı hatırla"),
+                    );
+                    dialog::switch(
+                        &mut cols[1],
+                        &mut a.visible,
+                        tr!("Show in sidebar", "Sol panelde göster"),
+                    );
+                });
+            } else {
+                dialog::switch(
+                    ui,
                     &mut a.remember,
                     tr!("Remember password", "Parolayı hatırla"),
                 );
-                ui.checkbox(&mut a.visible, tr!("Show in sidebar", "Sol panelde göster"));
-            });
+                dialog::switch(
+                    ui,
+                    &mut a.visible,
+                    tr!("Show in sidebar", "Sol panelde göster"),
+                );
+            }
         });
         card(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.checkbox(&mut a.readonly, tr!("Read only", "Salt okunur"));
-                ui.checkbox(&mut a.live, tr!("Live", "Canlı"));
-                if a.live {
-                    badge(ui, tr!("Live", "Canlı"), Mark::Remove);
-                }
+            ui.columns(2, |cols| {
+                dialog::switch(
+                    &mut cols[0],
+                    &mut a.readonly,
+                    tr!("Read only", "Salt okunur"),
+                );
+                dialog::switch(&mut cols[1], &mut a.live, tr!("Live", "Canlı"));
             });
             ui.separator();
             egui::CollapsingHeader::new(
@@ -496,7 +515,7 @@ impl Remote {
                     &mut self.pass,
                     true,
                     "",
-                )
+                );
             });
             actions(ui, |ui| {
                 if primary(ui, tr!("Unlock", "Kilidi aç"), !self.pass.is_empty(), false) {
@@ -715,10 +734,12 @@ impl Remote {
                         details(ui);
                         ui.vertical(controls);
                     }
-                    save |= ui
-                        .checkbox(&mut a.visible, tr!("Show in sidebar", "Sol panelde göster"))
-                        .changed();
-                })
+                    save |= dialog::switch(
+                        ui,
+                        &mut a.visible,
+                        tr!("Show in sidebar", "Sol panelde göster"),
+                    );
+                });
             });
         }
         if !found {
@@ -763,7 +784,8 @@ impl Remote {
                 true,
                 tr!("At least 8 characters", "En az 8 karakter"),
             );
-            ui.checkbox(
+            dialog::switch(
+                ui,
                 &mut self.include,
                 tr!("Include saved passwords", "Kayıtlı parolaları dahil et"),
             );
