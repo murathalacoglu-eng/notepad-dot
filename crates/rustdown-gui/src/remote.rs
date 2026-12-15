@@ -339,7 +339,7 @@ impl Remote {
         let account = self
             .get(&run.job.account)
             .map_or_else(String::new, |a| a.name.clone());
-        self.message = tr!("Cancelled", "İptal edildi").to_owned();
+        tr!("Cancelled", "İptal edildi").clone_into(&mut self.message);
         self.history.push_front(TransferLog {
             account,
             operation: run.job.action.label(),
@@ -1266,6 +1266,51 @@ mod tests {
         let large = height(true, false);
         assert!(large > small + 70., "{large}");
         assert!(height(false, true) < 1.);
+    }
+    #[test]
+    fn closing_a_transfer_stops_queued_work_without_skipping_unsaved_changes() {
+        let mut app = RustdownApp::default();
+        let a = Account::new();
+        let job = Job {
+            account: a.id.clone(),
+            path: "/".into(),
+            action: Action::List,
+        };
+        let (_tx, rx) = mpsc::channel();
+        let progress = Arc::new(Progress::default());
+        app.remote.active = Some(a.id.clone());
+        app.remote.accounts.push(a);
+        app.remote.running = Some(Running {
+            job: job.clone(),
+            start: Instant::now(),
+            progress: progress.clone(),
+            rx,
+        });
+        app.remote.queue.push_back(job);
+        app.tab_mut().doc.dirty = true;
+        assert!(!app.begin_window_close());
+        assert!(app.close_prompt.is_some());
+        assert!(app.remote.queue.is_empty() && app.remote.running.is_none());
+        assert!(progress.cancel.load(Ordering::Acquire));
+        assert!(app.remote.active.is_none());
+        app.remote.next(&egui::Context::default());
+        assert!(app.remote.running.is_none());
+    }
+    #[test]
+    fn account_selector_does_not_connect_until_a_profile_is_chosen() {
+        let mut remote = Remote::default();
+        let a = Account::new();
+        let b = Account::new();
+        remote.accounts = vec![a.clone(), b.clone()];
+        remote.accounts_panel = true;
+        assert!(remote.queue.is_empty());
+        remote.open_panel(b.id.clone());
+        assert_eq!(remote.queue.len(), 1);
+        assert_eq!(remote.queue[0].account, b.id);
+        remote.open_panel(b.id);
+        assert!(remote.queue.is_empty() && remote.panel_open() && remote.active.is_none());
+        remote.open_panel(a.id.clone());
+        assert_eq!(remote.queue[0].account, a.id);
     }
     #[test]
     fn invalid_paths_and_secrets_are_blocked() {

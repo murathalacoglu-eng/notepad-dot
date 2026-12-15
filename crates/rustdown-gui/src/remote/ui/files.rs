@@ -116,7 +116,7 @@ impl Remote {
             .selected_text(current)
             .show_ui(ui, |ui| {
                 if ui.selectable_label(self.active.is_none(), title).clicked() {
-                    picked = self.active.clone();
+                    picked.clone_from(&self.active);
                 }
                 for a in self.accounts.iter().filter(|a| a.visible) {
                     if ui

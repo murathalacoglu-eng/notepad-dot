@@ -259,10 +259,13 @@ impl RustdownApp {
         if self.editing_section() {
             return;
         }
+        let last = self.tabs.len() == 1;
         if self.remote.writing(self.tab().id) {
+            if last {
+                self.request_exit();
+            }
             return;
         }
-        let last = self.tabs.len() == 1;
         self.request_close_tab(self.tab().id);
         if last {
             if let Some(prompt) = &mut self.close_prompt {
@@ -276,6 +279,9 @@ impl RustdownApp {
     /// Close tab `id`, asking "Save changes?" first if it is dirty.
     pub(crate) fn request_close_tab(&mut self, id: TabId) {
         if self.remote.writing(id) {
+            if self.tabs.len() == 1 && self.close_window_with_last_tab {
+                self.request_exit();
+            }
             return;
         }
         let Some(index) = self.tab_index(id) else {
