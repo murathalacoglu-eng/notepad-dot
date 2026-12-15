@@ -844,6 +844,59 @@ mod tests {
         }
     }
     #[test]
+    fn account_titles_drag_and_double_click_to_center() {
+        use crate::test_harness::{Harness, SCREEN, find_text};
+        let harness = Harness::new();
+        let mut app = RustdownApp::default();
+        app.remote.manager = true;
+        for title in ["Hesapları yönet", "Yeni bağlantı", "İçe aktar / Dışa aktar"] {
+            app.remote.draft = (title == "Yeni bağlantı").then(Account::new);
+            app.remote.archive = title == "İçe aktar / Dışa aktar";
+            let mut frame = |events| {
+                let output = harness.ctx.run(
+                    egui::RawInput {
+                        events,
+                        screen_rect: Some(SCREEN),
+                        ..Default::default()
+                    },
+                    |ctx| app.remote_dialogs(ctx),
+                );
+                find_text(&output, title).unwrap_or(egui::Rect::NOTHING)
+            };
+            let _ = frame(vec![]);
+            let _ = frame(vec![]);
+            let heading = frame(vec![]);
+            assert!(heading.is_positive(), "{title}");
+            let press = |pos, pressed| egui::Event::PointerButton {
+                pos,
+                pressed,
+                button: egui::PointerButton::Primary,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let start = heading.center();
+            let end = start + egui::vec2(73., 0.);
+            frame(vec![egui::Event::PointerMoved(start)]);
+            frame(vec![press(start, true)]);
+            frame(vec![egui::Event::PointerMoved(end)]);
+            frame(vec![press(end, false)]);
+            let moved = frame(vec![]);
+            assert!(
+                (moved.center() - end).length() < 2.,
+                "{title}: {heading:?} -> {moved:?}"
+            );
+            for _ in 0..2 {
+                frame(vec![press(end, true)]);
+                frame(vec![press(end, false)]);
+            }
+            let centered = frame(vec![]);
+            assert!(
+                (centered.center() - start).length() < 2.,
+                "{title}: {centered:?}"
+            );
+        }
+    }
+
+    #[test]
     fn direct_login_and_startup_are_scoped_to_the_chosen_account() {
         let mut remote = Remote::default();
         for protocol in [Protocol::Ftp, Protocol::Ftps, Protocol::Sftp] {
