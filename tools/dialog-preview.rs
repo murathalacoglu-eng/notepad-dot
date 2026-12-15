@@ -103,12 +103,12 @@ mod preview {
                 v.branches.insert("/www/assets".into(),entries(&[("photos",true),("main.css",false),("shop.js",false)]));
                 v.selected="/www/assets/shop.js".into();
                 app.remote.views.insert(id.clone(),v);
-                app.remote.history.push_back((false,"İstanbul   ·   Yükle   ·   /www/assets/shop.js".into()));
-                app.remote.history.push_back((false,"İstanbul   ·   İndir   ·   /www/assets/main.css".into()));
+                app.remote.history.push_back(TransferLog{account:"İstanbul".into(),operation:"Yükle",path:"/www/assets/shop.js".into(),error:None});
+                app.remote.history.push_back(TransferLog{account:"İstanbul".into(),operation:"İndir",path:"/www/assets/main.css".into(),error:None});
                 app.remote.show_queue=true;
                 if scene=="error" {
                     app.remote.failed=Some(Job{account:id,path:"/www".into(),action:Action::List});
-                    app.remote.failure_notice=Some("İstanbul · /www · Sunucu adını ve internet bağlantınızı kontrol edin.".into());
+                    app.remote.failure_notice=Some("Sunucu adını ve internet bağlantınızı kontrol edin.".into());
                 }
                 for i in 0..10 {
                     let screen=Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(740.,740.));
