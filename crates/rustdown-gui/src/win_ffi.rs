@@ -969,3 +969,18 @@ pub(crate) fn protect_profile(input: &[u8], protect: bool) -> io::Result<Vec<u8>
         Ok(bytes)
     }
 }
+
+/// Windows file dragging sends OLE events instead of normal pointer moves.
+#[allow(unsafe_code)]
+pub(crate) fn drop_position(hwnd: isize) -> Option<(i32, i32)> {
+    use windows_sys::Win32::{
+        Graphics::Gdi::ScreenToClient, UI::WindowsAndMessaging::GetCursorPos,
+    };
+    let mut point = POINT { x: 0, y: 0 };
+    // SAFETY: both calls write only the supplied live POINT. An invalid
+    // window handle or inaccessible cursor is reported as failure.
+    let ok = unsafe {
+        GetCursorPos(&raw mut point) != 0 && ScreenToClient(hwnd as HWND, &raw mut point) != 0
+    };
+    ok.then_some((point.x, point.y))
+}

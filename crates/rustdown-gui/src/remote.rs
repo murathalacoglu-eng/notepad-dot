@@ -209,6 +209,7 @@ pub(crate) struct Remote {
     trust: Option<(Job, String)>,
     failed: Option<Job>,
     message: String,
+    pub(crate) drag_pos: Option<egui::Pos2>,
     drop_target: Option<(egui::Rect, String, String)>,
     pub(crate) picked: Option<String>,
     new_name: String,
@@ -359,9 +360,9 @@ impl Remote {
         };
         let Some(files) = ctx.input(|i| {
             (!i.raw.dropped_files.is_empty()
-                && i.pointer
-                    .hover_pos()
-                    .or_else(|| i.pointer.latest_pos())
+                && self
+                    .drag_pos
+                    .or_else(|| i.pointer.hover_pos())
                     .is_some_and(|p| rect.contains(p)))
             .then(|| i.raw.dropped_files.clone())
         }) else {
@@ -490,6 +491,17 @@ impl RustdownApp {
         self.remote.enqueue(&o.account, o.path.clone(), action);
     }
     pub(crate) fn remote_frame(&mut self, ctx: &egui::Context) {
+        #[cfg(windows)]
+        {
+            self.remote.drag_pos = if !self.remote.dialog_open()
+                && ctx.input(|i| !i.raw.hovered_files.is_empty() || !i.raw.dropped_files.is_empty())
+            {
+                ctx.request_repaint_after(Duration::from_millis(30));
+                self.windows.drop_position(ctx.pixels_per_point())
+            } else {
+                None
+            };
+        }
         if !self.remote.checked {
             self.remote.checked = true;
             self.remote.loaded = true;
@@ -536,7 +548,8 @@ impl RustdownApp {
                                 && let Err(error) =
                                     recovery::store(dest, tab.encoding, &tab.doc.text)
                             {
-                                self.remote.message.push_str(&format!(" · {error}"));
+                                self.remote.message.push_str(" · ");
+                                self.remote.message.push_str(&error);
                             }
                             self.remote.failed = Some(j);
                         }
@@ -703,6 +716,59 @@ impl RustdownApp {
 mod tests {
     use super::*;
     #[test]
+    fn drop_and_save_keep_their_own_account_even_after_a_panel_switch() -> Result<()> {
+        let mut app = RustdownApp::default();
+        let mut live = Account::new();
+        live.name = "Live".into();
+        live.visible = false;
+        let mut staging = Account::new();
+        staging.name = "Stage".into();
+        app.remote.accounts = vec![live.clone(), staging.clone()];
+        assert_eq!(
+            app.remote.labels(),
+            vec![(staging.id.clone(), staging.name)]
+        );
+        app.remote.active = Some(staging.id.clone());
+        let folder = tempfile::tempdir().map_err(err)?;
+        let file = folder.path().join("tr.php");
+        fs::write(&file, b"sample").map_err(err)?;
+        let mut tab = Tab::from_path(file.clone()).map_err(err)?;
+        tab.remote = Some(Origin {
+            account: live.id.clone(),
+            label: live.name,
+            path: "/tr.php".into(),
+            hash: [1; 32],
+            #[cfg(windows)]
+            recovery: None,
+            _folder: folder,
+        });
+        app.add_tab(tab);
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            dropped_files: vec![egui::DroppedFile {
+                path: Some(file),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(180.0, 500.0));
+        app.remote.drop_target = Some((rect, staging.id.clone(), "/web".into()));
+        app.remote.drag_pos = Some(rect.center());
+        let _ = ctx.run(input, |ctx| {
+            assert!(app.remote.dropped(ctx));
+        });
+        assert_eq!(app.remote.queue[0].account, staging.id);
+        assert_eq!(app.remote.queue[0].path, "/web/tr.php");
+        app.remote_save(app.active);
+        assert_eq!(app.remote.queue[1].account, live.id);
+        assert_eq!(app.remote.queue[1].path, "/tr.php");
+        app.remote.accounts[1].readonly = true;
+        app.remote
+            .enqueue(&staging.id, "/blocked".into(), Action::New);
+        assert_eq!(app.remote.queue.len(), 2);
+        Ok(())
+    }
+    #[test]
     fn invalid_paths_and_secrets_are_blocked() {
         for name in ["..", "/", "bad\r\nname", r"C:\x", "a/b"] {
             assert!(!safe_name(name));
@@ -766,6 +832,18 @@ mod tests {
             assert_eq!(client.download(&file, std::io::sink(), &progress)?, first);
             let updated = client.publish(&file, &b"edited"[..], Some(first), &progress)?;
             assert_ne!(updated, first);
+            assert_eq!(client.download(&file, std::io::sink(), &progress)?, updated);
+            let folder = tempfile::tempdir().map_err(err)?;
+            fs::write(folder.path().join(".env"), b"excluded").map_err(err)?;
+            fs::write(folder.path().join("note.txt"), bytes.as_ref()).map_err(err)?;
+            let nested = join(&dir, "upload");
+            client.upload_path(&nested, folder.path(), &progress)?;
+            let files = client.list(&nested)?;
+            assert_eq!(files.len(), 1);
+            let note = join(&nested, "note.txt");
+            assert_eq!(client.download(&note, std::io::sink(), &progress)?, first);
+            client.remove(&note, false)?;
+            client.remove(&nested, true)?;
             client.remove(&file, false)?;
             client.remove(&dir, true)?;
         }

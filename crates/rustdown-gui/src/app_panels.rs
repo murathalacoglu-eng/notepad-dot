@@ -79,7 +79,7 @@ impl RustdownApp {
             return;
         }
 
-        let upload = self.remote.dropped(ctx);
+        let upload = !dialog_open && self.remote.dropped(ctx);
         let dropped = ctx.input(|i| {
             if upload {
                 return Vec::new();

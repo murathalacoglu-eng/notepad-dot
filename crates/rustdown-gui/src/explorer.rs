@@ -623,6 +623,7 @@ impl RustdownApp {
             (
                 i.time,
                 i.pointer.any_down()
+                    || !i.raw.hovered_files.is_empty()
                     || i.pointer.hover_pos().is_some_and(|p| {
                         panel
                             .response

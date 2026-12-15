@@ -177,7 +177,7 @@ impl Server {
             Self::Ftp(f) => {
                 let mut stream = f.retr_as_stream(path).map_err(err)?;
                 let hash = progress.copy(&mut stream, dst)?;
-                f.finalize_retr_stream(stream).map_err(err)?;
+                stream.finish().map_err(err)?;
                 Ok(hash)
             }
         }
@@ -235,7 +235,7 @@ impl Server {
             Self::Ftp(f) => {
                 let mut stream = f.put_with_stream(path).map_err(err)?;
                 let hash = progress.copy(src, &mut stream)?;
-                f.finalize_put_stream(stream).map_err(err)?;
+                stream.finish().map_err(err)?;
                 Ok(hash)
             }
         }
@@ -319,7 +319,7 @@ impl Server {
             } else if self
                 .list(if parent.is_empty() { "/" } else { parent })?
                 .iter()
-                .any(|e| e.name == name)
+                .any(|e| e.name.eq_ignore_ascii_case(name))
             {
                 return Err(conflict());
             }
@@ -339,7 +339,16 @@ impl Server {
     pub fn upload_path(&mut self, path: &str, local: &Path, progress: &Progress) -> Result<()> {
         progress.check()?;
         let meta = fs::symlink_metadata(local).map_err(err)?;
-        if meta.is_symlink() {
+        #[cfg(windows)]
+        let linked = {
+            use std::os::windows::fs::MetadataExt as _;
+            meta.file_attributes()
+                & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT
+                != 0
+        };
+        #[cfg(not(windows))]
+        let linked = meta.is_symlink();
+        if linked {
             return Err(tr!("Link skipped", "Bağlantı atlandı").to_owned());
         }
         if meta.is_dir() {

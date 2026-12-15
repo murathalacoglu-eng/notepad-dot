@@ -151,7 +151,12 @@ impl Remote {
                             if e.dir { Action::List } else { Action::Open },
                         ));
                     }
-                    if e.dir && response.hovered() {
+                    if e.dir
+                        && self.drag_pos.map_or_else(
+                            || response.hovered(),
+                            |pos| response.rect.intersect(ui.clip_rect()).contains(pos),
+                        )
+                    {
                         if ui.input(|i| !i.raw.hovered_files.is_empty()) {
                             ui.painter().rect_stroke(
                                 response.rect,
@@ -225,7 +230,10 @@ impl Remote {
         if !readonly
             && ui.input(|i| {
                 !i.raw.hovered_files.is_empty()
-                    && i.pointer.hover_pos().is_some_and(|p| rect.contains(p))
+                    && self
+                        .drag_pos
+                        .or_else(|| i.pointer.hover_pos())
+                        .is_some_and(|p| rect.contains(p))
             })
         {
             ui.painter().rect_stroke(

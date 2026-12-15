@@ -37,7 +37,8 @@ fn replace_page(path: &Path, chunk: &Chunk, text: &str) -> io::Result<()> {
         return Err(changed());
     }
     let tmp = path.with_file_name(format!(".notepaddot-{}.tmp", temp_file_suffix(0)));
-    let mut dest = File::create_new(&tmp)?;
+    // Coalesce small writes when streaming the two untouched ranges.
+    let mut dest = io::BufWriter::with_capacity(1024 * 1024, File::create_new(&tmp)?);
     let result = (|| {
         if io::copy(&mut Read::by_ref(&mut source).take(chunk.start), &mut dest)? != chunk.start {
             return Err(changed());
@@ -53,7 +54,8 @@ fn replace_page(path: &Path, chunk: &Chunk, text: &str) -> io::Result<()> {
         if io::copy(&mut Read::by_ref(&mut source).take(remaining), &mut dest)? != remaining {
             return Err(changed());
         }
-        dest.sync_all()?;
+        dest.flush()?;
+        dest.get_ref().sync_all()?;
         drop(dest);
         if disk_revision(path)? != chunk.revision {
             return Err(changed());

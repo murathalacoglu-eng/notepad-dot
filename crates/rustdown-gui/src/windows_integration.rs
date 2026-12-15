@@ -99,6 +99,11 @@ impl WindowsState {
         self.hwnd = hwnd;
     }
 
+    #[cfg(windows)]
+    pub(crate) fn drop_position(&self, scale: f32) -> Option<egui::Pos2> {
+        let (x, y) = crate::win_ffi::drop_position(self.hwnd)?;
+        Some(egui::pos2(x as f32 / scale, y as f32 / scale))
+    }
     /// The accent colour the visuals were last given.
     pub(crate) const fn accent(&self) -> Option<ui_style::Accent> {
         self.accent
