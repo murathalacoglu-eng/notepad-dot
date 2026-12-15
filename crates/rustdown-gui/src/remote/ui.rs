@@ -1093,6 +1093,15 @@ impl RustdownApp {
                 Action::New => (tr!("New file", "Yeni dosya"), Mark::File),
                 _ => (tr!("Upload", "Yükle"), Mark::Transfer),
             };
+            let blocked = matches!(j.action, Action::Delete(_) | Action::Rename(_))
+                && self.tabs.iter().any(|tab| {
+                    tab.remote
+                        .as_ref()
+                        .is_some_and(|o| j.affected_suffix(o).is_some())
+                        && (matches!(j.action, Action::Delete(_))
+                            || tab.doc.dirty
+                            || r.writing(tab.id))
+                });
             let closed = sheet(ctx, "remote_confirm", title, mark, 480., |ui| {
                 card(ui, |ui| {
                     if let Some(a) = r.get(&j.account) {
@@ -1143,11 +1152,20 @@ impl RustdownApp {
                     }
                     _ => tr!("Upload", "Yükle"),
                 };
+                if blocked {
+                    ui.colored_label(
+                        ui.visuals().warn_fg_color,
+                        tr!(
+                            "Close files and transfers first",
+                            "Önce dosyaları ve aktarımları kapatın"
+                        ),
+                    );
+                }
                 actions(ui, |ui| {
                     if primary(
                         ui,
                         label,
-                        valid_path(&j.path) && !j.path.ends_with('/'),
+                        !blocked && valid_path(&j.path) && !j.path.ends_with('/'),
                         mark == Mark::Remove,
                     ) {
                         r.start(ctx, j.clone());

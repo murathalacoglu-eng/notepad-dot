@@ -134,6 +134,7 @@ impl Remote {
                         status.on_hover_text(tip);
                         let col = (width * 0.22).clamp(52., 144.);
                         ui.allocate_ui(egui::vec2(col, 24.), |ui| {
+                            ui.set_min_width(col);
                             ui.add(
                                 egui::Label::new(egui::RichText::new(&record.account).strong())
                                     .truncate(),
@@ -141,6 +142,7 @@ impl Remote {
                             .on_hover_text(&record.account);
                         });
                         ui.allocate_ui(egui::vec2(col.min(114.), 24.), |ui| {
+                            ui.set_min_width(col.min(114.));
                             ui.add(
                                 egui::Label::new(
                                     egui::RichText::new(record.operation)

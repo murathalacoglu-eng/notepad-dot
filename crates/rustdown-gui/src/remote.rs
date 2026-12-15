@@ -185,6 +185,17 @@ struct Job {
     path: String,
     action: Action,
 }
+impl Job {
+    fn affected_suffix<'a>(&self, origin: &'a Origin) -> Option<&'a str> {
+        if origin.account != self.account {
+            return None;
+        }
+        origin
+            .path
+            .strip_prefix(&self.path)
+            .filter(|s| s.is_empty() || s.starts_with('/'))
+    }
+}
 enum Outcome {
     Listed(Vec<Entry>),
     Loaded(PathBuf, tempfile::TempDir, Hash),
@@ -729,6 +740,27 @@ impl RustdownApp {
                             }
                         }
                         Ok(Outcome::Done) => {
+                            if let Action::Rename(new) = &j.action {
+                                for origin in self.tabs.iter_mut().filter_map(|t| t.remote.as_mut())
+                                {
+                                    if let Some(suffix) = j.affected_suffix(origin) {
+                                        let renamed = format!("{new}{suffix}");
+                                        for pending in &mut self.remote.queue {
+                                            if pending.account == *id
+                                                && pending.path == origin.path
+                                                && pending.action.tab().is_some()
+                                            {
+                                                pending.path.clone_from(&renamed);
+                                            }
+                                        }
+                                        origin.path = renamed;
+                                        #[cfg(windows)]
+                                        {
+                                            origin.recovery = recovery::location(&a, &origin.path);
+                                        }
+                                    }
+                                }
+                            }
                             if j.action.writes()
                                 && let Some(v) = self.remote.views.get(id)
                             {

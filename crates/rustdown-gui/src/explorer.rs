@@ -241,7 +241,7 @@ impl RustdownApp {
                     self.select_sidebar_page(page);
                 } else {
                     self.explorer.hidden_tabs.push(page);
-                    if self.explorer.page == page {
+                    if self.remote.active.is_none() && self.explorer.page == page {
                         self.show_explorer = false;
                     }
                     self.save_preferences();
@@ -251,7 +251,8 @@ impl RustdownApp {
                 self.explorer
                     .hidden_tabs
                     .retain(|&p| p != SidebarPage::Folders);
-                self.show_explorer = !self.show_explorer
+                self.show_explorer = self.remote.active.take().is_some()
+                    || !self.show_explorer
                     || self.explorer.collapsed
                     || self.explorer.page != SidebarPage::Folders;
                 self.explorer.page = SidebarPage::Folders;
@@ -340,6 +341,7 @@ impl RustdownApp {
             ));
             return;
         }
+        self.remote.active = None;
         self.explorer.page = SidebarPage::Folders;
         self.explorer
             .hidden_tabs
@@ -547,7 +549,10 @@ impl RustdownApp {
     }
 
     fn select_sidebar_page(&mut self, page: SidebarPage) {
-        let was_open = self.show_explorer && !self.explorer.collapsed && self.explorer.page == page;
+        let was_open = self.remote.active.take().is_none()
+            && self.show_explorer
+            && !self.explorer.collapsed
+            && self.explorer.page == page;
         self.show_explorer = !was_open;
         self.explorer.page = page;
         if page == SidebarPage::Drafts {
@@ -597,9 +602,6 @@ impl RustdownApp {
             self.explorer.expand_panel();
         }
         if let Some(page) = rail.inner {
-            if self.remote.active.take().is_some() {
-                self.show_explorer = false;
-            }
             self.select_sidebar_page(page);
         }
         if !self.show_explorer || self.explorer.collapsed {
@@ -772,10 +774,13 @@ impl RustdownApp {
         } else {
             None
         };
+        let canonical = crate::tab::canonical_path(path);
         let mut affected = Vec::new();
         for (idx, tab) in self.tabs.iter().enumerate() {
             if let Some(file) = &tab.doc.path
-                && let Ok(suffix) = file.strip_prefix(path)
+                && let Ok(suffix) = file
+                    .strip_prefix(path)
+                    .or_else(|_| file.strip_prefix(&canonical))
             {
                 if tab.doc.dirty
                     || tab.reader.is_some()
@@ -814,9 +819,13 @@ impl RustdownApp {
                 self.close_tab_now(idx);
             }
         }
+        let recent_target = target.as_deref().map(crate::tab::canonical_path);
         self.recent_files.retain_mut(|file| {
-            if let Ok(suffix) = file.strip_prefix(path) {
-                let Some(dest) = &target else {
+            if let Ok(suffix) = file
+                .strip_prefix(&canonical)
+                .or_else(|_| file.strip_prefix(path))
+            {
+                let Some(dest) = &recent_target else {
                     return false;
                 };
                 *file = if suffix.as_os_str().is_empty() {
