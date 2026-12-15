@@ -23,6 +23,7 @@ fn safe_name(n: &str) -> bool {
     !n.is_empty()
         && !matches!(n, "." | "..")
         && !n.contains(['/', '\\', ':', '\0', '\r', '\n'])
+        && !n.contains(char::REPLACEMENT_CHARACTER)
         && !n.chars().any(char::is_control)
 }
 fn valid_path(p: &str) -> bool {
@@ -87,6 +88,7 @@ struct Account {
     timeout: u16,
     local: String,
     codec: String,
+    filename_codec: String,
 }
 impl Account {
     fn new() -> Self {
@@ -794,12 +796,15 @@ mod tests {
             a.secret = std::env::var("TEST_TRANSFER_PASSWORD").map_err(err)?;
             a.protocol = protocol;
             a.port = std::env::var(var).map_err(err)?.parse().map_err(err)?;
+            if protocol == Protocol::Ftp {
+                a.filename_codec = "Windows-1254".into();
+            }
             if protocol == Protocol::Ftps {
+                a.host = "localhost".into();
                 assert!(
                     server::connect(&a).is_err(),
-                    "self-signed certificate must be rejected"
+                    "untrusted certificate must be rejected"
                 );
-                continue;
             }
             if protocol == Protocol::Sftp {
                 let Connection::Verify(pin) = server::connect(&a)? else {
@@ -809,18 +814,28 @@ mod tests {
                 assert!(server::connect(&a).is_err());
                 a.pinned = pin;
             }
-            let Connection::Ready(mut client) = server::connect(&a)? else {
+            // Only this test connector trusts the ephemeral loopback CA.
+            let Connection::Ready(mut client) = server::connect_using(&a, || {
+                use suppaftp::native_tls::{Certificate, TlsConnector};
+                let path = std::env::var("TEST_TRANSFER_CA").map_err(err)?;
+                let ca = Certificate::from_der(&fs::read(path).map_err(err)?).map_err(err)?;
+                TlsConnector::builder()
+                    .add_root_certificate(ca)
+                    .build()
+                    .map_err(err)
+            })?
+            else {
                 return Err("Missing session".into());
             };
             let dir = format!("/{}", a.protocol.label());
             client.mkdir(&dir)?;
-            let file = join(&dir, "sample.txt");
+            let file = join(&dir, "Şirket.txt");
             let bytes = Encoding::Other("Windows-1254")
                 .checked("Şİğ\r\n")
                 .map_err(err)?;
             let first = client.publish(&file, bytes.as_ref(), None, &progress)?;
             let items = client.list(&dir)?;
-            assert!(items.iter().any(|e| e.name == "sample.txt"));
+            assert!(items.iter().any(|e| e.name == "Şirket.txt"));
             let mut read = Vec::new();
             assert_eq!(client.download(&file, &mut read, &progress)?, first);
             assert_eq!(read, bytes.as_ref());

@@ -4,16 +4,16 @@
 
 **[Download for Windows · Windows için indir](https://github.com/murathalacoglu-eng/notepad-dot/releases/latest)**　 [Türkçe](#türkçe)　 [Keyboard shortcuts](#keyboard-shortcuts)　 [Report a bug](https://github.com/murathalacoglu-eng/notepad-dot/issues)
 
-Open a 1 GB log, edit a section and save it without loading the whole file into memory. Write Markdown with a live preview, edit configuration files and run CMD in the folder you’re working in.
+Open a 1 GB log, edit a section and save it without loading the whole file into memory. Edit remote files over SFTP, FTPS or FTP. Convert Windows-1254 and other encodings to UTF-8. Write Markdown with a live preview, edit configuration files and run CMD in the folder you’re working in.
 
 **Windows 10 / 11 x64** · **12 languages** · **Portable ZIP or installer** · **MIT**
 
-| Download 1.2.6 | Choose this if you want to… |
+| Download 1.3.0 | Choose this if you want to… |
 | --- | --- |
-| **[Windows installer · Kurulum EXE](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.2.6/NotepadDot-1.2.6-setup.exe)** | Add a Start menu entry, register file types or enable Markdown preview in File Explorer. |
-| **[Portable edition · Taşınabilir ZIP](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.2.6/NotepadDot-1.2.6-portable.zip)** | Extract the ZIP and run `NotepadDot.exe`. Settings stay in the adjacent `data` folder. |
+| **[Windows installer · Kurulum EXE](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.3.0/NotepadDot-1.3.0-setup.exe)** | Add a Start menu entry, register file types or enable Markdown preview in File Explorer. |
+| **[Portable edition · Taşınabilir ZIP](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.3.0/NotepadDot-1.3.0-portable.zip)** | Extract the ZIP and run `NotepadDot.exe`. Settings stay in the adjacent `data` folder. |
 
-The binaries are unsigned. Compare the SHA-256 hash with the matching checksum on the [release page](https://github.com/murathalacoglu-eng/notepad-dot/releases/tag/v1.2.6) before running them.
+The binaries are unsigned. Compare the SHA-256 hash with the matching checksum on the [release page](https://github.com/murathalacoglu-eng/notepad-dot/releases/tag/v1.3.0) before running them.
 
 ## Large file editor for Windows
 
@@ -23,7 +23,47 @@ Working with a big log file? Open it with **Ctrl+O**. At 8 MiB, Notepad. switche
 - Saving streams a replacement file in the same folder. Keep enough free disk space for one complete copy.
 - Printing and PDF export are available in the regular editor. Large files use the section editor.
 
-## New in 1.2.6 · Yenilikler
+## FTP, FTPS and SFTP editor for Windows
+
+1. Choose **FTP/SFTP → New connection**. Enter the host, username and remote folder. For SFTP, enter a password or choose a private key. Check the SHA-256 fingerprint with the server administrator before trusting it. Choose **Save and connect**.
+2. Tick the accounts you want in the left sidebar. Click an account to open its panel. Double-click a file to edit it. **Ctrl+P** can search open files and the last directory listing for each account without connecting again.
+3. For older FTP and FTPS servers, set **File name encoding** independently of file contents. Check the document encoding at the bottom. A **?** marks a guess. **Reopen with encoding** interprets the existing bytes again. **Convert to encoding** changes how the next save writes the text. Unrepresentable characters block the save.
+4. Press **Ctrl+S**, check the account and path, then confirm. The app verifies the upload and checks the server copy against the opening hash. If it changed, save a separate copy and compare. To upload new files or folders, drop them onto the account panel. Change the target name in the confirmation dialog if needed.
+
+| Connection | Authentication and transport |
+| --- | --- |
+| SFTP | SSH password or private key. The accepted host key is pinned. |
+| FTPS | Explicit TLS with certificate validation. |
+| FTP | Passive, binary transfer. Passwords and data travel in clear text. Use SFTP or FTPS when available. |
+
+**Account backup.** Use **FTP/SFTP → Import / Export** and set an export password. Saved passwords are excluded by default. Private keys are never included. The installed app protects `accounts.npvault` with your Windows user account. Portable mode uses a master password. Keep a separate encrypted export before changing PCs.
+
+**Limits.** Remote editing downloads a temporary working file first. Large files use section editing after download. Keep enough free space for a complete copy and its replacement. Transfers restart from the beginning. On servers without direct replacement, the app temporarily renames the original and attempts rollback on failure. This operation is not atomic. Keep independent backups of important files.
+
+## FTP/SFTP ile uzak dosya düzenleme
+
+1. **FTP/SFTP → Yeni bağlantı** menüsünde sunucuyu, kullanıcı adını ve uzak klasörü girin. SFTP için parola veya özel anahtar kullanabilirsiniz. **Kaydet ve bağlan** seçeneğine tıklayın. İlk bağlantıda SSH parmak izini sunucu yöneticinizle doğrulayın.
+2. Solda görmek istediğiniz hesapları işaretleyin. Hesap adına tıklayıp dosyaya çift tıklayın. **Ctrl+P** açık dosyaları ve hesapların son listelenen klasörlerindeki dosyaları arar.
+3. **Ctrl+S** ile kaydederken hesap ve yolu kontrol edin. Sunucudaki dosya değişmişse kayıt durur. **Sunucuda farklı kaydet** veya **Yerel kopya kaydet** ile çalışmanızı koruyabilirsiniz. Yeni dosya ve klasörleri hesap paneline sürükleyip bırakarak yükleyebilirsiniz.
+4. Normal boyutlu bir dosyanın yüklemesi başarısız olduysa aynı Windows kullanıcısıyla aynı hesap ve dosyayı yeniden açın. Kurtarma kopyası varsa **FTP/SFTP → Gönderilmemiş değişiklikleri kurtar** seçeneği görünür. Değişiklikleri denetleyip yeniden kaydedin.
+
+**Hesapları taşıma.** **FTP/SFTP → İçe aktar / Dışa aktar** ile parolalı bir yedek oluşturun. Kayıtlı parolaları eklemek isteğe bağlıdır. Özel anahtar dosyaları pakete girmez. Kurulu sürümde kasa Windows kullanıcınıza bağlıdır. Taşınabilir sürümde ana parola kullanın. Düz FTP parolayı ve içeriği açık gönderir. Mümkünse SFTP veya FTPS seçin.
+
+**Sınırlar.** Uzak dosya önce geçici bir klasöre tamamen indirilir. Büyük dosyaları daha sonra bölüm bölüm düzenleyebilirsiniz. Kesilen aktarım baştan başlar. Doğrudan değiştirmeyi desteklemeyen sunucularda uygulama eski dosyayı geçici olarak yeniden adlandırır ve hata durumunda geri yüklemeyi dener. Bu sırada bağlantı koparsa sunucuda geçici bir yedek kalabilir.
+
+## Character encoding · Karakter kodlaması
+
+Click the encoding in the status bar of the regular editor to preview, reopen or convert a file. The 46 choices include byte-order and BOM variants.
+
+FTP ve FTPS hesaplarında **Dosya adı kodlaması** ile içerik kodlamasını ayrı ayrı seçebilirsiniz. Normal editörde durum çubuğundaki kodlamaya tıklayın. Listede `Latin-5` veya `CP1254` gibi adlarla arama yapabilirsiniz. **?** otomatik tahmini gösterir. Örneğin `Ýstanbul` görünüyorsa **Başka kodlamayla yeniden aç → Windows-1254** önizlemesini kontrol edin. Metni UTF-8 olarak kaydetmek için **Kodlamaya dönüştür → UTF-8** seçin ve **Ctrl+S** tuşlarına basın. Hedef kodlamanın desteklemediği bir karakter varsa kayıt engellenir.
+
+| Family · Aile | Options · Seçenekler |
+| --- | --- |
+| Unicode | UTF-8 with or without BOM, UTF-16 and UTF-32 LE/BE with or without BOM |
+| Turkish · Türkçe | Windows-1254, ISO-8859-9 (Latin-5), DOS-857 |
+| Other · Diğer | ASCII, Windows-1250–1258, ISO-8859-1–11 and 13–16, DOS-437/850/866, KOI8-R/U, Shift_JIS, EUC-JP, GB18030, Big5, EUC-KR |
+
+## Multi-cursor undo · Çoklu imleçte geri alma
 
 **Undo keeps your cursors.** Press **Ctrl+Z** after a multi-cursor edit to restore all selections and their directions. Type again to replace them together, or use **Ctrl+Y** or **Ctrl+Shift+Z** to redo. This works in the regular editor and in **Edit section** for large files.
 

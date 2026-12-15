@@ -264,6 +264,10 @@ impl Remote {
                     for p in [Protocol::Sftp, Protocol::Ftps, Protocol::Ftp] {
                         if ui.selectable_value(&mut a.protocol, p, p.label()).changed() {
                             a.port = if p == Protocol::Sftp { 22 } else { 21 };
+                            a.key.clear();
+                            a.secret.clear();
+                            a.remember = false;
+                            a.pinned.clear();
                         }
                     }
                 });
@@ -298,6 +302,28 @@ impl Remote {
                         }
                     });
                 ui.end_row();
+                if a.protocol != Protocol::Sftp {
+                    ui.label(tr!("File name encoding", "Dosya adı kodlaması"));
+                    egui::ComboBox::from_id_salt("ftp_names")
+                        .selected_text(if a.filename_codec.is_empty() {
+                            "UTF-8"
+                        } else {
+                            &a.filename_codec
+                        })
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut a.filename_codec, String::new(), "UTF-8");
+                            for &enc in crate::encoding::ALL {
+                                if let crate::encoding::Encoding::Other(label) = enc {
+                                    ui.selectable_value(
+                                        &mut a.filename_codec,
+                                        label.to_owned(),
+                                        label,
+                                    );
+                                }
+                            }
+                        });
+                    ui.end_row();
+                }
                 ui.label(tr!("Timeout (s)", "Zaman aşımı (sn)"));
                 ui.add(egui::DragValue::new(&mut a.timeout).range(3..=120));
                 ui.end_row();

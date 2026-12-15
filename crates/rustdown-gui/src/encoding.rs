@@ -165,6 +165,18 @@ impl Encoding {
             Other(n) => n,
         }
     }
+    fn menu_name(self) -> Cow<'static, str> {
+        match self {
+            Other("ISO-8859-1") => "ISO-8859-1 · Latin-1".into(),
+            Other("ISO-8859-9") => "ISO-8859-9 · Latin-5".into(),
+            Other(label) if label.starts_with("Windows-") || label.starts_with("DOS-") => format!(
+                "{label} · CP{}",
+                label.split_once('-').map_or("", |(_, digits)| digits)
+            )
+            .into(),
+            _ => self.label().into(),
+        }
+    }
     pub(crate) fn named(name: &str) -> Option<Self> {
         ALL.iter()
             .copied()
@@ -431,11 +443,36 @@ impl crate::RustdownApp {
                     !reopen || (!self.tab().doc.dirty && self.tab().doc.path.is_some()),
                     |ui| {
                         ui.menu_button(title, |ui| {
+                            let id = ui.make_persistent_id(("encoding_filter", reopen));
+                            let mut query = ui
+                                .data_mut(|d| d.get_temp::<String>(id))
+                                .unwrap_or_default();
+                            ui.horizontal(|ui| {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut query)
+                                        .desired_width(160.0)
+                                        .hint_text(tr!("Search", "Ara")),
+                                );
+                                if ui.small_button("×").clicked() {
+                                    query.clear();
+                                }
+                            });
+                            let filter = query.to_ascii_lowercase().replace([' ', '-'], "");
+                            ui.data_mut(|d| d.insert_temp(id, query));
                             egui::ScrollArea::vertical()
                                 .max_height(330.0)
                                 .show(ui, |ui| {
                                     for &enc in ALL {
-                                        let item = ui.selectable_label(active == enc, enc.label());
+                                        let name = enc.menu_name();
+                                        if !filter.is_empty()
+                                            && !name
+                                                .to_ascii_lowercase()
+                                                .replace([' ', '-'], "")
+                                                .contains(&filter)
+                                        {
+                                            continue;
+                                        }
+                                        let item = ui.selectable_label(active == enc, &*name);
                                         if reopen && item.hovered() {
                                             let tab = self.tab();
                                             let sample = tab
@@ -454,6 +491,7 @@ impl crate::RustdownApp {
                                             }
                                         }
                                         if item.clicked() {
+                                            ui.data_mut(|d| d.remove::<String>(id));
                                             let tab = self.tab_mut();
                                             if reopen {
                                                 if let Some(path) = tab.doc.path.clone() {

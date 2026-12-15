@@ -65,7 +65,28 @@ fn socket(addr: std::net::SocketAddr, timeout: Duration) -> std::io::Result<TcpS
     stream.set_write_timeout(Some(timeout))?;
     Ok(stream)
 }
+// FTP control messages and directory entries may use a different
+// character set from the binary contents of the selected document.
+#[derive(Debug)]
+struct FileNames(super::Encoding);
+impl suppaftp::Encoding for FileNames {
+    fn decode(&self, bytes: &[u8]) -> String {
+        self.0
+            .decode(bytes)
+            .unwrap_or_else(|_| char::REPLACEMENT_CHARACTER.to_string())
+    }
+    fn encode(&self, text: &str) -> std::io::Result<Vec<u8>> {
+        Ok(self.0.checked(text)?.into_owned())
+    }
+}
+
 pub(super) fn connect(a: &Account) -> Result<Connection> {
+    connect_using(a, || TlsConnector::new().map_err(err))
+}
+pub(super) fn connect_using(
+    a: &Account,
+    tls: impl FnOnce() -> Result<TlsConnector>,
+) -> Result<Connection> {
     a.validate()?;
     let timeout = Duration::from_secs(u64::from(a.timeout.clamp(3, 120)));
     let stream = (a.host.as_str(), a.port)
@@ -104,7 +125,7 @@ pub(super) fn connect(a: &Account) -> Result<Connection> {
     let peer = stream.peer_addr().map_err(err)?.ip();
     let mut ftp = Ftp::connect_with_stream(stream).map_err(err)?;
     if a.protocol == Protocol::Ftps {
-        let tls = NativeTlsConnector::from(TlsConnector::new().map_err(err)?);
+        let tls = NativeTlsConnector::from(tls()?);
         ftp = ftp.into_secure(tls, &a.host).map_err(err)?;
     }
     ftp = ftp.passive_stream_builder(move |mut addr| {
@@ -113,6 +134,9 @@ pub(super) fn connect(a: &Account) -> Result<Connection> {
     });
     ftp.login(&a.user, &a.secret)
         .map_err(|_| tr!("Authentication failed", "Kimlik doğrulanamadı").to_owned())?;
+    if let Some(codec @ super::Encoding::Other(_)) = super::Encoding::named(&a.filename_codec) {
+        ftp.set_encoding(FileNames(codec));
+    }
     ftp.transfer_type(suppaftp::types::FileType::Binary)
         .map_err(err)?;
     Ok(Connection::Ready(Server::Ftp(Box::new(ftp))))
@@ -145,6 +169,13 @@ impl Server {
                     .or_else(|_| f.list(Some(path)))
                     .map_err(err)?;
                 for line in lines {
+                    if line.contains(char::REPLACEMENT_CHARACTER) {
+                        return Err(tr!(
+                            "Check file name encoding",
+                            "Dosya adı kodlamasını kontrol edin"
+                        )
+                        .to_owned());
+                    }
                     if line.starts_with("total ")
                         || line.to_ascii_lowercase().contains("type=cdir;")
                         || line.to_ascii_lowercase().contains("type=pdir;")
