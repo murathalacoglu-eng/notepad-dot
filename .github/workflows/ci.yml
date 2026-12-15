@@ -32,6 +32,27 @@ jobs:
           # Separate cache for the quick `ci` profile's target/ci output.
           key: profile-ci
 
+      - name: Render sample dialogs with Windows fonts
+        shell: pwsh
+        run: |
+          $source = 'crates/rustdown-gui/src/remote.rs'
+          $env:PREVIEW_DIR = Join-Path $env:RUNNER_TEMP 'dialogs'
+          $before = [IO.File]::ReadAllBytes($source)
+          try {
+            Add-Content -LiteralPath $source -Value (Get-Content tools/dialog-preview.rs -Raw)
+            cargo test --locked -p rustdown-app --bin NotepadDot render_remote_sheets -- --nocapture
+          } finally {
+            [IO.File]::WriteAllBytes($source, $before)
+          }
+
+      - name: Save sample renders
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: remote-dialogs
+          path: ${{ runner.temp }}/dialogs
+          if-no-files-found: error
+          retention-days: 2
+
       - name: Format
         run: cargo fmt --all -- --check
 
