@@ -810,6 +810,12 @@ mod tests {
                     "{label}"
                 );
                 assert!(find_text(&output, "secret-sample").is_none());
+                if label == "Bağlantıyı düzenle" {
+                    assert!(
+                        find_text(&output, "Kaydet ve bağlan")
+                            .is_some_and(|rect| SCREEN.contains_rect(rect))
+                    );
+                }
             }
         }
     }
