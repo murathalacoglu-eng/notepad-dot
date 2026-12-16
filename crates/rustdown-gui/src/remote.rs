@@ -1,4 +1,5 @@
 //! Remote documents belong to their opening account, not the current sidebar.
+pub(crate) mod preview;
 mod profiles_text;
 #[cfg(windows)]
 mod recovery;
@@ -166,7 +167,7 @@ pub(crate) struct Origin {
     hash: Hash,
     #[cfg(windows)]
     recovery: Option<PathBuf>,
-    _folder: tempfile::TempDir,
+    pub(crate) folder: Arc<tempfile::TempDir>,
 }
 #[derive(Clone)]
 enum Action {
@@ -294,6 +295,7 @@ pub(crate) struct Remote {
     selected: Vec<String>,
     pub(crate) active: Option<String>,
     views: HashMap<String, View>,
+    pub(super) requested_file: Option<(String, String)>,
     queue: VecDeque<Job>,
     running: Option<Running>,
     confirm: Option<Job>,
@@ -615,7 +617,9 @@ fn execute(account: &Account, job: &Job, progress: &Progress) -> Result<Outcome>
             let path = folder.path().join(format!("document.{ext}"));
             let hash =
                 server.download(remote_path, fs::File::create(&path).map_err(err)?, progress)?;
-            crate::explorer_fs::check_text_file(&path)?;
+            if !preview::supported(&path) {
+                crate::explorer_fs::check_text_file(&path)?;
+            }
             return Ok(Outcome::Loaded(path, folder, hash));
         }
         Action::Download(local) => server.download_file(remote_path, local, progress)?,
@@ -681,6 +685,9 @@ fn execute(account: &Account, job: &Job, progress: &Progress) -> Result<Outcome>
 impl RustdownApp {
     pub(crate) fn remote_save(&mut self, index: usize) {
         let tab = &self.tabs[index];
+        if tab.media.is_some() {
+            return;
+        }
         let Some(o) = &tab.remote else {
             return;
         };
@@ -706,6 +713,9 @@ impl RustdownApp {
         self.remote.enqueue(&o.account, o.path.clone(), action);
     }
     pub(crate) fn remote_frame(&mut self, ctx: &egui::Context) {
+        if let Some((id, path)) = self.remote.requested_file.take() {
+            self.open_remote(&id, path);
+        }
         #[cfg(windows)]
         {
             self.remote.drag_pos = if !self.remote.dialog_open()
@@ -803,9 +813,9 @@ impl RustdownApp {
                             }) {
                                 self.activate_tab(idx);
                             } else {
-                                match Tab::from_path(local.clone()) {
+                                match remote_tab(&local) {
                                     Ok(mut tab) => {
-                                        if tab.reader.is_none()
+                                        if tab.text_editor()
                                             && let Some(enc) = Encoding::named(&a.codec)
                                             && tab.encoding.bom().is_empty()
                                             && !tab.encoding.is_utf8()
@@ -823,9 +833,13 @@ impl RustdownApp {
                                             label: a.name,
                                             path: path.clone(),
                                             hash,
-                                            _folder: folder,
+                                            folder: Arc::new(folder),
                                         });
-                                        tab.mode = crate::Mode::Raw;
+                                        tab.mode = if tab.media.is_some() {
+                                            crate::Mode::Preview
+                                        } else {
+                                            crate::Mode::Raw
+                                        };
                                         self.add_tab(tab);
                                     }
                                     Err(e) => self.remote.message = err(e),
@@ -971,6 +985,15 @@ impl Remote {
         }
     }
 }
+fn remote_tab(local: &Path) -> std::io::Result<Tab> {
+    if preview::supported(local) {
+        let mut tab = Tab::default();
+        tab.doc.path = Some(local.to_owned());
+        tab.media = Some(preview::Viewer::default());
+        return Ok(tab);
+    }
+    Tab::from_path(local.to_owned())
+}
 impl RustdownApp {
     pub(crate) fn open_remote(&mut self, id: &str, path: String) {
         if let Some(i) = self.tabs.iter().position(|t| {
@@ -979,7 +1002,13 @@ impl RustdownApp {
                 .is_some_and(|o| o.account == id && o.path == path)
         }) {
             self.activate_tab(i);
-        } else {
+        } else if !self
+            .remote
+            .queue
+            .iter()
+            .chain(self.remote.running.iter().map(|r| &r.job))
+            .any(|j| j.account == id && j.path == path && matches!(j.action, Action::Open))
+        {
             self.remote.enqueue(id, path, Action::Open);
         }
     }
@@ -1013,7 +1042,7 @@ mod tests {
             hash: [1; 32],
             #[cfg(windows)]
             recovery: None,
-            _folder: folder,
+            folder: Arc::new(folder),
         });
         app.add_tab(tab);
         let ctx = egui::Context::default();
@@ -1213,6 +1242,107 @@ mod tests {
         app.remote.show_queue = true;
         assert!(app.remote.panel_visible());
         assert!(app.preferences().expand_transfers);
+        Ok(())
+    }
+    #[test]
+    fn remote_preview_clicks_and_read_only_tab() -> Result<()> {
+        use crate::{commands::AppCommand, test_harness::Harness};
+        for name in ["resim.PNG", "belge.pdf"] {
+            let mut app = RustdownApp::default();
+            let mut a = Account::new();
+            a.name = "Fixture".into();
+            let id = a.id.clone();
+            let path = format!("/{name}");
+            app.remote.accounts.push(a);
+            app.remote.active = Some(id.clone());
+            app.remote.checked = true;
+            app.remote.views.insert(
+                id.clone(),
+                View {
+                    dir: "/".to_owned(),
+                    rows: vec![Entry {
+                        name: name.into(),
+                        dir: false,
+                        size: 120,
+                    }],
+                    ..Default::default()
+                },
+            );
+            let harness = Harness::new();
+            let ctx = &harness.ctx;
+            let frame = |r: &mut Remote, events| {
+                let mut raw = crate::diagnostics::diagnostics_raw_input();
+                raw.events = events;
+                let _ = ctx.run(raw, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| r.panel(ui));
+                });
+            };
+            frame(&mut app.remote, vec![]);
+            frame(&mut app.remote, vec![]);
+            let pos = ctx
+                .read_response(egui::Id::new(("ftp_entry", &id, &path)))
+                .ok_or("no media row")?
+                .rect
+                .center();
+            for double in [false, true] {
+                for pressed in [true, false] {
+                    frame(
+                        &mut app.remote,
+                        vec![
+                            egui::Event::PointerMoved(pos),
+                            egui::Event::PointerButton {
+                                pos,
+                                pressed,
+                                button: egui::PointerButton::Primary,
+                                modifiers: egui::Modifiers::NONE,
+                            },
+                        ],
+                    );
+                }
+                assert_eq!(app.remote.views[&id].selected, path);
+                assert_eq!(app.remote.requested_file.is_some(), double);
+            }
+            let request = app
+                .remote
+                .requested_file
+                .take()
+                .ok_or("missing open request")?;
+            app.open_remote(&request.0, request.1);
+            app.open_remote(&id, path.clone());
+            assert_eq!(app.remote.queue.len(), 1);
+            let job = app.remote.queue.pop_front().ok_or("no download")?;
+            assert!(matches!(job.action, Action::Open));
+            let folder = tempfile::tempdir().map_err(err)?;
+            let file = folder.path().join(name);
+            let original = b"\0\xff\xfe not text";
+            fs::write(&file, original).map_err(err)?;
+            let (tx, rx) = mpsc::channel();
+            tx.send(Ok(Outcome::Loaded(file.clone(), folder, [1; 32])))
+                .map_err(err)?;
+            app.remote.running = Some(Running {
+                #[cfg(windows)]
+                worker: None,
+                job,
+                rx,
+                progress: Arc::default(),
+                start: Instant::now(),
+            });
+            app.remote_frame(ctx);
+            assert!(app.tab().media.is_some());
+            assert_eq!(app.mode, crate::Mode::Preview);
+            assert!(app.tab().doc.text.is_empty());
+            assert_eq!(app.tab().title(), format!("{name} · Fixture"));
+            app.execute(AppCommand::Save, ctx);
+            app.execute(AppCommand::Duplicate, ctx);
+            app.remote_save(app.active);
+            app.open_remote(&id, path);
+            assert!(app.remote.queue.is_empty());
+            assert_eq!(app.tabs.len(), 1);
+            assert!(!app.tab().doc.dirty);
+            assert_eq!(fs::read(&file).map_err(err)?, original);
+            drop(app);
+            assert!(!file.exists());
+        }
         Ok(())
     }
     #[test]
@@ -1504,6 +1634,40 @@ mod tests {
             };
             let dir = format!("/{}", a.protocol.label());
             client.mkdir(&dir)?;
+            #[cfg(windows)]
+            if protocol != Protocol::Ftps {
+                let pictures = join(&dir, "img");
+                client.mkdir(&pictures)?;
+                let pdf = preview::sample_pdf();
+                for (name, data) in [
+                    (
+                        "iuf.png",
+                        include_bytes!("../../../assets/icon.png").as_slice(),
+                    ),
+                    ("pages.pdf", pdf.as_bytes()),
+                ] {
+                    let path = join(&pictures, name);
+                    let hash = client.publish(&path, data, None, &progress)?;
+                    let job = Job {
+                        account: a.id.clone(),
+                        path: path.clone(),
+                        action: Action::Open,
+                    };
+                    let Outcome::Loaded(file, _folder, downloaded) =
+                        execute(&a, &job, &Progress::default())?
+                    else {
+                        return Err("preview download".into());
+                    };
+                    assert_eq!(hash, downloaded);
+                    if name == "iuf.png" {
+                        assert!(file.ends_with("document.png"));
+                    }
+                    assert!(remote_tab(&file).map_err(err)?.media.is_some());
+                    assert_eq!(fs::read(file).map_err(err)?, data);
+                    client.remove(&path, false)?;
+                }
+                client.remove(&pictures, true)?;
+            }
             let file = join(&dir, "Şirket.txt");
             let bytes = Encoding::Other("Windows-1254")
                 .checked("Şİğ\r\n")

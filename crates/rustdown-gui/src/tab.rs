@@ -65,6 +65,7 @@ pub(crate) struct Tab {
     pub(crate) history: crate::edit_history::History,
     pub(crate) remote: Option<crate::remote::Origin>,
     pub(crate) reader: Option<crate::large_file::Reader>,
+    pub(crate) media: Option<crate::remote::preview::Viewer>,
     pub(crate) encoding: crate::encoding::Encoding,
     pub(crate) original_encoding: Option<crate::encoding::Encoding>,
     /// How this document is shown.  While the tab is active the app's
@@ -117,6 +118,7 @@ impl Default for Tab {
             history: crate::edit_history::History::default(),
             remote: None,
             reader: None,
+            media: None,
             encoding: crate::encoding::Encoding::Utf8,
             original_encoding: None,
             mode: crate::Mode::default(),
@@ -146,6 +148,9 @@ pub(crate) fn canonical_path(path: &Path) -> PathBuf {
 }
 
 impl Tab {
+    pub(crate) const fn text_editor(&self) -> bool {
+        self.reader.is_none() && self.media.is_none()
+    }
     /// Open `path` into a new tab.  A missing file becomes an empty document
     /// bound to that path (saved on first Save).
     pub(crate) fn from_path(path: PathBuf) -> io::Result<Self> {
@@ -453,7 +458,7 @@ impl Tab {
     /// Returns `false` when the dialog was cancelled, the write failed, or a
     /// question about the changed file must be answered first.
     pub(crate) fn save_doc(&mut self, save_as: bool) -> bool {
-        if self.reader.is_some() || (!save_as && self.remote.is_some()) {
+        if !self.text_editor() || (!save_as && self.remote.is_some()) {
             return false;
         }
         let Some((path, update_doc_path)) = self.save_path_choice(save_as) else {

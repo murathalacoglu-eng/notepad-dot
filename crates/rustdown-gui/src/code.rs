@@ -110,7 +110,7 @@ impl RustdownApp {
         self.tab().syntax(&self.code.settings)
     }
     pub(crate) fn coding(&self) -> bool {
-        self.tab().reader.is_none() && !matches!(self.language(), "Markdown" | "Text")
+        self.tab().text_editor() && !matches!(self.language(), "Markdown" | "Text")
     }
     fn caret(&self, ctx: &egui::Context) -> usize {
         let tab = self.tab();

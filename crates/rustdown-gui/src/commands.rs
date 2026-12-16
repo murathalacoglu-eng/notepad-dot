@@ -258,6 +258,9 @@ pub(crate) const fn editor_handled_shortcuts() -> [(KeyboardShortcut, AppCommand
 }
 
 impl AppCommand {
+    pub(crate) const fn blocked_in_preview(&self) -> bool {
+        self.requires_document() || matches!(self, Self::Find | Self::FindNext | Self::FindPrevious)
+    }
     pub(crate) const fn requires_document(&self) -> bool {
         matches!(
             self,
@@ -316,6 +319,15 @@ impl RustdownApp {
 
     /// Run one command against the app / active tab.
     pub(crate) fn execute(&mut self, cmd: AppCommand, ctx: &egui::Context) {
+        if let Some(media) = self.tab_mut().media.as_mut() {
+            match cmd {
+                AppCommand::ZoomIn => return media.adjust(1.25),
+                AppCommand::ZoomOut => return media.adjust(0.8),
+                AppCommand::ZoomReset => return media.adjust(0.),
+                _ if cmd.blocked_in_preview() => return,
+                _ => {}
+            }
+        }
         let remote_document = self.tab().remote.is_some();
         if let Some(reader) = self.tab_mut().reader.as_mut() {
             match cmd {

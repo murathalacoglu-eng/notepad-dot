@@ -87,7 +87,7 @@ impl RustdownApp {
     /// Bottom status bar (see the module docs).
     pub(crate) fn show_status_bar(&mut self, ctx: &egui::Context) {
         let has_notice = self.tab().error.is_some();
-        let show_stats = self.status_bar_visible && self.tab().reader.is_none();
+        let show_stats = self.status_bar_visible && self.tab().text_editor();
         if !show_stats && !has_notice {
             return;
         }

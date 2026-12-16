@@ -811,7 +811,7 @@ impl RustdownApp {
         }
         #[cfg(windows)]
         if let Some(file) = self.tab().remote.as_ref().and_then(|o| o.recovery.as_ref())
-            && self.tab().reader.is_none()
+            && self.tab().text_editor()
             && !self.tab().doc.dirty
             && file.is_file()
             && ui
@@ -835,7 +835,7 @@ impl RustdownApp {
             ui.close();
         }
         if let Some(o) = &self.tab().remote
-            && self.tab().reader.is_none()
+            && self.tab().text_editor()
             && ui
                 .button(tr!("Save remote copy", "Sunucuda farklı kaydet"))
                 .clicked()
@@ -866,13 +866,13 @@ impl RustdownApp {
             .set_file_name(o.path.rsplit('/').next().unwrap_or("file.txt"))
             .save_file()
         {
-            let result = if tab.reader.is_some() {
+            let result = if tab.text_editor() {
+                crate::disk::io::atomic_write_text(&path, &tab.doc.text, tab.encoding).map_err(err)
+            } else {
                 tab.doc.path.as_ref().map_or_else(
                     || Err("path".to_owned()),
                     |p| std::fs::copy(p, path).map(|_| ()).map_err(err),
                 )
-            } else {
-                crate::disk::io::atomic_write_text(&path, &tab.doc.text, tab.encoding).map_err(err)
             };
             if let Err(e) = result {
                 self.remote.message = e;

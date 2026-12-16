@@ -209,7 +209,7 @@ impl Tab {
     }
 
     pub(crate) fn tick_disk_sync(&mut self, ctx: &egui::Context) {
-        if self.reader.is_some() {
+        if !self.text_editor() {
             return;
         }
         self.drain_disk_read_results();

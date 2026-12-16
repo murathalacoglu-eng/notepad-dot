@@ -569,6 +569,10 @@ impl Remote {
                 #[cfg(not(windows))]
                 drop(path);
             }
+            Some(Command::Request(path, Action::Open)) => {
+                self.requested_file = Some((id, path));
+                ui.ctx().request_repaint();
+            }
             Some(Command::Request(path, action)) => self.enqueue(&id, path, action),
             Some(Command::Rename(path, name)) => {
                 self.rename = Some((id, path));

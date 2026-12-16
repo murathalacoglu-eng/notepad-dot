@@ -360,7 +360,7 @@ impl RustdownApp {
                 .tabs
                 .iter()
                 .filter(|t| {
-                    t.reader.is_none() && (search.scope == 2 || search.scope < 2 && t.id == tab.id)
+                    t.text_editor() && (search.scope == 2 || search.scope < 2 && t.id == tab.id)
                 })
                 .map(|t| Source {
                     id: Some(t.id),

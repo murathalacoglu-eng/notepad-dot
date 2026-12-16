@@ -409,6 +409,17 @@ impl RustdownApp {
         let wrap = self.word_wrap;
         let writing = self.remote.writing(self.tab().id);
         let tab = self.tab_mut();
+        if let (Some(media), Some(path), Some(origin)) =
+            (&mut tab.media, tab.doc.path.as_deref(), &tab.remote)
+        {
+            let panel = egui::CentralPanel::default()
+                .frame(panel_frame)
+                .show(ctx, |ui| {
+                    media.show(ui, path, &origin.folder, tab.id);
+                });
+            self.drop_on_document(&panel.response);
+            return;
+        }
         if let (Some(reader), Some(path)) = (&mut tab.reader, tab.doc.path.as_deref()) {
             let panel = egui::CentralPanel::default()
                 .frame(panel_frame)

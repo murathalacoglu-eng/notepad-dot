@@ -124,8 +124,8 @@ fn guide() -> [(&'static str, &'static str, AppCommand); 9] {
         (
             "FTP / SFTP · SSH",
             tr!(
-                "Select an account to connect. Drop files on a remote folder to upload. Use SSH for commands.",
-                "Bağlanmak için hesap seçin. Yüklemek için dosyaları uzak klasöre bırakın. Komutlar için SSH kullanın."
+                "Double-click a remote file to edit text or preview images and PDFs. Drop files to upload. Use SSH for commands.",
+                "Uzak dosyaya çift tıklayın. Metinler düzenleme, resimler ve PDF’ler önizleme sekmesinde açılır. Yüklemek için sürükleyip bırakın. Komutlar için SSH kullanın."
             ),
             #[cfg(windows)]
             C::ToggleSsh,

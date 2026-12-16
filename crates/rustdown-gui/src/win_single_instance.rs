@@ -8,6 +8,8 @@
 //! Design (Windows):
 //! - One pipe per user session: `\\.\pipe\<app id>-s<session>-<user>`.
 //!   Pipe names are machine-wide, hence the session id and user name.
+//!   Portable copies also identify their data folder so a running installed
+//!   version cannot intercept launches intended for a different profile.
 //! - Election: the first process to create the pipe with
 //!   `FILE_FLAG_FIRST_PIPE_INSTANCE` is the primary.  That create is atomic,
 //!   so two launches at the same moment cannot both win, and the pipe
@@ -149,6 +151,16 @@ pub(crate) fn pipe_name(session: Option<u32>, user: Option<&str>) -> String {
                 '_'
             }
         }));
+    }
+    name
+}
+
+fn profile_pipe(session: Option<u32>, user: Option<&str>, portable: Option<&Path>) -> String {
+    use sha2::{Digest, Sha256};
+    let mut name = pipe_name(session, user);
+    if let Some(dir) = portable {
+        let hash = Sha256::digest(dir.as_os_str().as_encoded_bytes());
+        let _ = write!(name, "-portable-{hash:x}");
     }
     name
 }
@@ -357,7 +369,7 @@ pub(crate) mod pipe {
 
     use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_NO_DATA, ERROR_PIPE_BUSY};
 
-    use super::{Connect, Listener, Transport, pipe_name};
+    use super::{Connect, Listener, Transport, profile_pipe};
     use crate::win_ffi;
 
     fn is_os_error(err: &io::Error, code: u32) -> bool {
@@ -373,7 +385,11 @@ pub(crate) mod pipe {
         pub(crate) fn for_current_session() -> Self {
             let user = std::env::var("USERNAME").ok();
             Self {
-                name: pipe_name(win_ffi::current_session_id(), user.as_deref()),
+                name: profile_pipe(
+                    win_ffi::current_session_id(),
+                    user.as_deref(),
+                    crate::app_identity::portable_dir(),
+                ),
             }
         }
     }
@@ -671,6 +687,16 @@ mod tests {
             ]
         );
         assert!(request.encode().is_some());
+    }
+
+    #[test]
+    fn portable_launch_targets_only_its_own_profile() {
+        let name = |dir| profile_pipe(Some(2), Some("alice"), dir);
+        let portable = name(Some(Path::new(r"D:\Notepad\data")));
+        assert_eq!(name(None), pipe_name(Some(2), Some("alice")));
+        assert_ne!(portable, name(None));
+        assert_eq!(portable, name(Some(Path::new(r"D:\Notepad\data"))));
+        assert_ne!(portable, name(Some(Path::new(r"E:\Notepad\data"))));
     }
 
     #[test]

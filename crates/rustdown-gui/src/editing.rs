@@ -254,6 +254,10 @@ impl RustdownApp {
         }
     }
     pub(crate) fn run_tool(&mut self, ctx: &egui::Context, tool: Tool) {
+        if self.tab().media.is_some() && !matches!(tool, Tool::Settings | Tool::Palette) {
+            self.notify(ctx, tr!("Read only", "Salt okunur"));
+            return;
+        }
         if self.tab().reader.is_some()
             && !matches!(tool, Tool::Settings | Tool::Palette | Tool::Advanced)
         {

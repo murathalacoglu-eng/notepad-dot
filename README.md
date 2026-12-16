@@ -12,14 +12,14 @@ Edit PHP, JavaScript, Python, SQL and Markdown in one native Windows app. Search
 
 **Windows 10 / 11 x64** · **12 languages** · **Portable ZIP or installer** · **MIT**
 
-| Download 1.4.4 | Choose this if you want to… |
+| Download 1.4.5 | Choose this if you want to… |
 | --- | --- |
-| **[Windows installer · Kurulum EXE](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.4.4/NotepadDot-1.4.4-setup.exe)** | Add a Start menu entry, register file types or enable Markdown preview in File Explorer. |
-| **[Portable edition · Taşınabilir ZIP](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.4.4/NotepadDot-1.4.4-portable.zip)** | Extract the ZIP and run `NotepadDot.exe`. Settings stay in the adjacent `data` folder. |
+| **[Windows installer · Kurulum EXE](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.4.5/NotepadDot-1.4.5-setup.exe)** | Add a Start menu entry, register file types or enable Markdown preview in File Explorer. |
+| **[Portable edition · Taşınabilir ZIP](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.4.5/NotepadDot-1.4.5-portable.zip)** | Extract the ZIP and run `NotepadDot.exe`. Settings stay in the adjacent `data` folder. |
 
-The binaries are unsigned. Compare the SHA-256 hash with the matching checksum on the [release page](https://github.com/murathalacoglu-eng/notepad-dot/releases/tag/v1.4.4) before running them.
+The binaries are unsigned. Compare the SHA-256 hash with the matching checksum on the [release page](https://github.com/murathalacoglu-eng/notepad-dot/releases/tag/v1.4.5) before running them.
 
-**[What’s new in 1.4.4 · Yenilikler](docs/releases/1.4.4.md)** · [Code](#code-editor) · [Large files](#large-file-editor-for-windows) · [File transfers](#ftp-ftps-and-sftp-editor-for-windows) · [SSH](#ssh-terminal--ssh-terminali) · [Markdown](#markdown-logs-and-everyday-text) · [Build](#build-from-source)
+**[What’s new in 1.4.5 · Yenilikler](docs/releases/1.4.5.md)** · [Code](#code-editor) · [Large files](#large-file-editor-for-windows) · [File transfers](#ftp-ftps-and-sftp-editor-for-windows) · [SSH](#ssh-terminal--ssh-terminali) · [Markdown](#markdown-logs-and-everyday-text) · [Build](#build-from-source)
 
 ## Code editor
 
@@ -56,7 +56,7 @@ Working with a big log file? Open it with **Ctrl+O**. At 8 MiB, Notepad. switche
 ## FTP, FTPS and SFTP editor for Windows
 
 1. Choose **FTP/SFTP → New connection**. Enter the host, username and remote folder. For SFTP, enter a password or choose a private key. Check the SHA-256 fingerprint with the server administrator before trusting it. Choose **Save and connect**.
-2. Open the **FTP/SFTP** tab in the left sidebar. Pick a profile from **Accounts** or click its row to connect. Click the active row again to disconnect. Double-click a file to edit it. **Ctrl+P** can search open files and the last directory listing for each account without connecting again.
+2. Open the **FTP/SFTP** tab in the left sidebar. Pick a profile from **Accounts** or click its row to connect. Click the active row again to disconnect. Double-click a text file to edit it. Double-click a PDF or raster image to preview it in a read-only tab with zoom, fit to window and PDF page navigation. Use **Save local copy** for the original bytes. **Ctrl+P** can search open files and the last directory listing for each account without connecting again.
 3. For older FTP and FTPS servers, set **File name encoding** independently of file contents. Check the document encoding at the bottom. A **?** marks a guess. **Reopen with encoding** interprets the existing bytes again. **Convert to encoding** changes how the next save writes the text. Unrepresentable characters block the save.
 4. Press **Ctrl+S**, check the account and path, then confirm. The app verifies the upload and checks the server copy against the opening hash. If it changed, save a separate copy and compare. To upload new files or folders, drop them onto the account panel. Change the target name in the confirmation dialog if needed.
 
@@ -71,6 +71,8 @@ Working with a big log file? Open it with **Ctrl+O**. At 8 MiB, Notepad. switche
 **Folders.** Right-click a folder and choose **Download**, then pick its parent folder on your PC. The app creates a new folder with the original name and keeps empty subfolders. It stops if the destination already exists. Confirming **Delete** permanently removes the folder and all its contents, including hidden files. Cancelling a batch leaves completed changes in place. Cancelling a save prompt keeps the expanded folders open.
 
 **Transfer speed.** In the account’s **Advanced settings → Parallel transfers**, choose 1–8 simultaneous connections for multi-file operations (default 3). If the server refuses extra connections, the remaining ones continue. This setting does not split individual files or guarantee a particular speed.
+
+**Preview limits.** The full remote file downloads to a temporary folder. Preview supports PDF up to 128 MiB and PNG, JPEG, WebP, GIF, BMP, ICO and TIFF up to 48 megapixels and 256 MiB decoded. Only the first frame is shown. SVG opens as editable source.
 
 **Opening accounts.** Both the installed and portable apps protect saved accounts with your Windows sign-in. No master password is required. New profiles have **Remember password** on by default. Click an account in the FTP/SFTP tab to connect. To connect when the app starts, turn on **Advanced settings → Connect at startup** and keep the account visible in the sidebar. Drag a dialog by its title or double-click the title to center it.
 
@@ -95,13 +97,15 @@ parallel = 3
 ## FTP/SFTP ile uzak dosya düzenleme
 
 1. **FTP/SFTP → Yeni bağlantı** menüsünde sunucuyu, kullanıcı adını ve uzak klasörü girin. SFTP için parola veya özel anahtar kullanabilirsiniz. **Kaydet ve bağlan** seçeneğine tıklayın. İlk bağlantıda SSH parmak izini sunucu yöneticinizle doğrulayın.
-2. Soldaki **FTP/SFTP** sekmesini açın. Üstteki **Hesaplar** listesinden seçim yapın veya hesabın satırına tıklayın. Dosyaya çift tıklayarak düzenlemeye başlayın. Bağlantıyı kesmek için açık hesaba tekrar tıklayın. **Ctrl+P** açık dosyaları ve hesapların son listelenen klasörlerindeki dosyaları arar.
+2. Soldaki **FTP/SFTP** sekmesini açın. Üstteki **Hesaplar** listesinden seçim yapın veya hesabın satırına tıklayın. Metin dosyasını düzenlemek için çift tıklayın. PDF ve resim dosyalarına çift tıklayınca salt okunur bir önizleme sekmesi açılır. Yakınlaştırabilir, pencereye sığdırabilir ve PDF sayfaları arasında geçebilirsiniz. **Yerel kopya kaydet** özgün dosyayı korur. Bağlantıyı kesmek için açık hesaba tekrar tıklayın. **Ctrl+P** açık dosyaları ve hesapların son listelenen klasörlerindeki dosyaları arar.
 3. **Ctrl+S** ile kaydederken hesap ve yolu kontrol edin. Sunucudaki dosya değişmişse kayıt durur. **Sunucuda farklı kaydet** veya **Yerel kopya kaydet** ile çalışmanızı koruyabilirsiniz. Yeni dosya ve klasörleri hesap paneline sürükleyip bırakarak yükleyebilirsiniz.
 4. Normal boyutlu bir dosyanın yüklemesi başarısız olduysa aynı Windows kullanıcısıyla aynı hesap ve dosyayı yeniden açın. Kurtarma kopyası varsa **FTP/SFTP → Gönderilmemiş değişiklikleri kurtar** seçeneği görünür. Değişiklikleri denetleyip yeniden kaydedin.
 
 **Gezgin ve aktarımlar.** Klasörü ağaçta genişletmek için bir kez, içine girmek için iki kez tıklayın. Klasör yüklenirken **Yenile** simgesinin altında ince bir çizgi görünür. Arama kutusu ve dosya listesi yerinde kalır. Dosya veya klasör seçiliyken **F2** ile adını değiştirebilir, **Delete** ile silme onayını açabilirsiniz. Bu işlemler salt okunur hesaplarda devre dışıdır. Araç simgelerinin açıklamalarını görmek için üzerlerinde bekleyin. **Aktarımlar** başlığına tıklayarak paneli genişletin ve üst kenarından sürükleyerek boyutunu ayarlayın. Paneli daraltırsanız aktarımlar sürer. Paneli kapatırsanız bağlantı kesilir ve bekleyen işler iptal edilir. **Görünüm → Aktarımlar** seçilene kadar uygulamayı yeniden başlattığınızda da kapalı kalır. Bağlantı hatalarında açılan pencereden yeniden deneyebilir veya bağlantı ayarlarını düzenleyebilirsiniz.
 
 **Klasörler.** Klasöre sağ tıklayıp **İndir** seçeneğini kullanın. Bilgisayarınızda hedef olarak bir üst klasörü seçin. Uygulama aynı adla yeni bir klasör oluşturur ve boş alt klasörleri de korur. Hedefte aynı adlı bir klasör varsa işlem durur. Silmeyi onaylarsanız gizli dosyalar dahil tüm içerik kalıcı olarak silinir. Toplu işlemi iptal etmek tamamlanan adımları geri almaz. Kaydetme sırasında yükleme onayını iptal ederseniz açık klasörler korunur.
+
+**Önizleme sınırları.** Uzak dosya önce geçici klasöre indirilir. PDF için üst sınır 128 MiB, PNG, JPEG, WebP, GIF, BMP, ICO ve TIFF için 48 megapiksel ve çözülen veride 256 MiB’dir. Yalnızca ilk kare gösterilir. SVG dosyaları kaynak metin olarak açılır.
 
 **Aktarım hızı.** Hesabın **Gelişmiş ayarlar → Eşzamanlı aktarım** bölümünden çok dosyalı işlemler için 1–8 bağlantı seçebilirsiniz. Varsayılan değer 3’tür. Sunucu ek bağlantıları reddederse diğer bağlantılar çalışmaya devam eder. Bu ayar tek dosyayı parçalara bölmez. Hız sunucuya ve ağınıza bağlıdır.
 

@@ -714,7 +714,7 @@ impl eframe::App for RustdownApp {
         self.tick_spelling(ctx);
         self.poll_pdf_export(ctx);
         self.handle_keyboard_shortcuts(ctx);
-        if self.tab().reader.is_none() {
+        if self.tab().text_editor() {
             self.watch_image_paste(ctx);
         }
 
@@ -728,7 +728,7 @@ impl eframe::App for RustdownApp {
             self.show_status_bar(ctx);
         }
         self.remote_status(ctx);
-        if self.search.visible && self.tab().reader.is_none() {
+        if self.search.visible && self.tab().text_editor() {
             self.show_search_bar(ctx);
         }
         if !self.focus_mode {
