@@ -659,10 +659,10 @@ impl RustdownApp {
                     }),
             )
         });
-        if let Some(delay) = self
-            .explorer
-            .update_auto_hide(now, interacting || egui::Popup::is_any_open(ctx))
-        {
+        if let Some(delay) = self.explorer.update_auto_hide(
+            now,
+            interacting || self.remote.dialog_open() || egui::Popup::is_any_open(ctx),
+        ) {
             ctx.request_repaint_after(delay);
         }
         for cmd in commands {

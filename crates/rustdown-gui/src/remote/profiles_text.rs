@@ -39,7 +39,7 @@ fn invalid() -> String {
     )
     .into()
 }
-fn render(items: &[Account], include: bool) -> Result<Zeroizing<String>> {
+fn document(items: &[Account], include: bool) -> Document {
     let accounts = items
         .iter()
         .map(|a| Record {
@@ -60,10 +60,13 @@ fn render(items: &[Account], include: bool) -> Result<Zeroizing<String>> {
             filename_codec: (!a.filename_codec.is_empty()).then(|| a.filename_codec.clone()),
         })
         .collect::<Vec<_>>();
-    if accounts.is_empty() {
+    Document { accounts }
+}
+fn render(items: &[Account], include: bool) -> Result<Zeroizing<String>> {
+    if items.is_empty() {
         return Ok(Zeroizing::default());
     }
-    toml::to_string_pretty(&Document { accounts })
+    toml::to_string_pretty(&document(items, include))
         .map(Zeroizing::new)
         .map_err(|_| invalid())
 }
@@ -145,18 +148,30 @@ impl Remote {
         if text.len() > 4_194_304 {
             return Err(invalid());
         }
-        let doc: Document = toml::from_str(text).map_err(|e| {
-            let line = e.span().map_or(1, |s| {
-                text.as_bytes()
-                    .iter()
-                    .take(s.start)
-                    .filter(|b| **b == b'\n')
-                    .count()
-                    + 1
-            });
-            // Do not echo the line, which may contain a pasted password.
-            format!("TOML · {line} · {}", invalid())
-        })?;
+        let text = text.trim_start_matches('\u{feff}').trim_start();
+        let doc: Document = if let Some(export) = vault::pasted_export(text) {
+            let mut pasted = document(&export?, true);
+            for row in &mut pasted.accounts {
+                // A password-free export cannot revoke an existing saved login.
+                if row.password.is_none() {
+                    row.remember = None;
+                }
+            }
+            pasted
+        } else {
+            toml::from_str(text).map_err(|e| {
+                let line = e.span().map_or(1, |s| {
+                    text.as_bytes()
+                        .iter()
+                        .take(s.start)
+                        .filter(|b| **b == b'\n')
+                        .count()
+                        + 1
+                });
+                // Do not echo the line, which may contain a pasted password.
+                format!("TOML · {line} · {}", invalid())
+            })?
+        };
         let mut current = HashMap::new();
         let mut duplicates = HashSet::new();
         for a in &self.accounts {
@@ -225,6 +240,30 @@ impl Remote {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn paste_export_preserves_omitted_passwords() -> Result<()> {
+        let folder = tempfile::tempdir().map_err(crate::remote::err)?;
+        let path = folder.path().join("export.npvault");
+        let mut r = Remote::default();
+        let mut a = Account::new();
+        a.name = "Example".into();
+        a.host = "example.org".into();
+        a.user = "demo".into();
+        a.secret = "example-only".into();
+        r.accounts.push(a);
+        for include in [false, true] {
+            vault::export(&path, &r.accounts, include)?;
+            let text = std::fs::read_to_string(&path)
+                .map_err(crate::remote::err)?
+                .replace('\n', "\r\n");
+            assert!(r.text_changes(&text)?.is_empty());
+            let rows = Remote::default().text_changes(&text)?;
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].secret.is_empty(), !include);
+            assert!(!rows[0].startup);
+        }
+        Ok(())
+    }
     #[test]
     fn paste_merges_by_name_and_cannot_redirect_hidden_secrets() -> Result<()> {
         let mut r = Remote::default();

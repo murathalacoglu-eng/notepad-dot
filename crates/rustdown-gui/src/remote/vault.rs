@@ -105,6 +105,11 @@ fn parse(raw: &[u8], import: bool) -> Result<Vec<Account>> {
     Ok(profiles.accounts)
 }
 
+pub(super) fn pasted_export(text: &str) -> Option<Result<Vec<Account>>> {
+    let (header, body) = text.split_once('\n')?;
+    (header.trim_end() == HEADER.trim_end()).then(|| parse(body.as_bytes(), true))
+}
+
 fn contents(path: &Path) -> Result<Zeroizing<Vec<u8>>> {
     use std::io::Read as _;
     let mut raw = Zeroizing::new(Vec::new());

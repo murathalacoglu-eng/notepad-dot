@@ -38,7 +38,23 @@ Working with a big log file? Open it with **Ctrl+O**. At 8 MiB, Notepad. switche
 
 **Explorer and transfers.** Click a folder to expand it in the tree. Double-click to enter it. With a file or folder focused, use **F2** to rename it or **Delete** to review a deletion. Read-only accounts disable both commands. Hover over toolbar icons for hints. Click the **Transfers** heading and drag the top edge to resize the panel. Collapse the panel to keep transfers running. Closing it disconnects, cancels the current and queued transfers, and keeps the panel hidden across restarts until you choose **View → Transfers**. Connection failures still open a dialog with retry and connection settings.
 
+**Folders.** Right-click a folder and choose **Download**, then pick its parent folder on your PC. The app creates a new folder with the original name and keeps empty subfolders. It stops if the destination already exists. Confirming **Delete** permanently removes the folder and all its contents, including hidden files. Cancelling a batch leaves completed changes in place. Cancelling a save prompt keeps the expanded folders open.
+
+**Transfer speed.** In the account’s **Advanced settings → Parallel transfers**, choose 1–8 simultaneous connections for multi-file operations (default 3). If the server refuses extra connections, the remaining ones continue. This setting does not split individual files or guarantee a particular speed.
+
 **Opening accounts.** Both the installed and portable apps protect saved accounts with your Windows sign-in. No master password is required. New profiles have **Remember password** on by default. Click an account in the FTP/SFTP tab to connect. To connect when the app starts, turn on **Advanced settings → Connect at startup** and keep the account visible in the sidebar. Drag a dialog by its title or double-click the title to center it.
+
+**FTP/SFTP → Edit as text.** Paste one TOML block per account, or replace the editor contents with a current plain-text `.npvault` export. Preview the changes before saving. Matching names update existing accounts. Omitted accounts remain saved. Passwords are hidden by default. Including passwords or adding a `password` field makes them readable in copied text.
+
+```toml
+[[accounts]]
+name = "Example"
+protocol = "SFTP"
+host = "files.example.org"
+user = "editor"
+root = "/www"
+parallel = 3
+```
 
 **Import / Export.** New `.npvault` exports are unencrypted and contain host names and user names. Passwords are excluded by default. If you select **Include saved passwords**, anyone with the file can read them. Private keys and their passphrases are excluded. Export before moving to a different PC or Windows account. Older portable files remain at `data/accounts.npvault`. To import one, select it and enter its original password. If you forgot it, create a new connection using your server credentials.
 
@@ -53,7 +69,23 @@ Working with a big log file? Open it with **Ctrl+O**. At 8 MiB, Notepad. switche
 
 **Gezgin ve aktarımlar.** Klasörü ağaçta genişletmek için bir kez, içine girmek için iki kez tıklayın. Dosya veya klasör seçiliyken **F2** ile adını değiştirebilir, **Delete** ile silme onayını açabilirsiniz. Bu işlemler salt okunur hesaplarda devre dışıdır. Araç simgelerinin açıklamalarını görmek için üzerlerinde bekleyin. **Aktarımlar** başlığına tıklayarak paneli genişletin ve üst kenarından sürükleyerek boyutunu ayarlayın. Paneli daraltırsanız aktarımlar sürer. Paneli kapatırsanız bağlantı kesilir ve bekleyen işler iptal edilir. **Görünüm → Aktarımlar** seçilene kadar uygulamayı yeniden başlattığınızda da kapalı kalır. Bağlantı hatalarında açılan pencereden yeniden deneyebilir veya bağlantı ayarlarını düzenleyebilirsiniz.
 
+**Klasörler.** Klasöre sağ tıklayıp **İndir** seçeneğini kullanın. Bilgisayarınızda hedef olarak bir üst klasörü seçin. Uygulama aynı adla yeni bir klasör oluşturur ve boş alt klasörleri de korur. Hedefte aynı adlı bir klasör varsa işlem durur. Silmeyi onaylarsanız gizli dosyalar dahil tüm içerik kalıcı olarak silinir. Toplu işlemi iptal etmek tamamlanan adımları geri almaz. Kaydetme sırasında yükleme onayını iptal ederseniz açık klasörler korunur.
+
+**Aktarım hızı.** Hesabın **Gelişmiş ayarlar → Eşzamanlı aktarım** bölümünden çok dosyalı işlemler için 1–8 bağlantı seçebilirsiniz. Varsayılan değer 3’tür. Sunucu ek bağlantıları reddederse diğer bağlantılar çalışmaya devam eder. Bu ayar tek dosyayı parçalara bölmez. Hız sunucuya ve ağınıza bağlıdır.
+
 **Bağlantıyı açma.** Kurulu ve taşınabilir sürümlerde kayıtlı hesaplar Windows oturumunuzla korunur. Ana parola gerekmez. Yeni bağlantılarda **Parolayı hatırla** varsayılan olarak açıktır. Bağlanmak için FTP/SFTP sekmesinde hesabınıza tıklayın. Uygulama açıldığında otomatik bağlanmak için **Gelişmiş ayarlar → Başlangıçta bağlan** seçeneğini açın ve hesabı sol panelde görünür tutun. Pencereleri başlıklarından sürükleyebilir, başlığa çift tıklayarak ortalayabilirsiniz. Düz FTP parolayı ve içeriği açık gönderir. Mümkünse SFTP veya FTPS seçin.
+
+**FTP/SFTP → Metin olarak düzenle.** Her hesap için aşağıdaki gibi bir TOML bloğu yapıştırın. Güncel bir düz metin `.npvault` dışa aktarma dosyasının tüm içeriğini de düzenleyicideki metnin yerine yapıştırabilirsiniz. Kaydetmeden önce değişiklikleri önizleyin. Aynı adlı hesaplar güncellenir, metinde bulunmayan hesaplar korunur. Parolalar varsayılan olarak gizlidir. Parolaları dahil ederseniz veya `password` alanı eklerseniz kopyalanan metinde açıkça görünürler.
+
+```toml
+[[accounts]]
+name = "Example"
+protocol = "SFTP"
+host = "files.example.org"
+user = "editor"
+root = "/www"
+parallel = 3
+```
 
 **Hesapları taşıma.** Bilgisayar veya Windows kullanıcısı değiştirmeden önce **FTP/SFTP → İçe aktar / Dışa aktar** menüsünü kullanın. Yeni `.npvault` dosyaları şifresizdir. Sunucu ve kullanıcı adları görünür. Parolalar varsayılan olarak dışarı aktarılmaz. **Kayıtlı parolaları dahil et** seçeneğini açarsanız dosyayı alan herkes parolaları okuyabilir. Özel anahtarlar ve anahtar parolaları dosyaya eklenmez. Eski taşınabilir sürümdeki `data/accounts.npvault` dosyası korunur. Bu dosyayı içe aktarmak için eski ana parolayı girin. Hatırlamıyorsanız sunucu bilgilerinizle yeni bir bağlantı oluşturun.
 

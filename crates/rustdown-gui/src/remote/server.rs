@@ -335,8 +335,12 @@ impl Server {
                         .to_owned());
                     }
                     if line.starts_with("total ")
-                        || line.to_ascii_lowercase().contains("type=cdir;")
-                        || line.to_ascii_lowercase().contains("type=pdir;")
+                        || line.split_once(' ').is_some_and(|(facts, _)| {
+                            facts.split(';').any(|fact| {
+                                fact.eq_ignore_ascii_case("type=cdir")
+                                    || fact.eq_ignore_ascii_case("type=pdir")
+                            })
+                        })
                     {
                         continue;
                     }
