@@ -99,16 +99,23 @@ struct Account {
     readonly: bool,
     live: bool,
     timeout: u16,
+    #[serde(default = "default_parallel")]
+    parallel: u8,
     local: String,
     codec: String,
     filename_codec: String,
 }
+const fn default_parallel() -> u8 {
+    3
+}
+const MAX_PARALLEL: u8 = 8;
 impl Account {
     fn new() -> Self {
         Self {
             id: vault::unique(),
             port: 22,
             timeout: 20,
+            parallel: default_parallel(),
             visible: true,
             remember: true,
             root: "/".into(),
@@ -156,6 +163,8 @@ enum Action {
     Expand,
     Open,
     Download(PathBuf),
+    DownloadTree(PathBuf),
+    UploadMany(Arc<Vec<PathBuf>>),
     Upload(PathBuf),
     CopyAs(Arc<String>, Encoding),
     Save(u64, Arc<String>, Encoding, Hash),
@@ -169,7 +178,7 @@ impl Action {
     const fn writes(&self) -> bool {
         !matches!(
             self,
-            Self::List | Self::Expand | Self::Open | Self::Download(_)
+            Self::List | Self::Expand | Self::Open | Self::Download(_) | Self::DownloadTree(_)
         )
     }
     const fn tab(&self) -> Option<u64> {
@@ -518,6 +527,15 @@ impl Remote {
             start: Instant::now(),
         });
     }
+    fn upload_selection(&mut self, id: &str, dir: &str, mut paths: Vec<PathBuf>) {
+        if paths.len() > 1 {
+            self.enqueue(id, dir.to_owned(), Action::UploadMany(Arc::new(paths)));
+        } else if let Some(path) = paths.pop()
+            && let Ok(name) = local_name(&path)
+        {
+            self.enqueue(id, join(dir, name), Action::Upload(path));
+        }
+    }
     pub(crate) fn dropped(&mut self, ctx: &egui::Context) -> bool {
         let Some((rect, id, path)) = self.drop_target.clone() else {
             return false;
@@ -532,13 +550,11 @@ impl Remote {
         }) else {
             return false;
         };
-        for file in files {
-            if let Some(p) = file.path
-                && let Ok(n) = local_name(&p)
-            {
-                self.enqueue(&id, join(&path, n), Action::Upload(p));
-            }
-        }
+        self.upload_selection(
+            &id,
+            &path,
+            files.into_iter().filter_map(|f| f.path).collect(),
+        );
         true
     }
 }
@@ -567,15 +583,12 @@ fn execute(account: &Account, job: &Job, progress: &Progress) -> Result<Outcome>
             crate::explorer_fs::check_text_file(&path)?;
             return Ok(Outcome::Loaded(path, folder, hash));
         }
-        Action::Download(local) => {
-            let mut temporary =
-                tempfile::NamedTempFile::new_in(local.parent().ok_or_else(|| "path".to_owned())?)
-                    .map_err(err)?;
-            server.download(remote_path, temporary.as_file_mut(), progress)?;
-            progress.check()?;
-            temporary.persist_noclobber(local).map_err(err)?;
+        Action::Download(local) => server.download_file(remote_path, local, progress)?,
+        Action::DownloadTree(parent) => {
+            server.download_tree(account, remote_path, parent, progress)?
         }
-        Action::Upload(local) => server.upload_path(remote_path, local, progress)?,
+        Action::Upload(local) => server.upload_path(account, remote_path, local, progress)?,
+        Action::UploadMany(files) => server.upload_many(account, remote_path, files, progress)?,
         Action::CopyAs(text, enc) => {
             let bytes = enc.checked(text).map_err(err)?;
             server.publish(
@@ -607,7 +620,8 @@ fn execute(account: &Account, job: &Job, progress: &Progress) -> Result<Outcome>
                 .map(Outcome::Written);
         }
         Action::Mkdir => server.mkdir(remote_path)?,
-        Action::Delete(dir) => server.remove(remote_path, *dir)?,
+        Action::Delete(true) => server.remove_tree(account, remote_path, progress)?,
+        Action::Delete(false) => server.remove(remote_path, false)?,
         Action::Rename(new) => {
             let (parent, name) = new.rsplit_once('/').ok_or_else(|| "path".to_owned())?;
             if server
@@ -839,7 +853,11 @@ impl RustdownApp {
                             if j.action.writes()
                                 && let Some(v) = self.remote.views.get(id)
                             {
-                                let parent = parent_dir(path);
+                                let parent = if matches!(j.action, Action::UploadMany(_)) {
+                                    path.as_str()
+                                } else {
+                                    parent_dir(path)
+                                };
                                 if parent != v.dir && v.branches.contains_key(parent) {
                                     self.remote.enqueue(id, parent.to_owned(), Action::Expand);
                                 } else {
@@ -1410,13 +1428,40 @@ mod tests {
             fs::write(folder.path().join(".env"), b"excluded").map_err(err)?;
             fs::write(folder.path().join("note.txt"), bytes.as_ref()).map_err(err)?;
             let nested = join(&dir, "upload");
-            client.upload_path(&nested, folder.path(), &progress)?;
+            client.upload_path(&a, &nested, folder.path(), &progress)?;
             let files = client.list(&nested)?;
             assert_eq!(files.len(), 1);
             let note = join(&nested, "note.txt");
             assert_eq!(client.download(&note, std::io::sink(), &progress)?, first);
-            client.remove(&note, false)?;
-            client.remove(&nested, true)?;
+            // The loopback FTPS CA is trusted only on the fixture connection.
+            if protocol == Protocol::Ftps {
+                a.parallel = 1;
+            }
+            let sub = join(&nested, "child");
+            client.mkdir(&sub)?;
+            client.mkdir(&join(&sub, "empty"))?;
+            let hidden = join(&sub, ".hidden");
+            client.publish(&hidden, &b"sample"[..], None, &progress)?;
+            let dest = tempfile::tempdir().map_err(err)?;
+            client.download_tree(&a, &nested, dest.path(), &progress)?;
+            assert!(dest.path().join("upload/child/empty").is_dir());
+            assert_eq!(
+                fs::read(dest.path().join("upload/note.txt")).map_err(err)?,
+                bytes.as_ref()
+            );
+            assert_eq!(
+                fs::read(dest.path().join("upload/child/.hidden")).map_err(err)?,
+                b"sample"
+            );
+            assert!(
+                client
+                    .download_tree(&a, &nested, dest.path(), &progress)
+                    .is_err()
+            );
+            assert!(client.remove_tree(&a, "/", &progress).is_err());
+            client.remove_tree(&a, &nested, &progress)?;
+            assert!(!client.list(&dir)?.iter().any(|e| e.name == "upload"));
+            assert_eq!(client.download(&file, std::io::sink(), &progress)?, updated);
             client.remove(&file, false)?;
             client.remove(&dir, true)?;
         }

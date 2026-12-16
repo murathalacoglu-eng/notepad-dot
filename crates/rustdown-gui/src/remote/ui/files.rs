@@ -70,7 +70,18 @@ fn row_menu(
     if plain_row(ui, tr!("Open", "Aç"), Plain) {
         *command = Some(open(path, e.dir));
     }
-    if !e.dir {
+    if e.dir {
+        if plain_row(ui, tr!("Download", "İndir"), Plain)
+            && let Some(folder) = rfd::FileDialog::new()
+                .set_title(tr!("Choose destination folder", "Hedef klasörü seçin"))
+                .pick_folder()
+        {
+            *command = Some(Command::Request(
+                path.to_owned(),
+                Action::DownloadTree(folder),
+            ));
+        }
+    } else {
         if plain_row(ui, tr!("Download", "İndir"), Plain)
             && let Some(file) = rfd::FileDialog::new().set_file_name(&e.name).save_file()
         {
@@ -258,11 +269,7 @@ impl Remote {
                     .clicked()
                     && let Some(files) = rfd::FileDialog::new().pick_files()
                 {
-                    for file in files {
-                        if let Ok(name) = local_name(&file) {
-                            self.enqueue(id, join(dir, name), Action::Upload(file));
-                        }
-                    }
+                    self.upload_selection(id, dir, files);
                 }
                 if icon_button(ui, Icon::Upload(true), tr!("Upload folder", "Klasör yükle"))
                     .clicked()

@@ -14,12 +14,16 @@ impl Action {
         match self {
             Self::List | Self::Expand => tr!("Folder", "Klasör"),
             Self::Open => tr!("Open", "Aç"),
-            Self::Download(_) => tr!("Download", "İndir"),
+            Self::Download(_) | Self::DownloadTree(_) => tr!("Download", "İndir"),
             Self::Delete(_) => tr!("Delete", "Sil"),
             Self::Rename(_) => tr!("Rename", "Yeniden adlandır"),
             Self::Mkdir => tr!("New folder", "Yeni klasör"),
             Self::New => tr!("New file", "Yeni dosya"),
-            Self::Save(..) | Self::Large(..) | Self::Upload(_) | Self::CopyAs(..) => {
+            Self::Save(..)
+            | Self::Large(..)
+            | Self::Upload(_)
+            | Self::UploadMany(_)
+            | Self::CopyAs(..) => {
                 tr!("Upload", "Yükle")
             }
         }
@@ -66,6 +70,13 @@ impl Remote {
             {
                 self.cancel_current();
                 return;
+            }
+            let total = progress.total.load(Ordering::Relaxed);
+            if total > 1 {
+                ui.strong(format!(
+                    "{}/{total}",
+                    progress.completed.load(Ordering::Relaxed)
+                ));
             }
             ui.weak(format!("{kb} KiB   {speed} KiB/s"));
             ui.add(egui::Label::new(&run.job.path).truncate())

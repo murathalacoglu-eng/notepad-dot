@@ -218,6 +218,14 @@ impl Remote {
                     caption(ui, tr!("Timeout (s)", "Zaman aşımı (sn)"));
                     ui.add(egui::DragValue::new(&mut a.timeout).range(3..=120));
                 });
+                ui.horizontal_wrapped(|ui| {
+                    caption(ui, tr!("Parallel transfers", "Eşzamanlı aktarım"));
+                    ui.add(egui::Slider::new(&mut a.parallel, 1..=super::MAX_PARALLEL));
+                });
+                ui.weak(tr!(
+                    "Fewer connections are used if the server limits them.",
+                    "Sunucu sınır koyarsa daha az bağlantı kullanılır."
+                ));
                 if dialog::switch(
                     ui,
                     &mut a.startup,
@@ -1122,7 +1130,28 @@ impl RustdownApp {
                     }
                 });
                 let label = match &j.action {
-                    Action::Delete(_) => tr!("Delete", "Sil"),
+                    Action::Delete(true) => {
+                        ui.colored_label(ui.visuals().warn_fg_color,tr!("All files, hidden files and subfolders will be permanently deleted.","Tüm dosyalar, gizli dosyalar ve alt klasörler kalıcı olarak silinecek."));
+                        tr!("Delete folder and contents", "Klasörü ve içeriğini sil")
+                    }
+                    Action::Delete(false) => tr!("Delete", "Sil"),
+                    Action::UploadMany(files) => {
+                        ui.label(format!(
+                            "{} · {}",
+                            tr!("Upload files", "Dosya yükle"),
+                            files.len()
+                        ));
+                        egui::ScrollArea::vertical()
+                            .id_salt("upload_list")
+                            .max_height(145.)
+                            .show(ui, |ui| {
+                                for path in files.iter() {
+                                    ui.label(path.display().to_string());
+                                }
+                            });
+                        ui.small(tr!("Sensitive files excluded", "Hassas dosyalar hariç"));
+                        tr!("Upload", "Yükle")
+                    }
                     Action::Rename(to) => {
                         ui.label(format!("→ {to}"));
                         tr!("Rename", "Yeniden adlandır")
@@ -1172,21 +1201,22 @@ impl RustdownApp {
                     if primary(
                         ui,
                         label,
-                        !blocked && valid_path(&j.path) && !j.path.ends_with('/'),
+                        !blocked
+                            && valid_path(&j.path)
+                            && (!j.path.ends_with('/')
+                                || matches!(j.action, Action::UploadMany(_))),
                         mark == Mark::Remove,
                     ) {
                         r.start(ctx, j.clone());
                         keep = false;
                     }
                     if cancel(ui) {
-                        r.disconnect(&j.account);
                         keep = false;
                     }
                 });
             });
-            if closed {
-                r.disconnect(&j.account);
-            }
+            // No network work has started. Dismissing a confirmation must
+            // leave the connection, folder tree and other accounts intact.
             keep &= !closed;
             if keep {
                 r.confirm = Some(j);
