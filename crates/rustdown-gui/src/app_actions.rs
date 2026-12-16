@@ -34,7 +34,6 @@ impl RustdownApp {
         let mut app = Self {
             chosen_mode: Mode::from_str_lossy(&prefs.mode).unwrap_or_default(),
             new_files_mode: Mode::from_str_lossy(&prefs.new_files_mode),
-            nav_visible: prefs.nav_visible,
             heading_color_mode: prefs.heading_color_mode,
             side_by_side_scroll_sync: prefs.side_by_side_scroll_sync,
             auto_save: prefs.auto_save,
@@ -73,8 +72,6 @@ impl RustdownApp {
             app.mode = options.mode;
             app.tab_mut().mode = options.mode;
         }
-        // Auto-show nav in preview modes if heading count exceeds threshold.
-        app.maybe_auto_show_nav();
         app
     }
 
@@ -331,11 +328,13 @@ impl RustdownApp {
             return;
         }
         self.store_active_mode();
+        self.closed_tabs.remember(&self.tabs[index], index);
         if self.tabs.len() == 1 {
             // An explicitly closed document must not return in the saved session.
             self.new_tab();
             self.tabs.remove(0);
             self.active = 0;
+            self.closed_tabs.mark_placeholder(self.tabs[0].id);
             self.on_active_tab_changed();
             self.window_close_pending |= exit_if_last;
             return;
@@ -550,9 +549,6 @@ impl RustdownApp {
             tab.doc.last_edit_at = None;
         }
 
-        // Auto-show nav in preview modes if heading count exceeds threshold.
-        self.maybe_auto_show_nav();
-
         // Request a scroll to the same position in the new mode.
         if let Some(byte_offset) = scroll_byte {
             self.tab_mut().nav.pending_scroll =
@@ -573,16 +569,6 @@ impl RustdownApp {
     /// Edit shows it as raw text.
     pub(crate) fn formatted_view_too_large(&self) -> bool {
         self.tab().doc.text.len() > live_format::MAX_FORMATTED_BYTES
-    }
-
-    /// Auto-show the nav panel in Preview/SideBySide when the document has
-    /// enough headings to benefit from a table of contents.
-    pub(crate) fn maybe_auto_show_nav(&mut self) {
-        if matches!(self.mode, Mode::Preview | Mode::SideBySide)
-            && self.tab().nav.outline.len() >= preferences::AUTO_NAV_MIN_HEADINGS
-        {
-            self.nav_visible = true;
-        }
     }
 
     /// Persist the current preferences to disk.

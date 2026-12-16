@@ -672,11 +672,6 @@ impl RustdownApp {
                 AppCommand::ToggleFormatToolbar,
             ),
             (
-                tr!("Outline", "Belge ana hattı"),
-                self.nav_visible,
-                AppCommand::ToggleOutline,
-            ),
-            (
                 tr!("Focus mode", "Odak modu"),
                 self.focus_mode,
                 AppCommand::ToggleFocusMode,

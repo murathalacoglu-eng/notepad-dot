@@ -14,6 +14,12 @@
 
 **Görünüm → Satır numaraları** ayarı kod ve düz metin için ayrı tutulur. Çoklu seçimde seçim sayısı alt çubukta görünür. Kaydettiğin metne ve kodlamaya geri dönersen sekmedeki değişiklik işareti söner.
 
+## Kapatılan sekmeyi geri aç
+
+**Ctrl+Shift+T** ile son kapattığın sekmeyi geri aç. Sekme başlığına, boş sekme çubuğuna veya **+** düğmesine sağ tıklayarak da aynı komuta ulaşabilirsin. Kısayolu art arda kullanarak en son kapattığın sekmelerden geriye doğru ilerleyebilirsin. Komut, geri açılacak sekme kalmadığında pasif görünür.
+
+Geçmiş pencere başına 20 sekmeyle sınırlıdır. Kayıtlı dosyalar diskten tekrar okunur. Kaydetmeden vazgeçtiğin bir dosyadaki değişiklikler geri yüklenmez. Adsız sekmelerin metinleri toplam 16 MiB sınırıyla yalnızca bellekte tutulur. Pencereyi kapattığında geçmiş temizlenir.
+
 ## Varsayılan kısayollar
 
 | Tuş | İşlem |

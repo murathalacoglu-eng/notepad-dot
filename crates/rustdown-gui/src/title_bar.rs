@@ -127,6 +127,10 @@ impl RustdownApp {
                     ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
                 }
 
+                crate::menu::context_menu(&drag, |ui| {
+                    crate::menu::hide_lead_column(ui);
+                    crate::tab_strip::reopen_item(ui, self, &mut cmds);
+                });
                 paint_app_icon(ui, bar);
                 let caption_left = CaptionButton::Minimize.rect(bar).left();
                 let tabs_rect = Rect::from_min_max(
@@ -526,6 +530,22 @@ mod tests {
         app.resolve_close_prompt(CloseChoice::DontSave);
         let sent = commands(&ui.frame(&mut app, Vec::new()));
         assert!(sent.contains(&ViewportCommand::Close), "{sent:?}");
+    }
+
+    #[test]
+    fn right_click_tab_and_empty_bar_both_reopen_the_last_tab() {
+        for target in [first_tab(), empty_space()] {
+            let mut app = RustdownApp::default();
+            let mut ui = Harness::new();
+            app.new_tab();
+            app.request_close_tab(app.tab().id);
+            let _ = ui.settle(&mut app);
+            let _ = ui.click_with(&mut app, target, egui::PointerButton::Secondary);
+            let _ = ui.click_text(&mut app, "Kapatılan sekmeyi geri aç");
+            assert_eq!(app.tabs.len(), 2, "{target:?}");
+            assert_eq!(app.active, 1);
+            assert!(!app.closed_tabs.available());
+        }
     }
 
     #[test]

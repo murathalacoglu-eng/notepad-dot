@@ -76,7 +76,7 @@ pub(crate) enum AppCommand {
     CycleMode,
     /// Settings → New files open in (`None`: Last used).
     SetNewFilesMode(Option<Mode>),
-    ToggleOutline,
+    ReopenClosedTab,
     #[cfg(windows)]
     ToggleTerminal,
     #[cfg(windows)]
@@ -192,7 +192,7 @@ const fn core_shortcuts() -> [(KeyboardShortcut, AppCommand); 35] {
     [
         (key(CMD_SHIFT, Key::S), AppCommand::SaveAs),
         (key(CMD_ALT, Key::S), AppCommand::SaveAll),
-        (key(CMD_SHIFT, Key::T), AppCommand::ToggleOutline),
+        (key(CMD_SHIFT, Key::T), AppCommand::ReopenClosedTab),
         (key(CMD_SHIFT, Key::Tab), AppCommand::PrevTab),
         // Notepad's Ctrl+H comes first so menus show it; Ctrl+Shift+F stays.
         (key(CMD, Key::H), AppCommand::Replace),
@@ -418,10 +418,7 @@ impl RustdownApp {
             AppCommand::FormatDocument => self.tab_mut().format_document(),
             AppCommand::SetMode(mode) => self.set_mode(mode, ctx),
             AppCommand::CycleMode => self.set_mode(self.mode.cycle(), ctx),
-            AppCommand::ToggleOutline => {
-                self.nav_visible = !self.nav_visible;
-                self.save_preferences();
-            }
+            AppCommand::ReopenClosedTab => self.reopen_closed_tab(),
             AppCommand::ZoomIn => self.adjust_zoom(ZOOM_STEP),
             AppCommand::ZoomOut => self.adjust_zoom(-ZOOM_STEP),
             AppCommand::ZoomReset => self.reset_zoom(),

@@ -48,6 +48,7 @@ mod app_scroll;
 mod app_tests;
 mod cli;
 mod clipboard;
+mod closed_tabs;
 mod code;
 mod commands;
 mod crash_report;
@@ -336,6 +337,7 @@ struct RustdownApp {
     /// Open documents.  Never empty: closing the last tab closes the window
     /// or leaves an empty Untitled tab (`close_window_with_last_tab`).
     tabs: Vec<Tab>,
+    closed_tabs: closed_tabs::ClosedTabs,
     /// Index of the active tab in `tabs`; always in bounds.
     active: usize,
 
@@ -467,6 +469,7 @@ impl Default for RustdownApp {
     fn default() -> Self {
         Self {
             tabs: vec![Tab::default()],
+            closed_tabs: closed_tabs::ClosedTabs::default(),
             active: 0,
             mode: Mode::default(),
             chosen_mode: Mode::default(),

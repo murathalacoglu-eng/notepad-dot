@@ -1918,10 +1918,6 @@ fn tab_cycling_wraps_and_commands_dispatch() {
     app.execute(AppCommand::CloseSearch, &ctx);
     assert!(!app.search.visible);
 
-    let nav = app.nav_visible;
-    app.execute(AppCommand::ToggleOutline, &ctx);
-    assert_eq!(app.nav_visible, !nav);
-
     app.execute(AppCommand::SetMode(Mode::Preview), &ctx);
     assert_eq!(app.mode, Mode::Preview);
     app.execute(AppCommand::CycleMode, &ctx);
@@ -1964,13 +1960,16 @@ fn keyboard_shortcuts_drive_tabs_and_are_consumed() {
     press(&mut app, egui::Key::PageDown, cmd);
     assert_eq!(app.active, 0);
 
-    // Ctrl+T opens a tab; Ctrl+Shift+T toggles the outline instead.
+    // Ctrl+T opens a tab; Ctrl+Shift+T must only restore previously closed tabs.
     press(&mut app, egui::Key::T, cmd);
     assert_eq!(app.tabs.len(), 4);
-    let nav = app.nav_visible;
-    press(&mut app, egui::Key::T, cmd_shift);
+    assert_eq!(press(&mut app, egui::Key::T, cmd_shift), 0);
     assert_eq!(app.tabs.len(), 4);
-    assert_eq!(app.nav_visible, !nav);
+    press(&mut app, egui::Key::W, cmd);
+    assert_eq!(app.tabs.len(), 3);
+    assert_eq!(press(&mut app, egui::Key::T, cmd_shift), 0);
+    assert_eq!(app.tabs.len(), 4);
+    assert_eq!(app.active, 3);
 
     press(&mut app, egui::Key::W, cmd);
     assert_eq!(app.tabs.len(), 3);

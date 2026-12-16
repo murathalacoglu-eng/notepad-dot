@@ -194,8 +194,7 @@ impl RustdownApp {
                             width,
                             active,
                             active && scroll_to_active,
-                            #[cfg(windows)]
-                            self.remote.ssh_target(tab),
+                            self,
                             cmds,
                         ));
                     }
@@ -204,9 +203,25 @@ impl RustdownApp {
                     self.rename_input(ui, &tabs);
                     queue_tab_move(&tabs, cmds);
                     ui.add_space(TAB_ROW_PADDING - TAB_GAP);
-                    new_tab_button(ui, cmds);
+                    new_tab_button(ui, self, cmds);
                 });
             });
+    }
+}
+
+pub(crate) fn reopen_item(ui: &mut egui::Ui, app: &RustdownApp, cmds: &mut Vec<AppCommand>) {
+    let cmd = AppCommand::ReopenClosedTab;
+    if crate::menu::menu_row(
+        ui,
+        crate::shortcuts::name(&cmd),
+        crate::menu::Mark::None,
+        &crate::menu::Trailing::shortcut_of(ui.ctx(), &cmd),
+        app.closed_tabs.available() && !app.dialog_open(),
+    )
+    .clicked()
+    {
+        cmds.push(cmd);
+        ui.close();
     }
 }
 
@@ -243,7 +258,7 @@ fn tab_button(
     width: f32,
     active: bool,
     scroll_into_view: bool,
-    #[cfg(windows)] ssh: Option<(&str, &str)>,
+    app: &RustdownApp,
     cmds: &mut Vec<AppCommand>,
 ) -> TabVisual {
     // Notepad's Caption size (the Small text style).
@@ -278,8 +293,9 @@ fn tab_button(
     let response = response.on_hover_text(tab.doc.path_label());
     crate::menu::context_menu(&response, |ui| {
         crate::menu::hide_lead_column(ui);
+        reopen_item(ui, app, cmds);
         #[cfg(windows)]
-        if let Some((id, path)) = ssh
+        if let Some((id, path)) = app.remote.ssh_target(tab)
             && crate::menu::plain_row(
                 ui,
                 tr!("Open SSH terminal", "SSH terminali aç"),
@@ -540,7 +556,7 @@ fn paint_tab(ui: &egui::Ui, tab: &TabVisual) {
     }
 }
 
-fn new_tab_button(ui: &mut egui::Ui, cmds: &mut Vec<AppCommand>) {
+fn new_tab_button(ui: &mut egui::Ui, app: &RustdownApp, cmds: &mut Vec<AppCommand>) {
     // Senses drags so a drag starting here does not move the window.
     let (rect, response) =
         ui.allocate_exact_size(vec2(NEW_TAB_SIZE.x, TAB_HEIGHT), Sense::click_and_drag());
@@ -563,6 +579,10 @@ fn new_tab_button(ui: &mut egui::Ui, cmds: &mut Vec<AppCommand>) {
             title_bar::paint_plus(painter, face.center(), 5.0, color);
         }
     }
+    crate::menu::context_menu(&response, |ui| {
+        crate::menu::hide_lead_column(ui);
+        reopen_item(ui, app, cmds);
+    });
     if response
         .on_hover_text_at_pointer({
             let binding = crate::shortcuts::mapped(

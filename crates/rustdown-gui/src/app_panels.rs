@@ -449,7 +449,7 @@ impl RustdownApp {
         }
         // The outline's hide button.
         if std::mem::take(&mut self.tab_mut().nav.hide_requested) {
-            self.execute(AppCommand::ToggleOutline, ctx);
+            self.nav_visible = false;
         }
 
         // Split: the raw editor (central panel) and the preview on the right.

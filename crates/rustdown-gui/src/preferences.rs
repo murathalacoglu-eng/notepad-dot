@@ -9,9 +9,6 @@ use crate::app_identity::{APP_ID, LEGACY_APP_IDS};
 
 const SETTINGS_FILE: &str = "settings.toml";
 
-/// Minimum heading count before nav is auto-shown in Preview/SideBySide.
-pub const AUTO_NAV_MIN_HEADINGS: usize = 5;
-
 /// User preferences persisted between sessions.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]

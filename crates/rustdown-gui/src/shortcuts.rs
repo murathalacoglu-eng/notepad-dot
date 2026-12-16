@@ -69,7 +69,7 @@ pub(crate) fn name(cmd: &AppCommand) -> &'static str {
         C::CycleMode => tr!("Switch view", "Görünümü değiştir"),
         C::ToggleFocusMode => tr!("Focus mode", "Odak modu"),
         C::ToggleWordWrap => tr!("Word wrap", "Satır kaydırma"),
-        C::ToggleOutline => tr!("Outline", "Belge ana hattı"),
+        C::ReopenClosedTab => tr!("Reopen closed tab", "Kapatılan sekmeyi geri aç"),
         C::ZoomIn => tr!("Zoom in", "Yakınlaştır"),
         C::ZoomOut => tr!("Zoom out", "Uzaklaştır"),
         C::ZoomReset => tr!("Restore default zoom", "Yakınlaştırmayı sıfırla"),
