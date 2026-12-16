@@ -4,6 +4,7 @@ use super::{
 use eframe::egui;
 mod dialog;
 mod files;
+mod text;
 mod transfers;
 use dialog::{Mark, actions, badge, caption, card, detail, field, identity, input, primary, sheet};
 fn cancel(ui: &mut egui::Ui) -> bool {
@@ -299,6 +300,10 @@ impl Remote {
             ui.label(error);
             return;
         }
+        if let Some(edit) = self.text_edit.take() {
+            self.text_page(ui, open, edit);
+            return;
+        }
         if let Some(id) = self.remove.clone() {
             if let Some(account) = self.get(&id) {
                 card(ui, |ui| identity(ui, account));
@@ -386,6 +391,12 @@ impl Remote {
             {
                 self.archive = true;
                 self.message.clear();
+            }
+            if ui
+                .button(tr!("Edit as text", "Metin olarak düzenle"))
+                .clicked()
+            {
+                self.open_text();
             }
         });
         if self.accounts.is_empty() {
@@ -697,6 +708,13 @@ impl RustdownApp {
             self.remote.draft = None;
             ui.close();
         }
+        if ui
+            .button(tr!("Edit as text", "Metin olarak düzenle"))
+            .clicked()
+        {
+            self.remote.open_text();
+            ui.close();
+        }
         ui.separator();
         let mut changed = false;
         let mut open = None;
@@ -858,6 +876,12 @@ impl RustdownApp {
                         Mark::Server,
                     )
                 }
+            } else if r.text_edit.is_some() {
+                (
+                    "text_accounts",
+                    tr!("Edit as text", "Metin olarak düzenle"),
+                    Mark::File,
+                )
             } else if r.archive {
                 (
                     "transfer_accounts",
@@ -871,7 +895,8 @@ impl RustdownApp {
                     Mark::Server,
                 )
             };
-            let closed = sheet(ctx, id, title, mark, 550., |ui| {
+            let width = if r.text_edit.is_some() { 690. } else { 550. };
+            let closed = sheet(ctx, id, title, mark, width, |ui| {
                 r.profiles(ui, &open);
                 if !r.message.is_empty() {
                     ui.label(egui::RichText::new(&r.message).strong());
@@ -882,6 +907,7 @@ impl RustdownApp {
                 r.draft = None;
                 r.remove = None;
                 r.archive = false;
+                r.close_text(ctx);
                 r.imports.clear();
                 r.legacy = None;
                 r.legacy_pass = zeroize::Zeroizing::default();

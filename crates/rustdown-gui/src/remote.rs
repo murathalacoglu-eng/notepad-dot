@@ -1,4 +1,5 @@
 //! Remote documents belong to their opening account, not the current sidebar.
+mod profiles_text;
 #[cfg(windows)]
 mod recovery;
 mod server;
@@ -79,7 +80,7 @@ impl Protocol {
         }
     }
 }
-#[derive(Clone, Serialize, Deserialize, Default)]
+#[derive(Clone, Serialize, Deserialize, Default, PartialEq)]
 #[serde(default)]
 #[allow(clippy::struct_excessive_bools)]
 struct Account {
@@ -272,6 +273,7 @@ pub(crate) struct Remote {
     pub(crate) quick: HashMap<PathBuf, (String, String)>,
     manager: bool,
     archive: bool,
+    text_edit: Option<profiles_text::Edit>,
     draft: Option<Account>,
     legacy: Option<PathBuf>,
     legacy_pass: zeroize::Zeroizing<String>,
@@ -386,6 +388,7 @@ impl Remote {
     }
     pub(crate) fn stop_for_exit(&mut self) -> bool {
         self.manager = false;
+        self.text_edit = None;
         self.draft = None;
         self.archive = false;
         self.exit_after_replace = !self.disconnect_all();
@@ -585,7 +588,7 @@ fn execute(account: &Account, job: &Job, progress: &Progress) -> Result<Outcome>
         }
         Action::Download(local) => server.download_file(remote_path, local, progress)?,
         Action::DownloadTree(parent) => {
-            server.download_tree(account, remote_path, parent, progress)?
+            server.download_tree(account, remote_path, parent, progress)?;
         }
         Action::Upload(local) => server.upload_path(account, remote_path, local, progress)?,
         Action::UploadMany(files) => server.upload_many(account, remote_path, files, progress)?,
@@ -1346,6 +1349,70 @@ mod tests {
         remote.open_panel(a.id.clone());
         assert_eq!(remote.queue[0].account, a.id);
     }
+    #[test]
+    fn cancel_save_confirmation_preserves_open_folders() {
+        use crate::test_harness::{Harness, SCREEN, find_text};
+        let mut app = RustdownApp::default();
+        let mut a = Account::new();
+        a.name = "Example".into();
+        let id = a.id.clone();
+        app.remote.accounts.push(a);
+        app.remote.active = Some(id.clone());
+        let mut view = View {
+            dir: "/www".into(),
+            selected: "/www/src/hello.txt".into(),
+            filter: "hello".into(),
+            ..Default::default()
+        };
+        view.branches.insert("/www/src".into(), Vec::new());
+        app.remote.views.insert(id.clone(), view);
+        app.remote.confirm = Some(Job {
+            account: id.clone(),
+            path: "/www/src/hello.txt".into(),
+            action: Action::Save(
+                app.tab().id,
+                Arc::new("edit".into()),
+                Encoding::Utf8,
+                [0; 32],
+            ),
+        });
+        let harness = Harness::new();
+        let mut frame = |events| {
+            harness.ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(SCREEN),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| app.remote_dialogs(ctx),
+            )
+        };
+        let _ = frame(vec![]);
+        let _ = frame(vec![]);
+        let rect = find_text(&frame(vec![]), "İptal").unwrap_or(egui::Rect::NOTHING);
+        assert!(rect.is_positive());
+        let pos = rect.center();
+        let _ = frame(vec![egui::Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            let _ = frame(vec![egui::Event::PointerButton {
+                pos,
+                pressed,
+                button: egui::PointerButton::Primary,
+                modifiers: egui::Modifiers::NONE,
+            }]);
+        }
+        assert!(app.remote.confirm.is_none() && app.remote.running.is_none());
+        assert_eq!(app.remote.active.as_ref(), Some(&id));
+        assert!(
+            app.remote
+                .views
+                .get(&id)
+                .is_some_and(|v| v.branches.contains_key("/www/src")
+                    && v.filter == "hello"
+                    && v.selected == "/www/src/hello.txt")
+        );
+    }
+
     #[test]
     fn invalid_paths_and_secrets_are_blocked() {
         for name in ["..", "/", "bad\r\nname", r"C:\x", "a/b"] {
