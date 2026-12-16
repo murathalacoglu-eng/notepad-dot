@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::VecDeque, ops::Range, sync::Arc};
 mod catalog;
 mod find;
+pub(crate) use find::find as search_pattern;
 mod input;
 mod lines;
 mod paint;

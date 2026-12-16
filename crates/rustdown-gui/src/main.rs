@@ -66,6 +66,7 @@ mod explorer_fs;
 mod explorer_tree;
 mod explorer_ui;
 mod focus_mode;
+mod folder_search;
 mod format;
 mod format_toolbar;
 mod goto_line;
@@ -369,7 +370,6 @@ struct RustdownApp {
     code: code::Code,
     desk: editing::Desk,
     shortcuts: shortcuts::Shortcuts,
-    help: help::Help,
     #[cfg(windows)]
     terminal: terminal::Terminal,
     show_about: bool,
@@ -486,7 +486,6 @@ impl Default for RustdownApp {
             code: code::Code::default(),
             desk: editing::Desk::default(),
             shortcuts: shortcuts::Shortcuts::default(),
-            help: help::Help::default(),
             #[cfg(windows)]
             terminal: terminal::Terminal::default(),
             show_about: false,
@@ -740,7 +739,9 @@ impl eframe::App for RustdownApp {
         self.show_content_panels(ctx);
 
         #[cfg(windows)]
-        if self.remote.ssh.modal() {
+        if self.terminal.confirming_paste() {
+            self.cmd_paste_dialog(ctx);
+        } else if self.remote.ssh.modal() {
             self.ssh_dialogs(ctx);
         } else {
             self.remote_dialogs(ctx);
@@ -753,7 +754,6 @@ impl eframe::App for RustdownApp {
         self.show_disk_change_dialog(ctx);
         self.show_about_window(ctx);
         self.show_shortcuts(ctx);
-        self.show_help(ctx);
         self.spell_options(ctx);
         self.show_desk(ctx);
         self.code_windows(ctx);

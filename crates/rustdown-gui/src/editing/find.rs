@@ -48,7 +48,7 @@ struct Report {
     matches: String,
     filtered: String,
 }
-fn find(query: &str, regex: bool, exact: bool, word: bool) -> Result<Regex, String> {
+pub(crate) fn find(query: &str, regex: bool, exact: bool, word: bool) -> Result<Regex, String> {
     let mut p = if regex {
         query.to_owned()
     } else {

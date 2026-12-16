@@ -291,6 +291,7 @@ fn tab_button(
         .interact(close_rect, response.id.with("close"), Sense::click())
         .on_hover_text(tr!("Close tab", "Sekmeyi kapat"));
     let response = response.on_hover_text(tab.doc.path_label());
+    let reveal = || AppCommand::Explorer(crate::explorer::ExplorerCommand::RevealTab(tab.id));
     crate::menu::context_menu(&response, |ui| {
         crate::menu::hide_lead_column(ui);
         reopen_item(ui, app, cmds);
@@ -304,16 +305,26 @@ fn tab_button(
         {
             cmds.push(AppCommand::SshFolder(id.into(), path.into()));
         }
-        let path = tab.doc.path.as_deref().filter(|path| path.is_file());
-        if let Some(command) = crate::explorer_ui::reveal_item(ui, path) {
-            cmds.push(AppCommand::Explorer(command));
+        if crate::menu::menu_row(
+            ui,
+            tr!("Show in folder", "Klasörde göster"),
+            crate::menu::Mark::None,
+            &crate::menu::Trailing::Nothing,
+            tab.remote.is_some() || tab.doc.path.is_some(),
+        )
+        .clicked()
+        {
+            ui.close();
+            cmds.push(reveal());
         }
     });
 
     if scroll_into_view {
         response.scroll_to_me(None);
     }
-    if response.clicked() || response.drag_started_by(egui::PointerButton::Primary) {
+    if response.double_clicked() && (tab.doc.path.is_some() || tab.remote.is_some()) {
+        cmds.push(reveal());
+    } else if response.clicked() || response.drag_started_by(egui::PointerButton::Primary) {
         cmds.push(AppCommand::ActivateTab(tab.id));
     }
     let grab_id = response.id.with("grab");
@@ -730,7 +741,7 @@ mod draft_tests {
         let mut app = RustdownApp::default();
         let mut driver = crate::test_harness::Harness::new();
         let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
-        app.open_path(path);
+        app.open_path(path.clone());
         app.new_tab();
         let active = app.tab().id;
         let output = driver.settle(&mut app);
@@ -741,13 +752,45 @@ mod draft_tests {
         }
         let output = driver.settle(&mut app);
         assert!(
-            crate::test_harness::find_text(
-                &output,
-                tr!("Reveal in File Explorer", "Klasörde göster")
-            )
-            .is_some()
+            crate::test_harness::find_text(&output, tr!("Show in folder", "Klasörde göster"))
+                .is_some()
         );
         assert_eq!(app.tab().id, active);
+        assert!(app.rename_tab.is_none());
+        let _ = driver.click_text(&mut app, tr!("Show in folder", "Klasörde göster"));
+        assert_ne!(app.tab().id, active);
+        assert!(app.show_explorer);
+        assert_eq!(
+            app.explorer.tree.as_ref().and_then(|tree| tree.selected()),
+            Some(path.as_path())
+        );
+    }
+
+    #[test]
+    fn double_click_reveals_a_saved_tab_and_keeps_the_panel_visible() {
+        let mut app = RustdownApp::default();
+        let mut driver = crate::test_harness::Harness::new();
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        app.open_path(path.clone());
+        let count = app.tabs.len();
+        app.show_explorer = false;
+        app.explorer.pinned = false;
+        let _ = driver.settle(&mut app);
+        let tab = egui::Id::new(("tab", app.tab().id));
+        let pos = driver
+            .ctx
+            .read_response(tab)
+            .map_or(egui::Pos2::ZERO, |r| r.rect.center());
+        let _ = driver.click(&mut app, pos);
+        let _ = driver.click(&mut app, pos);
+        driver.wait(1.0);
+        let _ = driver.settle(&mut app);
+        assert_eq!(app.tabs.len(), count);
+        assert!(app.show_explorer && !app.explorer.pinned);
+        assert_eq!(
+            app.explorer.tree.as_ref().and_then(|tree| tree.selected()),
+            Some(path.as_path())
+        );
         assert!(app.rename_tab.is_none());
     }
 

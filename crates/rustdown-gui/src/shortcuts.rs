@@ -1,8 +1,12 @@
 //! Shortcut assignments are stored by their original key, independent of translated labels.
 use crate::editing::Tool;
-use crate::{AppCommand, BundledDoc, RustdownApp, commands, dialog};
+use crate::{AppCommand, BundledDoc, RustdownApp, commands};
 use eframe::egui::{self, Event, Key, KeyboardShortcut as Binding, Modifiers};
 use std::collections::BTreeMap;
+
+mod browser;
+#[cfg(test)]
+pub(crate) use browser::catalog_labels;
 
 pub(crate) type Saved = BTreeMap<String, String>;
 #[derive(Clone, Default)]
@@ -15,8 +19,13 @@ enum Target {
 }
 
 #[derive(Default)]
+#[allow(clippy::struct_excessive_bools)]
 pub(crate) struct Shortcuts {
     pub(crate) open: bool,
+    pub(crate) guide: bool,
+    group: browser::Group,
+    focus_filter: bool,
+    reset_pending: bool,
     filter: String,
     recording: Option<Target>,
     message: String,
@@ -73,6 +82,9 @@ pub(crate) fn name(cmd: &AppCommand) -> &'static str {
         C::ZoomIn => tr!("Zoom in", "Yakınlaştır"),
         C::ZoomOut => tr!("Zoom out", "Uzaklaştır"),
         C::ZoomReset => tr!("Restore default zoom", "Yakınlaştırmayı sıfırla"),
+        C::Explorer(crate::explorer::ExplorerCommand::SearchInFolder(_)) => {
+            tr!("Search in folder", "Klasörde ara")
+        }
         C::Explorer(_) => tr!("Explorer", "Dosya gezgini"),
         C::Format(format) => crate::format_toolbar::command_label(*format),
         C::OpenBundled(BundledDoc::Demo) => tr!("Demo document", "Örnek belge"),
@@ -112,34 +124,22 @@ impl Bindings {
             .find_map(|(a, b)| (*a == base).then_some(*b))
             .unwrap_or(base)
     }
-    fn set_extra(&mut self, tool: Tool, key: Binding) -> Result<(), String> {
-        if !valid(key)
-            || commands::bound_shortcuts()
-                .into_iter()
-                .chain(commands::editor_handled_shortcuts())
-                .any(|(k, _)| self.get(k) == key)
-            || self.1.iter().any(|(t, k)| *t != tool && *k == key)
-        {
-            return Err(tr!("Already assigned", "Zaten atanmış").into());
-        }
-        self.1.retain(|(t, _)| *t != tool);
-        self.1.push((tool, key));
-        Ok(())
-    }
-
-    fn set(&mut self, base: Binding, key: Binding) -> Result<(), String> {
-        if self.1.iter().any(|(_, k)| *k == key) {
-            return Err(tr!("Already assigned", "Zaten atanmış").into());
-        }
-        if let Some((_, cmd)) = commands::bound_shortcuts()
+    fn validate(&self, target: Target, key: Binding) -> Result<(), String> {
+        let conflict = commands::bound_shortcuts()
             .into_iter()
             .chain(commands::editor_handled_shortcuts())
-            .find(|(other, _)| *other != base && self.get(*other) == key)
-        {
+            .find_map(|(k, cmd)| {
+                (target != Target::Bound(k) && self.get(k) == key).then(|| name(&cmd))
+            })
+            .or_else(|| {
+                self.1.iter().find_map(|&(tool, k)| {
+                    (target != Target::Extra(tool) && k == key).then(|| tool.label())
+                })
+            });
+        if let Some(label) = conflict {
             return Err(format!(
-                "{} · {}",
-                tr!("Already assigned", "Zaten atanmış"),
-                name(&cmd)
+                "{} · {label}",
+                tr!("Already assigned", "Zaten atanmış")
             ));
         }
         if !valid(key) {
@@ -149,6 +149,17 @@ impl Bindings {
             )
             .to_owned());
         }
+        Ok(())
+    }
+    fn set_extra(&mut self, tool: Tool, key: Binding) -> Result<(), String> {
+        self.validate(Target::Extra(tool), key)?;
+        self.1.retain(|(t, _)| *t != tool);
+        self.1.push((tool, key));
+        Ok(())
+    }
+
+    fn set(&mut self, base: Binding, key: Binding) -> Result<(), String> {
+        self.validate(Target::Bound(base), key)?;
         self.0.retain(|(k, _)| *k != base);
         if key != base {
             self.0.push((base, key));
@@ -304,7 +315,16 @@ impl Shortcuts {
                         chosen = Some(Binding::new(m, *key));
                     }
                     Event::Copy | Event::Cut | Event::Paste(_) => {
-                        self.message = tr!("Already assigned", "Zaten atanmış").into();
+                        let cmd = match event {
+                            Event::Copy => AppCommand::Copy,
+                            Event::Cut => AppCommand::Cut,
+                            _ => AppCommand::Paste,
+                        };
+                        self.message = format!(
+                            "{} · {}",
+                            tr!("Already assigned", "Zaten atanmış"),
+                            name(&cmd)
+                        );
                     }
                     Event::Key { .. } | Event::Text(_) => {}
                     _ => return true,
@@ -337,174 +357,50 @@ impl Shortcuts {
         }
     }
 
-    fn body(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            if ui.button(tr!("Export", "Dışa aktar")).clicked()
-                && let Some(path) = rfd::FileDialog::new()
-                    .set_file_name("Notepad-shortcuts.toml")
-                    .save_file()
+    fn tools(&mut self, ui: &mut egui::Ui) {
+        if ui.button(tr!("Export", "Dışa aktar")).clicked()
+            && let Some(path) = rfd::FileDialog::new()
+                .set_file_name("Notepad-shortcuts.toml")
+                .save_file()
+        {
+            self.message = match toml::to_string_pretty(&self.save())
+                .map_err(|e| e.to_string())
+                .and_then(|text| std::fs::write(path, text).map_err(|e| e.to_string()))
             {
-                self.message = match toml::to_string_pretty(&self.save())
-                    .map_err(|e| e.to_string())
-                    .and_then(|text| std::fs::write(path, text).map_err(|e| e.to_string()))
-                {
-                    Ok(()) => "✓".into(),
-                    Err(e) => e,
-                };
-            }
-            if ui.button(tr!("Import", "İçe aktar")).clicked()
-                && let Some(path) = rfd::FileDialog::new()
-                    .add_filter("TOML", &["toml"])
-                    .pick_file()
+                Ok(()) => "✓".into(),
+                Err(e) => e,
+            };
+        }
+        if ui.button(tr!("Import", "İçe aktar")).clicked()
+            && let Some(path) = rfd::FileDialog::new()
+                .add_filter("TOML", &["toml"])
+                .pick_file()
+        {
+            let parsed = std::fs::read_to_string(path)
+                .ok()
+                .and_then(|raw| toml::from_str::<Saved>(&raw).ok());
+            if let Some(saved) = parsed
+                && let loaded = Self::load(&saved)
+                && loaded.save().len() == saved.len()
             {
-                let parsed = std::fs::read_to_string(path)
-                    .ok()
-                    .and_then(|raw| toml::from_str::<Saved>(&raw).ok());
-                if let Some(saved) = parsed
-                    && let loaded = Self::load(&saved)
-                    && loaded.save().len() == saved.len()
-                {
-                    self.bindings = loaded.bindings;
-                    self.recording = None;
-                    self.message.clear();
-                    self.synced = false;
-                } else {
-                    self.message = tr!(
-                        "Check password or file",
-                        "Parolayı veya dosyayı kontrol edin"
-                    )
-                    .into();
-                }
-            }
-            if ui
-                .add_enabled(
-                    !self.bindings.0.is_empty() || !self.bindings.1.is_empty(),
-                    egui::Button::new(tr!("Reset all", "Tümünü sıfırla")),
-                )
-                .clicked()
-            {
-                self.bindings = Bindings::default();
+                self.bindings = loaded.bindings;
                 self.recording = None;
                 self.message.clear();
                 self.synced = false;
-            }
-            ui.add_enabled(
-                self.recording.is_none(),
-                egui::TextEdit::singleline(&mut self.filter)
-                    .hint_text(tr!("Search", "Ara"))
-                    .desired_width(f32::INFINITY),
-            );
-        });
-        if self.message.is_empty() {
-            ui.weak(if self.recording.is_some() {
-                tr!(
-                    "Press a shortcut · Esc to cancel",
-                    "Tuşlara basın · İptal için Esc"
-                )
             } else {
-                tr!(
-                    "Click a shortcut to change it",
-                    "Değiştirmek için kısayola tıklayın"
-                )
-            });
-        } else {
-            ui.colored_label(ui.visuals().error_fg_color, &self.message);
-        }
-        let filter = self.filter.trim().to_lowercase();
-        let defaults = commands::bound_shortcuts();
-        let mut rows: Vec<_> = defaults
-            .iter()
-            .map(|(key, cmd)| (Target::Bound(*key), cmd.clone()))
-            .collect();
-        for &tool in Tool::ALL {
-            if !defaults.iter().any(|(_, c)| *c == AppCommand::Tool(tool)) {
-                rows.push((Target::Extra(tool), AppCommand::Tool(tool)));
+                self.message = tr!("Invalid shortcut file", "Geçersiz kısayol dosyası").into();
             }
         }
-        rows.sort_by_cached_key(|(_, cmd)| name(cmd).to_lowercase());
-        egui::ScrollArea::vertical()
-            .max_height((ui.ctx().content_rect().height() - 230.0).clamp(110.0, 420.0))
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 3.0;
-                for (base, cmd, locked) in rows.into_iter().map(|(k, c)| (k, c, false)).chain(
-                    commands::editor_handled_shortcuts().map(|(k, c)| (Target::Bound(k), c, true)),
-                ) {
-                    let key = match base {
-                        Target::Bound(k) => Some(self.bindings.get(k)),
-                        Target::Extra(t) => self
-                            .bindings
-                            .1
-                            .iter()
-                            .find_map(|(tool, k)| (*tool == t).then_some(*k)),
-                    };
-                    let title = name(&cmd);
-                    let keys = key.map_or_else(|| "＋".into(), |k| display(ui.ctx(), k));
-                    if !filter.is_empty()
-                        && !title.to_lowercase().contains(&filter)
-                        && !keys.to_lowercase().contains(&filter)
-                    {
-                        continue;
-                    }
-                    ui.push_id(base, |ui| {
-                        ui.horizontal(|ui| {
-                            let width = (ui.available_width() - 214.0).max(65.0);
-                            ui.add_sized(
-                                [width, 27.0],
-                                egui::Label::new(title).truncate().halign(egui::Align::Min),
-                            )
-                            .on_hover_text(title);
-                            let active = self.recording == Some(base);
-                            let button = egui::Button::new(if active { "…" } else { &keys })
-                                .selected(active)
-                                .min_size(egui::vec2(135.0, 26.0));
-                            if ui.add_enabled(!locked, button).clicked() {
-                                self.recording = (!active).then_some(base);
-                                self.message.clear();
-                            }
-                            if locked {
-                                ui.weak("🔒");
-                            } else if key.is_some_and(|key| Target::Bound(key) != base)
-                                && ui.small_button("↺").clicked()
-                            {
-                                match base {
-                                    Target::Bound(original) => self.assign(base, original),
-                                    Target::Extra(t) => {
-                                        self.bindings.1.retain(|(tool, _)| *tool != t);
-                                        self.synced = false;
-                                        self.recording = None;
-                                    }
-                                }
-                            }
-                        })
-                    });
-                }
-            });
-    }
-}
-
-impl RustdownApp {
-    pub(crate) fn show_shortcuts(&mut self, ctx: &egui::Context) {
-        if !self.shortcuts.open {
-            return;
-        }
-        let close = dialog::show_wide(
-            ctx,
-            "key_bindings",
-            ctx.content_rect().width().min(570.0),
-            tr!("Keyboard shortcuts", "Klavye kısayolları"),
-            |ui| self.shortcuts.body(ui),
-            &[(tr!("Close", "Kapat"), dialog::Role::Primary)],
-            Some(0),
-        );
-        if close.is_some() {
-            self.shortcuts.open = false;
-            self.shortcuts.recording = None;
-            self.shortcuts.message.clear();
-        }
-        if !self.shortcuts.synced {
-            self.shortcuts.sync(ctx);
-            self.save_preferences();
+        if ui
+            .add_enabled(
+                !self.bindings.0.is_empty() || !self.bindings.1.is_empty(),
+                egui::Button::new(tr!("Reset all", "Tümünü sıfırla")),
+            )
+            .clicked()
+        {
+            self.reset_pending = true;
+            self.recording = None;
+            self.message.clear();
         }
     }
 }

@@ -73,6 +73,9 @@ pub(crate) fn panel_contents(
         root_missing(ui, tree, &font, out);
         return;
     }
+    if state.search.panel(ui, tree.root(), out) {
+        return;
+    }
     if let Some(err) = tree.watch_error() {
         ui.horizontal(|ui| {
             ui.add_space(ROW_INSET + ROW_LEAD);
@@ -297,7 +300,7 @@ fn tree_row(
             });
         }
         RowKind::File { .. } => {
-            if response.clicked() {
+            if file_clicked(&response, &row.path) {
                 out.push(ExplorerCommand::OpenFile(row.path.clone()));
             }
             menu::context_menu(&response, |ui| file_menu(ui, &row.path, out));
@@ -319,6 +322,13 @@ fn tree_row(
 /// An item of the context menus.
 fn item(ui: &mut egui::Ui, label: &str) -> bool {
     menu::plain_row(ui, label, Mark::None)
+}
+
+// A double-click also produces a first, ordinary click. Open one player only.
+pub(crate) fn file_clicked(response: &egui::Response, path: &Path) -> bool {
+    response.clicked()
+        && (!(response.double_clicked() || response.triple_clicked())
+            || !crate::explorer::playable_file(path))
 }
 
 fn file_menu(ui: &mut egui::Ui, path: &Path, out: &mut Vec<ExplorerCommand>) {
@@ -359,6 +369,9 @@ fn folder_menu(
         if item(ui, label) {
             out.push(ExplorerCommand::ToggleExpanded(dir.to_path_buf()));
         }
+    }
+    if item(ui, tr!("Search in folder", "Klasörde ara")) {
+        out.push(ExplorerCommand::SearchInFolder(Some(dir.to_path_buf())));
     }
     if item(ui, tr!("New Markdown file", "Yeni Markdown dosyası")) {
         out.push(ExplorerCommand::NewMarkdownFile(dir.to_path_buf()));
@@ -403,7 +416,7 @@ fn path_items(ui: &mut egui::Ui, path: &Path, out: &mut Vec<ExplorerCommand>) {
     }
 }
 
-/// A shared action for the folder tree, recent files and file tabs.
+/// A shared action for the folder tree and recent files.
 pub(crate) fn reveal_item(ui: &mut egui::Ui, path: Option<&Path>) -> Option<ExplorerCommand> {
     if menu::menu_row(
         ui,
@@ -921,7 +934,7 @@ fn file_list_row(
         job.wrap = TextWrapping::truncate_at_width((highlight.right() - x - 4.0).max(1.0));
         painter.galley(Pos2::new(x, rect.top() + y), painter.layout_job(job), color);
     }
-    if response.clicked() {
+    if file_clicked(&response, path) {
         out.push(ExplorerCommand::OpenFile(path.to_path_buf()));
     }
     menu::context_menu(&response, |ui| {

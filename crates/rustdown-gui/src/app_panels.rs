@@ -113,6 +113,10 @@ impl RustdownApp {
         {
             return;
         }
+        // Leave text editing shortcuts (including clipboard and undo) in the sidebar field.
+        if crate::folder_search::input_focused(ctx) {
+            return;
+        }
         if self.code_keys(ctx) {
             return;
         }
@@ -415,7 +419,7 @@ impl RustdownApp {
             let panel = egui::CentralPanel::default()
                 .frame(panel_frame)
                 .show(ctx, |ui| {
-                    media.show(ui, path, &origin.folder, tab.id);
+                    media.show(ui, path, &origin.folder, &origin.path, tab.id);
                 });
             self.drop_on_document(&panel.response);
             return;

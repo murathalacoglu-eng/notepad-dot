@@ -1,4 +1,5 @@
-//! Read-only previews of a remote download. Only the visible page is decoded.
+//! Read-only remote downloads. Decode visible pages here and hand off audio/video
+//! to the system player only on an explicit open or play action.
 use super::{Arc, Path, Result, err};
 use egui::{ColorImage, TextureHandle};
 use std::sync::mpsc;
@@ -109,6 +110,40 @@ pub(crate) struct Viewer {
     fit: f32,
 }
 impl Viewer {
+    pub(super) fn play_if_media(&mut self, path: &Path) {
+        if !crate::explorer::playable_file(path) {
+            return;
+        }
+        self.error = None;
+        #[cfg(all(windows, not(test)))]
+        if let Err(error) = crate::win_ffi::shell_open(&crate::explorer_fs::display_path(path)) {
+            self.error = Some(error.to_string());
+        }
+    }
+
+    fn playback_panel(&mut self, ui: &mut egui::Ui, path: &Path, remote_path: &str) {
+        ui.vertical_centered(|ui| {
+            ui.add_space((ui.available_height() * 0.25).min(120.));
+            ui.heading(remote_path.rsplit('/').next().unwrap_or(remote_path));
+            ui.weak(tr!("Read only", "Salt okunur"));
+            ui.add_space(10.);
+            if ui
+                .button(tr!("Play in Windows", "Windows’ta oynat"))
+                .clicked()
+            {
+                self.play_if_media(path);
+            }
+            ui.add_space(8.);
+            ui.label(tr!(
+                "Keep this tab open during playback.",
+                "Oynatma sırasında bu sekmeyi açık tutun."
+            ));
+            if let Some(error) = &self.error {
+                ui.colored_label(ui.visuals().error_fg_color, error);
+            }
+        });
+    }
+
     pub(crate) fn adjust(&mut self, factor: f32) {
         self.zoom = if factor == 0. {
             None
@@ -145,8 +180,13 @@ impl Viewer {
         ui: &mut egui::Ui,
         path: &Path,
         folder: &Arc<tempfile::TempDir>,
+        remote_path: &str,
         id: crate::tab::TabId,
     ) {
+        if crate::explorer::playable_file(path) {
+            self.playback_panel(ui, path, remote_path);
+            return;
+        }
         if let Some(recv) = &self.pending {
             let result = match recv.try_recv() {
                 Ok(r) => Some(r),
@@ -324,7 +364,8 @@ mod tests {
             raw.events = events;
             raw.max_texture_side = Some(1024);
             driver.ctx.run(raw, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| viewer.show(ui, &path, &folder, 1));
+                egui::CentralPanel::default()
+                    .show(ctx, |ui| viewer.show(ui, &path, &folder, "/örnek.pdf", 1));
             })
         };
         for page in 0..2 {
@@ -359,6 +400,29 @@ mod tests {
                     );
                 }
             }
+        }
+        Ok(())
+    }
+    #[test]
+    fn playback_shows_remote_name_without_image_decoding()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        use crate::test_harness::{Harness, find_text};
+        let folder = Arc::new(tempfile::tempdir()?);
+        let driver = Harness::new();
+        for ext in ["MP3", "mp4", "wav", "mkv", "m4a", "webm", "flac", "ogg"] {
+            let path = folder.path().join(format!("document.{ext}"));
+            assert!(supported(&path));
+            let name = format!("örnek.{ext}");
+            let remote_path = format!("/assets/{name}");
+            let mut viewer = Viewer::default();
+            let output = driver
+                .ctx
+                .run(crate::diagnostics::diagnostics_raw_input(), |ctx| {
+                    egui::CentralPanel::default()
+                        .show(ctx, |ui| viewer.show(ui, &path, &folder, &remote_path, 1));
+                });
+            assert!(find_text(&output, &name).is_some());
+            assert!(viewer.texture.is_none() && viewer.pending.is_none() && viewer.error.is_none());
         }
         Ok(())
     }

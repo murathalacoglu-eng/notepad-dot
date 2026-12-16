@@ -18,6 +18,33 @@ pub(crate) struct Terminal {
     sessions: HashMap<PathBuf, Session>,
     focus: bool,
     profile: Option<PathBuf>,
+    paste: Option<PendingPaste>,
+}
+
+/// A pending batch is only valid for the exact CMD session that received it.
+struct PendingPaste {
+    screen: std::sync::Weak<Mutex<Screen>>,
+    text: String,
+}
+
+fn clipboard_lines(value: &str) -> String {
+    value
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .chars()
+        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+        .collect()
+}
+
+/// Only called after the user has chosen Run in the editable CMD preview.
+/// `ConPTY` expects one Enter (CR) for each logical newline, including the final command.
+fn cmd_batch(text: &str) -> Vec<u8> {
+    let clean = clipboard_lines(text);
+    let mut bytes = clean.replace('\n', "\r").into_bytes();
+    if !bytes.is_empty() && !bytes.ends_with(b"\r") {
+        bytes.push(b'\r');
+    }
+    bytes
 }
 
 #[derive(Default)]
@@ -167,28 +194,31 @@ impl Session {
                         modifiers,
                         ..
                     } if modifiers.command && modifiers.shift => copy = true,
+                    // Some backends provide a shortcut, others deliver Event::Paste
+                    // directly. Request the clipboard only if it was not already delivered.
                     Event::Key {
                         key: Key::V,
                         pressed: true,
                         modifiers,
                         ..
-                    } if modifiers.command && modifiers.shift => request_paste = true,
+                    } if (modifiers.command || modifiers.ctrl) && !modifiers.alt => {
+                        request_paste = true
+                    }
+                    Event::Key {
+                        key: Key::Insert,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if modifiers.shift && !modifiers.alt && !modifiers.command => {
+                        request_paste = true
+                    }
                     Event::Paste(value) => {
                         pasted = true;
-                        if remote && value.chars().any(char::is_control) {
-                            *paste = Some(
-                                value
-                                    .chars()
-                                    .filter(|c| !c.is_control() || matches!(c, '\r' | '\n' | '\t'))
-                                    .collect(),
-                            );
+                        let clean = clipboard_lines(value);
+                        if clean.contains('\n') || (remote && value.chars().any(char::is_control)) {
+                            *paste = Some(clean);
                         } else {
-                            bytes.extend_from_slice(
-                                value
-                                    .replace(['\r', '\n'], " ")
-                                    .replace('\x1b', "")
-                                    .as_bytes(),
-                            );
+                            bytes.extend_from_slice(clean.as_bytes());
                         }
                     }
                     Event::Cut => bytes.push(24),
@@ -242,8 +272,12 @@ impl Session {
         let (w, h) = ui.fonts_mut(|f| (f.glyph_width(&font, 'M'), f.row_height(&font).ceil()));
         let rect = ui.available_rect_before_wrap();
         let response = ui.interact(rect, terminal_id(), egui::Sense::click_and_drag());
-        if focus || response.clicked() || response.drag_started() {
+        if focus || response.clicked() || response.secondary_clicked() || response.drag_started() {
             response.request_focus();
+        }
+        if response.secondary_clicked() {
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
         }
         if response.has_focus() {
             ui.memory_mut(|m| {
@@ -354,7 +388,7 @@ fn shortcut(event: &Event, binding: egui::KeyboardShortcut) -> bool {
 
 fn input(event: &Event) -> Option<&str> {
     match event {
-        Event::Text(text) | Event::Paste(text) => Some(text),
+        Event::Text(text) => Some(text),
         Event::Copy => Some("\x03"),
         Event::Key {
             key,
@@ -389,7 +423,38 @@ impl Terminal {
     pub(crate) const fn visible(&self) -> bool {
         self.active.is_some()
     }
+    pub(crate) const fn confirming_paste(&self) -> bool {
+        self.paste.is_some()
+    }
+
+    fn send_batch(&mut self, pending: &PendingPaste) -> bool {
+        let Some(session) = self
+            .active
+            .as_ref()
+            .and_then(|dir| self.sessions.get_mut(dir))
+        else {
+            return false;
+        };
+        if !pending.screen.ptr_eq(&Arc::downgrade(&session.screen)) || session.remote {
+            return false;
+        }
+        let data = cmd_batch(&pending.text);
+        if data.is_empty() {
+            return true;
+        }
+        let Ok(mut state) = session.screen.lock() else {
+            return false;
+        };
+        if state.ended || session.sender.try_send(Request::Input(data)).is_err() {
+            return false;
+        }
+        state.parser.screen_mut().set_scrollback(0);
+        session.selection = None;
+        true
+    }
+
     pub(crate) fn hide(&mut self, ctx: &egui::Context) {
+        self.paste = None;
         self.active = None;
         self.focus = false;
         ctx.memory_mut(|m| m.surrender_focus(terminal_id()));
@@ -508,8 +573,68 @@ impl RustdownApp {
         else {
             return false;
         };
-        session.keys(ctx, &mut None);
+        let mut paste = None;
+        if !session.keys(ctx, &mut paste) {
+            self.notify(ctx, tr!("Could not send input", "Girdi gönderilemedi"));
+        } else if let Some(text) = paste.filter(|s| !s.is_empty()) {
+            self.terminal.paste = Some(PendingPaste {
+                screen: Arc::downgrade(&session.screen),
+                text,
+            });
+        }
         true
+    }
+
+    pub(crate) fn cmd_paste_dialog(&mut self, ctx: &egui::Context) {
+        use crate::dialog::{self, Role};
+        let Some(mut pending) = self.terminal.paste.take() else {
+            return;
+        };
+        let width = (ctx.content_rect().width() - 24.).clamp(270., 690.);
+        let choice = dialog::show_wide(
+            ctx,
+            "cmd_paste",
+            width,
+            tr!("Preview paste", "Yapıştırmayı önizle"),
+            |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.strong("CMD");
+                    ui.colored_label(
+                        ui.visuals().warn_fg_color,
+                        tr!(
+                            "Pasted lines can run immediately.",
+                            "Yapıştırılan satırlar hemen çalışabilir."
+                        ),
+                    );
+                });
+                egui::ScrollArea::vertical()
+                    .id_salt("cmd_lines")
+                    .max_height((ctx.content_rect().height() * 0.45).min(330.))
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::TextEdit::multiline(&mut pending.text)
+                                .code_editor()
+                                .desired_rows(4)
+                                .desired_width(f32::INFINITY),
+                        );
+                    });
+            },
+            &[
+                (tr!("Run", "Çalıştır"), Role::Primary),
+                (tr!("Cancel", "İptal"), Role::Secondary),
+            ],
+            Some(1),
+        );
+        match choice {
+            None => self.terminal.paste = Some(pending),
+            Some(action) => {
+                if action == 0 && !self.terminal.send_batch(&pending) {
+                    self.notify(ctx, tr!("Could not send input", "Girdi gönderilemedi"));
+                }
+                self.terminal.focus = true;
+                ctx.memory_mut(|m| m.request_focus(terminal_id()));
+            }
+        }
     }
 
     pub(crate) fn show_terminal(&mut self, ctx: &egui::Context) {
@@ -575,6 +700,130 @@ impl RustdownApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn fake_cmd() -> (Session, mpsc::Receiver<Request>) {
+        let (sender, rx) = mpsc::sync_channel(12);
+        (
+            Session {
+                remote: false,
+                selection: None,
+                screen: Arc::new(Mutex::new(Screen::default())),
+                sender,
+                size: PtySize::default(),
+            },
+            rx,
+        )
+    }
+
+    fn paste_key(key: Key, modifiers: egui::Modifiers) -> Event {
+        Event::Key {
+            key,
+            modifiers,
+            pressed: true,
+            repeat: false,
+            physical_key: None,
+        }
+    }
+
+    #[test]
+    fn cmd_paste_keeps_lines_and_waits_for_confirmation() -> Result<(), String> {
+        let (session, rx) = fake_cmd();
+        let dir = PathBuf::from("test");
+        let mut app = RustdownApp::default();
+        app.terminal.active = Some(dir.clone());
+        app.terminal.sessions.insert(dir.clone(), session);
+        let ctx = egui::Context::default();
+        let mut input = crate::diagnostics::diagnostics_raw_input();
+        input.events = vec![
+            paste_key(Key::V, egui::Modifiers::COMMAND),
+            Event::Paste("echo bir\r\necho iki\necho üç\recho dört".into()),
+            paste_key(Key::Enter, egui::Modifiers::NONE),
+        ];
+        let out = ctx.run(input, |ctx| {
+            ctx.memory_mut(|m| m.request_focus(terminal_id()));
+            assert!(app.terminal_keys(ctx));
+        });
+        assert!(
+            !crate::test_harness::commands(&out).contains(&egui::ViewportCommand::RequestPaste)
+        );
+        assert!(rx.try_recv().is_err());
+        let mut pending = app.terminal.paste.take().ok_or("missing preview")?;
+        assert_eq!(pending.text, "echo bir\necho iki\necho üç\necho dört");
+        pending.text.push('\n');
+        assert!(app.terminal.send_batch(&pending));
+        assert!(
+            matches!(rx.try_recv(),Ok(Request::Input(data)) if data=="echo bir\recho iki\recho üç\recho dört\r".as_bytes())
+        );
+        assert!(rx.try_recv().is_err());
+        let (replacement, other) = fake_cmd();
+        app.terminal.sessions.insert(dir, replacement);
+        assert!(!app.terminal.send_batch(&pending));
+        assert!(other.try_recv().is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn cmd_single_line_is_not_executed_and_paste_shortcuts_request_clipboard() {
+        let (mut session, rx) = fake_cmd();
+        let ctx = egui::Context::default();
+        let mut pending = None;
+        for (key, mods) in [
+            (Key::V, egui::Modifiers::COMMAND),
+            (
+                Key::V,
+                egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
+            ),
+            (Key::Insert, egui::Modifiers::SHIFT),
+        ] {
+            let mut input = crate::diagnostics::diagnostics_raw_input();
+            input.events = vec![paste_key(key, mods)];
+            let out = ctx.run(input, |ctx| {
+                assert!(session.keys(ctx, &mut pending));
+            });
+            assert!(
+                crate::test_harness::commands(&out).contains(&egui::ViewportCommand::RequestPaste)
+            );
+            assert!(rx.try_recv().is_err());
+        }
+        let mut input = crate::diagnostics::diagnostics_raw_input();
+        input.events = vec![Event::Paste("echo C:\\test\\abc\x1b".into())];
+        let _ = ctx.run(input, |ctx| {
+            assert!(session.keys(ctx, &mut pending));
+        });
+        assert!(pending.is_none());
+        assert!(matches!(rx.try_recv(),Ok(Request::Input(data)) if data==br"echo C:\test\abc"));
+        assert_eq!(cmd_batch("one\r\ntwo"), b"one\rtwo\r");
+        assert_eq!(cmd_batch("one\n\ntwo\n"), b"one\r\rtwo\r");
+    }
+
+    #[test]
+    fn right_click_focuses_terminal_and_requests_paste() {
+        let (mut session, _rx) = fake_cmd();
+        let ctx = egui::Context::default();
+        let pos = egui::pos2(55., 50.);
+        let mut requests = 0;
+        for pressed in [None, Some(true), Some(false)] {
+            let mut input = crate::diagnostics::diagnostics_raw_input();
+            input.events.push(Event::PointerMoved(pos));
+            if let Some(pressed) = pressed {
+                input.events.push(Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Secondary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            let out = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| session.paint(ui, false));
+            });
+            requests += crate::test_harness::commands(&out)
+                .iter()
+                .filter(|c| **c == egui::ViewportCommand::RequestPaste)
+                .count();
+        }
+        assert_eq!(requests, 1);
+        assert!(ctx.memory(|m| m.has_focus(terminal_id())));
+    }
+
     #[test]
     fn cmd_starts_in_the_documents_directory_and_survives_hiding() {
         let mut app = RustdownApp::default();

@@ -160,6 +160,7 @@ pub(crate) fn menu_label(label: &str) -> &str {
         "Sonrakini bul" => "Find next",
         "Öncekini bul" => "Find previous",
         "Değiştir…" => "Replace…",
+        "Klasörde ara" => "Search in folder",
         "Satıra git…" => "Go to…",
         "Tümünü seç" => "Select all",
         "Tüm eşleşmeleri seç" => "Select all occurrences",

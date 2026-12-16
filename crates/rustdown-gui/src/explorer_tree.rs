@@ -132,6 +132,8 @@ pub(crate) struct ExplorerTree {
     rows_show_all: bool,
     /// Row path of the active tab's file (highlighted).
     selected: Option<PathBuf>,
+    /// An explicit tab reveal bypasses the file filter for just this row.
+    explicit_file: Option<PathBuf>,
     /// Row to scroll into view once it exists.
     scroll_target: Option<PathBuf>,
     /// Scroll offset and height of the tree viewport on the last frame.
@@ -166,6 +168,7 @@ impl ExplorerTree {
             rows_valid: false,
             rows_show_all: false,
             selected: None,
+            explicit_file: None,
             scroll_target: None,
             viewport: (0.0, 0.0),
         };
@@ -540,6 +543,9 @@ impl ExplorerTree {
     /// its ancestors and scroll it into view once its row exists.  `None`
     /// clears the highlight.
     pub(crate) fn reveal(&mut self, target: Option<PathBuf>) {
+        if self.explicit_file.take().is_some() {
+            self.rows_valid = false;
+        }
         self.selected.clone_from(&target);
         self.scroll_target = None;
         let Some(target) = target.filter(|t| t.starts_with(&self.root) && *t != self.root) else {
@@ -555,6 +561,12 @@ impl ExplorerTree {
     }
 
     // ── Rows ────────────────────────────────────────────────────────────
+
+    pub(crate) fn reveal_explicit(&mut self, file: PathBuf) {
+        self.reveal(Some(file.clone()));
+        self.explicit_file = Some(file);
+        self.rows_valid = false;
+    }
 
     /// Rebuild the flattened rows if anything changed, and start reading
     /// any shown folder that has no listing yet.
@@ -599,6 +611,7 @@ impl ExplorerTree {
                     entry.is_dir
                         || entry.is_markdown
                         || show_all
+                        || self.explicit_file.as_ref() == Some(&entry.path)
                         || crate::is_text_path(&entry.path)
                 }) {
                     let expanded = entry.is_dir && self.expanded.contains(&entry.path);
@@ -618,6 +631,23 @@ impl ExplorerTree {
                     if expanded {
                         self.push_rows(&entry.path, depth + 1, show_all, rows, missing);
                     }
+                }
+                // Skipped dot files and files created since the last listing can still
+                // be opened in tabs. Only expose the requested file, never its siblings.
+                if let Some(file) = self.explicit_file.as_deref()
+                    && file.parent() == Some(dir)
+                    && !entries.iter().any(|entry| entry.path == file)
+                    && file.is_file()
+                    && let Some(name) = file.file_name()
+                {
+                    rows.push(Row {
+                        depth,
+                        kind: RowKind::File {
+                            markdown: crate::is_markdown_path(file),
+                        },
+                        name: name.to_string_lossy().into_owned(),
+                        path: file.to_path_buf(),
+                    });
                 }
                 if rows.len() == before {
                     rows.push(Row::status(depth, RowKind::Empty, dir.to_path_buf()));

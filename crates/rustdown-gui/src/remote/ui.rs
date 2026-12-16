@@ -1241,27 +1241,6 @@ impl RustdownApp {
                         }
                         tr!("Upload", "Yükle")
                     }
-                    Action::Save(id, text, enc, _) => {
-                        ui.label(enc.label());
-                        if let Some(t) = self.tabs.iter().find(|t| t.id == *id) {
-                            let mut before = t.doc.base_text.lines();
-                            let mut after = text.lines();
-                            for _ in 0..3 {
-                                let change = std::iter::from_fn(|| {
-                                    let a = before.next();
-                                    let b = after.next();
-                                    (a.is_some() || b.is_some()).then_some((a, b))
-                                })
-                                .find(|(a, b)| a != b);
-                                if let Some((a, b)) = change {
-                                    dialog::diff(ui, a, b);
-                                } else {
-                                    break;
-                                }
-                            }
-                        }
-                        tr!("Upload", "Yükle")
-                    }
                     _ => tr!("Upload", "Yükle"),
                 };
                 if blocked {

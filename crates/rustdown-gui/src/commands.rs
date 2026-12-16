@@ -194,9 +194,11 @@ const fn core_shortcuts() -> [(KeyboardShortcut, AppCommand); 35] {
         (key(CMD_ALT, Key::S), AppCommand::SaveAll),
         (key(CMD_SHIFT, Key::T), AppCommand::ReopenClosedTab),
         (key(CMD_SHIFT, Key::Tab), AppCommand::PrevTab),
-        // Notepad's Ctrl+H comes first so menus show it; Ctrl+Shift+F stays.
         (key(CMD, Key::H), AppCommand::Replace),
-        (key(CMD_SHIFT, Key::F), AppCommand::Replace),
+        (
+            key(CMD_SHIFT, Key::F),
+            AppCommand::Explorer(ExplorerCommand::SearchInFolder(None)),
+        ),
         (key(CMD_ALT, Key::F), AppCommand::FormatDocument),
         (
             key(CMD_SHIFT, Key::F11),
@@ -585,7 +587,11 @@ mod tests {
             (Key::F3, Modifiers::NONE, AppCommand::FindNext),
             (Key::F3, Modifiers::SHIFT, AppCommand::FindPrevious),
             (Key::H, CMD, AppCommand::Replace),
-            (Key::F, CMD_SHIFT, AppCommand::Replace),
+            (
+                Key::F,
+                CMD_SHIFT,
+                AppCommand::Explorer(ExplorerCommand::SearchInFolder(None)),
+            ),
             (Key::D, CMD, AppCommand::Duplicate),
             (
                 Key::D,

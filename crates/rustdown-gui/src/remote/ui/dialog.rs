@@ -362,32 +362,6 @@ pub(super) fn identity(ui: &mut Ui, a: &Account) {
 pub(super) fn detail(ui: &mut Ui, text: &str) {
     ui.add(Label::new(RichText::new(text).monospace()).wrap());
 }
-pub(super) fn diff(ui: &mut Ui, old: Option<&str>, new: Option<&str>) {
-    for (value, symbol, kind) in [(old, "−", Mark::Remove), (new, "+", Mark::Key)] {
-        if let Some(line) = value {
-            let color = ink(ui.visuals().dark_mode, kind);
-            Frame::new()
-                .inner_margin(Margin::symmetric(9, 4))
-                .fill(color.gamma_multiply(0.09))
-                .corner_radius(4.)
-                .show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
-                    ui.add(
-                        Label::new(
-                            RichText::new(format!(
-                                "{symbol} {}",
-                                line.chars().take(160).collect::<String>()
-                            ))
-                            .monospace()
-                            .color(color),
-                        )
-                        .truncate(),
-                    );
-                });
-        }
-    }
-}
-
 pub(super) fn illustration(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(178., 62.), Sense::hover());
     let painter = ui.painter();

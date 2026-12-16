@@ -172,6 +172,7 @@ pub(crate) struct Origin {
 #[derive(Clone)]
 enum Action {
     List,
+    Reveal(String),
     Expand,
     Open,
     Download(PathBuf),
@@ -190,8 +191,17 @@ impl Action {
     const fn writes(&self) -> bool {
         !matches!(
             self,
-            Self::List | Self::Expand | Self::Open | Self::Download(_) | Self::DownloadTree(_)
+            Self::List
+                | Self::Reveal(_)
+                | Self::Expand
+                | Self::Open
+                | Self::Download(_)
+                | Self::DownloadTree(_)
         )
+    }
+    const fn requires_confirmation(&self) -> bool {
+        // Save already names the tab's original account, path and expected hash.
+        self.writes() && !matches!(self, Self::Save(..) | Self::Large(..))
     }
     const fn tab(&self) -> Option<u64> {
         match self {
@@ -246,8 +256,26 @@ struct View {
     filter: String,
     hidden: bool,
     selected: String,
+    scroll_to_selection: bool,
 }
 impl View {
+    fn reveal_file(&mut self, path: &str) -> bool {
+        let parent = parent_dir(path);
+        let rows = if self.dir == parent {
+            Some(&self.rows)
+        } else {
+            self.branches.get(parent)
+        };
+        let name = path.rsplit('/').next();
+        if !rows.is_some_and(|rows| rows.iter().any(|e| !e.dir && Some(e.name.as_str()) == name)) {
+            return false;
+        }
+        self.filter.clear();
+        self.hidden |= path.split('/').any(|part| part.starts_with('.'));
+        path.clone_into(&mut self.selected);
+        self.scroll_to_selection = true;
+        true
+    }
     fn contains_directory(&self, path: &str) -> bool {
         let parent = parent_dir(path);
         let rows = if parent == self.dir {
@@ -431,7 +459,10 @@ impl Remote {
             || self.trust.as_ref().is_some_and(|(j, _)| j.account == id)
     }
     fn enqueue(&mut self, id: &str, path: String, action: Action) {
-        if !valid_path(&path) || self.queue.len() >= 1000 {
+        if !valid_path(&path)
+            || (action.tab().is_some() && path.ends_with('/'))
+            || self.queue.len() >= 1000
+        {
             self.message = tr!(
                 "Invalid path or full queue",
                 "Geçersiz yol veya kuyruk dolu"
@@ -455,6 +486,35 @@ impl Remote {
             action,
         });
     }
+    pub(crate) fn reveal_file(&mut self, id: &str, path: &str) -> bool {
+        if self.get(id).is_none() {
+            return false;
+        }
+        self.accounts_panel = true;
+        self.active = Some(id.to_owned());
+        if self.views.get_mut(id).is_some_and(|v| v.reveal_file(path)) {
+            return true;
+        }
+        // Only list the parent. No download, upload or reconnect for a cached file.
+        let pending = self
+            .running
+            .iter()
+            .map(|run| &run.job)
+            .chain(&self.queue)
+            .chain(&self.login)
+            .chain(self.trust.iter().map(|(job, _)| job))
+            .any(|job| {
+                job.account == id && matches!(&job.action, Action::Reveal(file) if file == path)
+            });
+        if !pending {
+            self.enqueue(
+                id,
+                parent_dir(path).to_owned(),
+                Action::Reveal(path.to_owned()),
+            );
+        }
+        true
+    }
     fn browse(&mut self, id: &str, path: String) {
         self.enqueue(id, path, Action::List);
     }
@@ -470,7 +530,7 @@ impl Remote {
         })
     }
     fn ftp_row(&self, a: &Account) -> bool {
-        a.visible && (a.protocol != Protocol::Ssh || self.active.as_ref() == Some(&a.id))
+        (a.visible && a.protocol != Protocol::Ssh) || self.active.as_ref() == Some(&a.id)
     }
     pub(crate) fn has_tab(&self) -> bool {
         self.accounts.iter().all(|a| a.protocol == Protocol::Ssh)
@@ -524,7 +584,7 @@ impl Remote {
             return;
         }
         if let Some(j) = self.queue.pop_front() {
-            if j.action.writes() {
+            if j.action.requires_confirmation() {
                 self.confirm = Some(j);
             } else {
                 self.start(ctx, j);
@@ -603,7 +663,9 @@ fn execute(account: &Account, job: &Job, progress: &Progress) -> Result<Outcome>
     progress.check()?;
     let remote_path = &job.path;
     match &job.action {
-        Action::List | Action::Expand => return server.list(remote_path).map(Outcome::Listed),
+        Action::List | Action::Reveal(_) | Action::Expand => {
+            return server.list(remote_path).map(Outcome::Listed);
+        }
         Action::Open => {
             let folder = tempfile::Builder::new()
                 .prefix("notepaddot-remote-")
@@ -803,15 +865,31 @@ impl RustdownApp {
                                 v.rows = rows;
                                 v.branches.clear();
                                 v.selected.clear();
+                                v.scroll_to_selection = false;
+                                if let Action::Reveal(file) = &j.action
+                                    && !v.reveal_file(file)
+                                {
+                                    self.remote.failure_notice = Some(tr_format!(
+                                        [],
+                                        "{} no longer exists",
+                                        "{} artık mevcut değil",
+                                        file
+                                    ));
+                                    self.remote.failed = Some(j);
+                                }
                             }
                         }
                         Ok(Outcome::Loaded(local, folder, hash)) => {
+                            if r.progress.cancel.load(Ordering::Acquire) {
+                                return;
+                            }
                             if let Some(idx) = self.tabs.iter().position(|t| {
                                 t.remote
                                     .as_ref()
                                     .is_some_and(|o| o.account == *id && o.path == *path)
                             }) {
                                 self.activate_tab(idx);
+                                self.play_active_download();
                             } else {
                                 match remote_tab(&local) {
                                     Ok(mut tab) => {
@@ -841,6 +919,7 @@ impl RustdownApp {
                                             crate::Mode::Raw
                                         };
                                         self.add_tab(tab);
+                                        self.play_active_download();
                                     }
                                     Err(e) => self.remote.message = err(e),
                                 }
@@ -995,6 +1074,13 @@ fn remote_tab(local: &Path) -> std::io::Result<Tab> {
     Tab::from_path(local.to_owned())
 }
 impl RustdownApp {
+    fn play_active_download(&mut self) {
+        let tab = self.tab_mut();
+        if let (Some(media), Some(local)) = (&mut tab.media, tab.doc.path.as_deref()) {
+            media.play_if_media(local);
+        }
+    }
+
     pub(crate) fn open_remote(&mut self, id: &str, path: String) {
         if let Some(i) = self.tabs.iter().position(|t| {
             t.remote
@@ -1002,6 +1088,7 @@ impl RustdownApp {
                 .is_some_and(|o| o.account == id && o.path == path)
         }) {
             self.activate_tab(i);
+            self.play_active_download();
         } else if !self
             .remote
             .queue
@@ -1247,7 +1334,7 @@ mod tests {
     #[test]
     fn remote_preview_clicks_and_read_only_tab() -> Result<()> {
         use crate::{commands::AppCommand, test_harness::Harness};
-        for name in ["resim.PNG", "belge.pdf"] {
+        for name in ["resim.PNG", "belge.pdf", "song.MP3", "clip.mp4"] {
             let mut app = RustdownApp::default();
             let mut a = Account::new();
             a.name = "Fixture".into();
@@ -1512,7 +1599,43 @@ mod tests {
         assert_eq!(remote.queue[0].account, a.id);
     }
     #[test]
-    fn cancel_save_confirmation_preserves_open_folders() {
+    fn existing_remote_saves_skip_upload_confirmation_but_keep_login_and_read_only_checks() {
+        let mut remote = Remote::default();
+        let account = Account::new();
+        let id = account.id.clone();
+        assert!(account.needs_login());
+        remote.accounts.push(account);
+        let ctx = egui::Context::default();
+        for action in [
+            Action::Save(7, Arc::new("edited".into()), Encoding::Utf8, [1; 32]),
+            Action::Large(7, PathBuf::from("large.txt"), [2; 32]),
+        ] {
+            assert!(action.writes());
+            remote.enqueue(&id, "/src/file.txt".into(), action.clone());
+            remote.next(&ctx);
+            assert!(remote.confirm.is_none() && remote.running.is_none());
+            assert!(remote.login.take().is_some_and(|j| {
+                j.account == id && j.path == "/src/file.txt" && j.action.tab() == Some(7)
+            }));
+            remote.accounts[0].readonly = true;
+            remote.enqueue(&id, "/src/file.txt".into(), action);
+            assert!(remote.queue.is_empty());
+            remote.accounts[0].readonly = false;
+        }
+        for action in [
+            Action::Upload(PathBuf::from("new.txt")),
+            Action::CopyAs(Arc::new("copy".into()), Encoding::Utf8),
+            Action::Delete(false),
+        ] {
+            remote.enqueue(&id, "/src/file.txt".into(), action);
+            remote.next(&ctx);
+            assert!(remote.confirm.take().is_some());
+            assert!(remote.login.is_none() && remote.running.is_none());
+        }
+    }
+
+    #[test]
+    fn cancel_upload_confirmation_preserves_open_folders() {
         use crate::test_harness::{Harness, SCREEN, find_text};
         let mut app = RustdownApp::default();
         let mut a = Account::new();
@@ -1531,12 +1654,7 @@ mod tests {
         app.remote.confirm = Some(Job {
             account: id.clone(),
             path: "/www/src/hello.txt".into(),
-            action: Action::Save(
-                app.tab().id,
-                Arc::new("edit".into()),
-                Encoding::Utf8,
-                [0; 32],
-            ),
+            action: Action::Upload(PathBuf::from("hello.txt")),
         });
         let harness = Harness::new();
         let mut frame = |events| {
@@ -1573,6 +1691,54 @@ mod tests {
                     && v.filter == "hello"
                     && v.selected == "/www/src/hello.txt")
         );
+    }
+
+    #[test]
+    fn tab_reveal_reuses_remote_branches_or_requests_only_the_parent() {
+        let mut remote = Remote::default();
+        let account = Account::new();
+        let id = account.id.clone();
+        remote.accounts.push(account);
+        let mut view = View {
+            dir: "/www".into(),
+            rows: vec![Entry {
+                name: "src".into(),
+                dir: true,
+                size: 0,
+            }],
+            filter: "unrelated".into(),
+            ..Default::default()
+        };
+        view.branches.insert(
+            "/www/src".into(),
+            vec![Entry {
+                name: ".env".into(),
+                dir: false,
+                size: 8,
+            }],
+        );
+        remote.views.insert(id.clone(), view);
+        assert!(remote.reveal_file(&id, "/www/src/.env"));
+        assert_eq!(remote.active.as_ref(), Some(&id));
+        assert!(remote.queue.is_empty());
+        assert!(remote.views.get(&id).is_some_and(|v| {
+            v.dir == "/www"
+                && v.selected == "/www/src/.env"
+                && v.filter.is_empty()
+                && v.hidden
+                && v.scroll_to_selection
+        }));
+        for _ in 0..2 {
+            assert!(remote.reveal_file(&id, "/other/file.txt"));
+        }
+        assert_eq!(remote.queue.len(), 1);
+        assert!(remote.queue.front().is_some_and(|job| {
+            job.account == id
+                && job.path == "/other"
+                && !job.action.writes()
+                && matches!(&job.action, Action::Reveal(file) if file == "/other/file.txt")
+        }));
+        assert!(!remote.reveal_file("removed", "/other/file.txt"));
     }
 
     #[test]
@@ -1645,6 +1811,8 @@ mod tests {
                         include_bytes!("../../../assets/icon.png").as_slice(),
                     ),
                     ("pages.pdf", pdf.as_bytes()),
+                    ("song.MP3", b"ID3\x04\0\0\0\0\0\0".as_slice()),
+                    ("clip.mp4", b"\0\0\0\x14ftypisom\0\0\0\0isom".as_slice()),
                 ] {
                     let path = join(&pictures, name);
                     let hash = client.publish(&path, data, None, &progress)?;

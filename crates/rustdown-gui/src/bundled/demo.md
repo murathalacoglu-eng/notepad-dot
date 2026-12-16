@@ -197,7 +197,7 @@ A summary table:
 | `Ctrl+N`          | New document        |
 | `Ctrl+Enter`      | Cycle mode          |
 | `Ctrl+F`          | Find                |
-| `Ctrl+Shift+F`    | Replace             |
+| `Ctrl+Shift+F`    | Search in folder    |
 | `Ctrl+Alt+F`      | Format              |
 | `Ctrl+Shift+T`    | Toggle nav panel    |
 | `Ctrl+Shift+F11`  | Open demo file      |

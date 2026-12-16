@@ -415,6 +415,7 @@ impl Remote {
             #[cfg(windows)]
             icons.prepare(ui.ctx());
             let font = explorer_ui::tree_font(ui);
+            let scroll = std::mem::take(&mut view.scroll_to_selection);
             let rows = view.visible_rows();
             let mut selection = None;
             if rows.is_empty() && !busy {
@@ -425,8 +426,19 @@ impl Remote {
                 });
             }
             ui.spacing_mut().item_spacing.y = 0.;
-            egui::ScrollArea::vertical()
-                .id_salt((&id, &dir))
+            let height = explorer_ui::row_height(&font);
+            let mut area = egui::ScrollArea::vertical();
+            if scroll
+                && let Some(index) = rows.iter().position(|(_, parent, entry)| {
+                    !entry.dir
+                        && *parent == parent_dir(&view.selected)
+                        && view.selected.rsplit('/').next() == Some(entry.name.as_str())
+                })
+            {
+                let offset = index as f32 * height - (ui.available_height() - height).max(0.) / 2.;
+                area = area.vertical_scroll_offset(offset.max(0.));
+            }
+            area.id_salt((&id, &dir))
                 .auto_shrink([false, false])
                 .show_rows(
                     ui,

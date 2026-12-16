@@ -100,6 +100,10 @@ pub(crate) const EDIT_MENU_GROUPS: [&[(&str, AppCommand)]; 5] = [
         ("Sonrakini bul", AppCommand::FindNext),
         ("Öncekini bul", AppCommand::FindPrevious),
         ("Değiştir…", AppCommand::Replace),
+        (
+            "Klasörde ara",
+            AppCommand::Explorer(crate::explorer::ExplorerCommand::SearchInFolder(None)),
+        ),
         ("Satıra git…", AppCommand::GoToLine),
     ],
     &[
@@ -763,7 +767,7 @@ impl RustdownApp {
         )
         .clicked()
         {
-            self.shortcuts.open = true;
+            self.open_help();
             ui.close();
         }
         submenu(ui, tr!("Language", "Dil"), |ui| {

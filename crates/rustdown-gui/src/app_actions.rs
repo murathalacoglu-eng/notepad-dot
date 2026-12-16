@@ -360,6 +360,10 @@ impl RustdownApp {
     /// tab's question about its changed file) is waiting for an answer; keyboard shortcuts are
     /// ignored.
     pub(crate) fn dialog_open(&self) -> bool {
+        #[cfg(windows)]
+        if self.terminal.confirming_paste() {
+            return true;
+        }
         self.editing_section()
             || self.remote.dialog_open()
             || self.explorer.file_prompt_open()
@@ -367,7 +371,6 @@ impl RustdownApp {
             || self.code.window.is_some()
             || self.spell.options.is_some()
             || self.shortcuts.open
-            || self.help.open
             || self.close_prompt.is_some()
             || self.goto_dialog.is_some()
             || self.quick_open.is_some()

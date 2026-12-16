@@ -12,7 +12,7 @@ use std::sync::atomic::Ordering;
 impl Action {
     pub(in crate::remote) fn label(&self) -> &'static str {
         match self {
-            Self::List | Self::Expand => tr!("Folder", "Klasör"),
+            Self::List | Self::Reveal(_) | Self::Expand => tr!("Folder", "Klasör"),
             Self::Open => tr!("Open", "Aç"),
             Self::Download(_) | Self::DownloadTree(_) => tr!("Download", "İndir"),
             Self::Delete(_) => tr!("Delete", "Sil"),
@@ -31,13 +31,15 @@ impl Action {
 }
 impl Remote {
     fn has_activity(&self) -> bool {
-        self.running
-            .as_ref()
-            .is_some_and(|run| !matches!(run.job.action, Action::List | Action::Expand))
-            || self
-                .queue
-                .iter()
-                .any(|j| !matches!(j.action, Action::List | Action::Expand))
+        self.running.as_ref().is_some_and(|run| {
+            !matches!(
+                run.job.action,
+                Action::List | Action::Reveal(_) | Action::Expand
+            )
+        }) || self
+            .queue
+            .iter()
+            .any(|j| !matches!(j.action, Action::List | Action::Reveal(_) | Action::Expand))
             || self.failed.is_some()
             || !self.history.is_empty()
     }

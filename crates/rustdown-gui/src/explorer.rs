@@ -36,6 +36,9 @@ const PANEL_MAX_WIDTH: f32 = 600.0;
 pub(crate) enum ExplorerCommand {
     /// File → Open folder… (folder picker).
     OpenFolderDialog,
+    SearchInFolder(Option<PathBuf>),
+    SearchHit(PathBuf, std::ops::Range<usize>),
+    WriteMatches(bool),
     /// File → Close folder.
     CloseFolder,
     /// View → Explorer.
@@ -57,6 +60,7 @@ pub(crate) enum ExplorerCommand {
     NewMarkdownFile(PathBuf),
     CopyPath(PathBuf),
     RevealInFileExplorer(PathBuf),
+    RevealTab(TabId),
     /// Re-read one folder.
     RefreshFolder(PathBuf),
 }
@@ -140,13 +144,16 @@ pub(crate) struct ExplorerState {
     pub(crate) show_all_files: bool,
     pub(crate) pinned: bool,
     pub(crate) page: SidebarPage,
-    hidden_tabs: Vec<SidebarPage>,
+    pub(crate) hidden_tabs: Vec<SidebarPage>,
+    pub(crate) search: crate::folder_search::Search,
     pub(crate) drafts: DraftList,
     collapsed: bool,
     hide_at: Option<f64>,
     /// Active tab (id and path) the tree last revealed; the tree re-syncs
     /// when either changes.
     synced: Option<(TabId, Option<PathBuf>)>,
+    /// Keep an explicit reveal visible until the next interaction, even when unpinned.
+    revealed: Option<TabId>,
 }
 
 #[derive(Default)]
@@ -249,6 +256,17 @@ impl RustdownApp {
     /// Run an [`ExplorerCommand`].
     pub(crate) fn execute_explorer(&mut self, cmd: ExplorerCommand, ctx: &egui::Context) {
         match cmd {
+            ExplorerCommand::SearchInFolder(scope) => self.begin_folder_search(ctx, scope),
+            ExplorerCommand::WriteMatches(undo) => self.write_folder_matches(ctx, undo),
+            ExplorerCommand::SearchHit(path, span) => {
+                self.open_from_explorer(path.clone());
+                if self.tab().has_path(&crate::tab::canonical_path(&path))
+                    && self.tab().text_editor()
+                    && self.tab().doc.text.get(span.clone()).is_some()
+                {
+                    self.select_span(ctx, span, false);
+                }
+            }
             ExplorerCommand::OpenFolderDialog => {
                 let mut dialog = rfd::FileDialog::new();
                 if let Some(start) = self.folder_dialog_start() {
@@ -330,6 +348,7 @@ impl RustdownApp {
             }
             ExplorerCommand::NewMarkdownFile(dir) => self.new_markdown_file(&dir),
             ExplorerCommand::CopyPath(path) => ctx.copy_text(display_path(&path)),
+            ExplorerCommand::RevealTab(id) => self.reveal_tab(id),
             ExplorerCommand::RevealInFileExplorer(path) => {
                 if let Err(err) = reveal_in_file_explorer(&path) {
                     self.tab_mut().error = Some(tr_format!(
@@ -369,18 +388,79 @@ impl RustdownApp {
             ));
             return;
         }
+        self.explorer.tree = Some(ExplorerTree::new(root));
+        self.explorer.synced = None;
+        self.show_folder_tree();
+    }
+
+    fn show_folder_tree(&mut self) {
         self.remote.leave_panel();
         self.explorer.page = SidebarPage::Folders;
         self.explorer
             .hidden_tabs
             .retain(|&p| p != SidebarPage::Folders);
-        self.explorer.tree = Some(ExplorerTree::new(root));
-        self.explorer.synced = None;
+        self.explorer.search.reset();
         self.explorer.expand_panel();
         self.show_explorer = true;
     }
 
+    fn reveal_tab(&mut self, id: TabId) {
+        let Some(index) = self.tab_index(id) else {
+            return;
+        };
+        self.activate_tab(index);
+        if let Some(origin) = &self.tabs[index].remote {
+            // The local copy lives in a private download cache.
+            if !self.remote.reveal_file(&origin.account, &origin.path) {
+                self.tabs[index].error = Some(tr_format!(
+                    [],
+                    "{} no longer exists",
+                    "{} artık mevcut değil",
+                    origin.label
+                ));
+                return;
+            }
+            self.show_explorer = true;
+            self.explorer.expand_panel();
+        } else {
+            let Some(file) = self.tabs[index].doc.path.as_deref().map(normalize_root) else {
+                return;
+            };
+            if !file.is_file() {
+                self.tab_mut().error = Some(tr_format!(
+                    [],
+                    "{} no longer exists",
+                    "{} artık mevcut değil",
+                    display_path(&file)
+                ));
+                return;
+            }
+
+            // Preserve the workspace and its expanded siblings when possible.
+            let target = self
+                .explorer
+                .tree
+                .as_ref()
+                .filter(|tree| !tree.root_missing())
+                .and_then(|tree| tree.tree_path_for(&file));
+            let target = if let Some(target) = target {
+                target
+            } else {
+                let Some(parent) = file.parent() else { return };
+                self.explorer.tree = Some(ExplorerTree::new(parent.to_path_buf()));
+                file
+            };
+            self.show_folder_tree();
+            if let Some(tree) = self.explorer.tree.as_mut() {
+                tree.reveal_explicit(target);
+            }
+            self.explorer.synced = Some((id, self.tabs[index].doc.path.clone()));
+        }
+        self.explorer.revealed = Some(id);
+    }
+
     pub(crate) fn close_folder(&mut self) {
+        self.explorer.search.reset();
         self.explorer.tree = None;
         self.explorer.synced = None;
     }
@@ -602,6 +682,18 @@ impl RustdownApp {
 
     /// The narrow tab strip remains available when the pane is closed.
     pub(crate) fn show_explorer_panel(&mut self, ctx: &egui::Context) {
+        if let Some(id) = self.explorer.revealed
+            && (id != self.tab().id
+                || ctx.input(|i| {
+                    (i.pointer.any_pressed() && !i.pointer.any_released())
+                        || i.events
+                            .iter()
+                            .any(|e| matches!(e, egui::Event::Key { pressed: true, .. }))
+                }))
+        {
+            self.explorer.revealed = None;
+        }
+        self.explorer.search.poll();
         self.poll_explorer(ctx);
         let active = (self.show_explorer && !self.explorer.collapsed).then_some(self.explorer.page);
         let tabs = SidebarPage::ALL
@@ -708,7 +800,13 @@ impl RustdownApp {
         });
         if let Some(delay) = self.explorer.update_auto_hide(
             now,
-            interacting || self.remote.dialog_open() || egui::Popup::is_any_open(ctx),
+            interacting
+                || self.explorer.revealed.is_some()
+                || (self.explorer.page == SidebarPage::Folders
+                    && !self.remote.panel_open()
+                    && self.explorer.search.active())
+                || self.remote.dialog_open()
+                || egui::Popup::is_any_open(ctx),
         ) {
             ctx.request_repaint_after(delay);
         }
@@ -893,8 +991,24 @@ impl RustdownApp {
         Ok(())
     }
 }
-/// Only document and image extensions may leave the text-open path.
+/// Only known, directly playable media. Playlists can load external URLs,
+/// and .ts is a TypeScript source file in this editor.
+pub(crate) fn playable_file(path: &Path) -> bool {
+    const TYPES: &[&str] = &[
+        "mp3", "wav", "flac", "ogg", "oga", "opus", "m4a", "aac", "wma", "aif", "aiff", "alac",
+        "amr", "mp4", "m4v", "mkv", "webm", "avi", "mov", "wmv", "mpeg", "mpg", "ogv", "3gp",
+        "m2ts",
+    ];
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| TYPES.iter().any(|kind| ext.eq_ignore_ascii_case(kind)))
+}
+
+/// Only allowlisted local documents, images, audio and video reach the system viewer.
 pub(crate) fn viewer_file(path: &Path) -> bool {
+    if playable_file(path) {
+        return true;
+    }
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
         matches!(
             e.to_ascii_lowercase().as_str(),
@@ -1211,13 +1325,31 @@ mod tests {
         assert_eq!((app.tabs.len(), app.active), (2, 0));
 
         // Viewer documents must never be decoded into editable text tabs.
-        for name in ["image.png", "test.PDF", "photo.JpG"] {
+        for name in [
+            "image.png",
+            "test.PDF",
+            "photo.JpG",
+            "şarkı.MP3",
+            "video.mp4",
+            "film.MkV",
+            "ses.flac",
+        ] {
             let file = dir.join(name);
             std::fs::write(&file, [0, 1, 2])?;
             assert!(viewer_file(&file));
             run(&mut app, ExplorerCommand::OpenFile(file));
             assert!(app.tab().error.is_none());
             assert_eq!(app.tabs.len(), 2);
+        }
+        for name in [
+            "app.ts",
+            "video.mp4.exe",
+            "track.mp3.cmd",
+            "index.m3u8",
+            "audio.url",
+            "music.mp3.lnk",
+        ] {
+            assert!(!viewer_file(&dir.join(name)));
         }
         let binary = dir.join("image.png.exe");
         assert!(!viewer_file(&binary));
@@ -1298,6 +1430,64 @@ mod tests {
         assert!(state.update_auto_hide(3.0, false).is_none());
         assert!(state.update_auto_hide(10.0, false).is_none());
         assert!(!state.collapsed);
+    }
+
+    #[test]
+    fn explicit_reveal_reopens_a_collapsed_branch_and_switches_roots_only_if_needed() {
+        let dir = sample_dir("explicit-reveal");
+        let mut app = RustdownApp::default();
+        app.open_folder(&dir);
+        let nested = dir.join("docs").join("b.md");
+        app.open_path(nested.clone());
+        let id = app.tab().id;
+        app.sync_explorer_with_active_tab();
+        if let Some(tree) = app.explorer.tree.as_mut() {
+            tree.collapse_all();
+        }
+        app.explorer.page = SidebarPage::Recent;
+        app.explorer.hidden_tabs.push(SidebarPage::Folders);
+        app.explorer.collapsed = true;
+        app.show_explorer = false;
+        run(&mut app, ExplorerCommand::RevealTab(id));
+        wait_for_tree(&mut app);
+        assert!(app.show_explorer && !app.explorer.collapsed);
+        assert_eq!(app.explorer.page, SidebarPage::Folders);
+        assert!(!app.explorer.hidden_tabs.contains(&SidebarPage::Folders));
+        assert!(app.explorer.tree.as_mut().is_some_and(|tree| {
+            tree.root() == dir
+                && tree.is_expanded(&dir.join("docs"))
+                && tree.selected() == Some(nested.as_path())
+                && tree.take_scroll_index().is_some()
+        }));
+
+        let other = sample_dir("explicit-outside");
+        let path = other.join("a.md");
+        app.open_path(path.clone());
+        let id = app.tab().id;
+        run(&mut app, ExplorerCommand::RevealTab(id));
+        assert!(app.explorer.tree.as_ref().is_some_and(|tree| {
+            tree.root() == other && tree.selected() == Some(path.as_path())
+        }));
+    }
+
+    #[test]
+    fn explicit_reveal_does_not_change_the_file_filter() {
+        let dir = sample_dir("explicit-filter");
+        let mut app = RustdownApp::default();
+        app.open_folder(&dir);
+        app.explorer.show_all_files = false;
+        let image = dir.join("image.png");
+        if let Some(tree) = app.explorer.tree.as_mut() {
+            tree.reveal_explicit(image);
+        }
+        wait_for_tree(&mut app);
+        assert!(row_names(&app).iter().any(|name| name == "image.png"));
+        assert!(!app.explorer.show_all_files);
+        if let Some(tree) = app.explorer.tree.as_mut() {
+            tree.reveal(None);
+        }
+        wait_for_tree(&mut app);
+        assert!(!row_names(&app).iter().any(|name| name == "image.png"));
     }
 
     #[test]
