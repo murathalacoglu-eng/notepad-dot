@@ -170,6 +170,7 @@ fn restore_tab(entry: SessionTab, unsaved: Option<String>) -> Option<Tab> {
         let mut tab = Tab::default();
         tab.doc.line_ending = line_ending;
         tab.init_document(None, text, None);
+        tab.doc.base_text = Arc::default();
         // Never saved: closing the tab asks first.
         tab.note_text_changed(false);
         return Some(tab);
@@ -194,6 +195,7 @@ fn restore_tab(entry: SessionTab, unsaved: Option<String>) -> Option<Tab> {
             // Preserve unsaved edits separately if the backing file has grown.
             let mut recovered = Tab::default();
             recovered.init_document(None, text, None);
+            recovered.doc.base_text = Arc::default();
             recovered.note_text_changed(false);
             return Some(recovered);
         }

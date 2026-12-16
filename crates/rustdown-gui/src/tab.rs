@@ -60,6 +60,9 @@ pub(crate) struct Tab {
     pub(crate) id: TabId,
     pub(crate) doc: Document,
     pub(crate) multi: crate::multi::Multi,
+    pub(crate) code: crate::code::Local,
+    pub(crate) local: crate::editing::Local,
+    pub(crate) history: crate::edit_history::History,
     pub(crate) remote: Option<crate::remote::Origin>,
     pub(crate) reader: Option<crate::large_file::Reader>,
     pub(crate) encoding: crate::encoding::Encoding,
@@ -109,6 +112,9 @@ impl Default for Tab {
             id: next_tab_id(),
             doc: Document::default(),
             multi: crate::multi::Multi::default(),
+            code: crate::code::Local::default(),
+            local: crate::editing::Local::default(),
+            history: crate::edit_history::History::default(),
             remote: None,
             reader: None,
             encoding: crate::encoding::Encoding::Utf8,
@@ -269,18 +275,38 @@ impl Tab {
         }
     }
 
+    pub(crate) fn refresh_dirty(&mut self) {
+        self.doc.dirty = self.doc.text != self.doc.base_text
+            || self
+                .original_encoding
+                .is_some_and(|original| original != self.encoding);
+        if !self.doc.dirty {
+            self.auto_save_due_at = None;
+        }
+    }
+
     pub(crate) fn note_text_changed(&mut self, defer_stats_recalc: bool) {
         self.doc.mark_text_changed();
+        self.refresh_dirty();
         if !defer_stats_recalc {
             self.refresh_stats_now();
         }
+    }
+
+    fn replace_document_text(&mut self, text: String) {
+        use crate::edit_history::Snapshot;
+        let cursor = egui::text::CCursorRange::default();
+        let before = Snapshot::new(&self.doc.text, cursor);
+        self.doc.text = Arc::new(text);
+        self.history
+            .record(before, Snapshot::new(&self.doc.text, cursor), None);
     }
 
     pub(crate) fn replace_all_matches(&mut self, query: &str, replacement: &str) -> usize {
         let replacement = line_ending::normalize(replacement, self.doc.line_ending);
         let (text, replaced) = replace_all_occurrences(self.doc.text.as_str(), query, &replacement);
         if let Cow::Owned(text) = text {
-            self.doc.text = Arc::new(text);
+            self.replace_document_text(text);
             self.bump_edit_seq();
             self.note_text_changed(false);
         }
@@ -298,7 +324,7 @@ impl Tab {
             return;
         }
 
-        self.doc.text = Arc::new(formatted);
+        self.replace_document_text(formatted);
         self.bump_edit_seq();
         self.note_text_changed(false);
     }
@@ -319,6 +345,10 @@ impl Tab {
             .map_or_else(String::new, |p| default_image_uri_scheme(Some(p)));
         let next_seq = self.doc.edit_seq.wrapping_add(1);
         let line_ending = EndOfLine::detect(text.as_str()).unwrap_or(self.doc.line_ending);
+        self.code = crate::code::Local::default();
+        self.local = crate::editing::Local::for_text(&text);
+        self.history = crate::edit_history::History::default();
+        self.multi = crate::multi::Multi::default();
         self.doc = Document {
             path,
             image_uri_scheme,

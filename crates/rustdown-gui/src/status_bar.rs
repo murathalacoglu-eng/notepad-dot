@@ -33,6 +33,7 @@ pub(crate) struct StatusInfo {
     pub(crate) line_col: Option<(usize, usize)>,
     /// Selected chars (0 without a selection).
     pub(crate) selected: usize,
+    pub(crate) selections: usize,
     pub(crate) chars: usize,
     pub(crate) line_ending: LineEnding,
 }
@@ -69,6 +70,11 @@ impl RustdownApp {
         });
         StatusInfo {
             line_col,
+            selections: if self.mode.uses_editor() {
+                tab.multi.count()
+            } else {
+                0
+            },
             selected: selection.map_or(0, |(caret, anchor)| caret.abs_diff(anchor)),
             chars: cache.chars,
             // Without line breaks: what Enter inserts in this document.
@@ -103,7 +109,14 @@ impl RustdownApp {
                 ui.horizontal(|ui| {
                     if let Some(info) = info {
                         if let Some((line, col)) = info.line_col {
-                            let position = if info.selected > 0 {
+                            let position = if info.selections > 1 {
+                                tr_format!(
+                                    [line, col],
+                                    "Ln {line}, Col {col} · {} selections",
+                                    "Satır {line}, Sütun {col} · {} seçim",
+                                    info.selections
+                                )
+                            } else if info.selected > 0 {
                                 tr_format!(
                                     [line, col],
                                     "Ln {line}, Col {col}, {} selected",
@@ -132,6 +145,8 @@ impl RustdownApp {
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if let Some(info) = info {
+                            self.language_picker(ui);
+                            self.indent_picker(ui);
                             self.encoding_picker(ui);
                             ui.separator();
                             ui.label(info.line_ending.label());

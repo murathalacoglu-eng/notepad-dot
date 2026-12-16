@@ -516,8 +516,9 @@ impl crate::RustdownApp {
                                             } else if active != enc {
                                                 match enc.checked(&tab.doc.text) {
                                                     Ok(_) => {
+                                                        tab.original_encoding.get_or_insert(active);
                                                         tab.encoding = enc;
-                                                        tab.doc.dirty = true;
+                                                        tab.refresh_dirty();
                                                         tab.error = None;
                                                     }
                                                     Err(e) => tab.error = Some(e.to_string()),

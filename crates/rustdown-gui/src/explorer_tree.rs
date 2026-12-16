@@ -739,6 +739,22 @@ mod tests {
     }
 
     #[test]
+    fn default_folder_shows_code_and_media() -> std::io::Result<()> {
+        let dir = sample_tree("all-formats");
+        for name in ["index.js", "site.css", "foto.png", "rapor.pdf", "main.php"] {
+            fs::write(dir.join(name), "x")?;
+        }
+        let mut tree = ExplorerTree::new(dir);
+        wait_idle(
+            &mut tree,
+            crate::explorer::ExplorerPreferences::default().show_all_files,
+        );
+        for name in ["index.js", "site.css", "foto.png", "rapor.pdf", "main.php"] {
+            assert!(names(&tree).iter().any(|s| s == name), "{name}");
+        }
+        Ok(())
+    }
+    #[test]
     fn lazy_tree_lists_expands_and_filters() {
         let dir = sample_tree("tree-basic");
         let mut tree = ExplorerTree::new(dir.clone());

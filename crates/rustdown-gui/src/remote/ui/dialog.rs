@@ -175,10 +175,14 @@ pub(super) fn sheet(
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 1.;
                         ui.label(
-                            RichText::new("FTP / SFTP")
-                                .size(11.)
-                                .strong()
-                                .color(ink(dark, mark)),
+                            RichText::new(if id.starts_with("ssh_") {
+                                "SSH"
+                            } else {
+                                "FTP / SFTP / SSH"
+                            })
+                            .size(11.)
+                            .strong()
+                            .color(ink(dark, mark)),
                         );
                         ui.label(emphasis(ui, title, 20.));
                     });
@@ -339,14 +343,11 @@ pub(super) fn identity(ui: &mut Ui, a: &Account) {
                 ui,
                 a.protocol.label(),
                 match a.protocol {
-                    Protocol::Sftp => Mark::Key,
+                    Protocol::Sftp | Protocol::Ssh => Mark::Key,
                     Protocol::Ftps => Mark::Transfer,
                     Protocol::Ftp => Mark::Server,
                 },
             );
-            if a.live {
-                badge(ui, tr!("Live", "Canlı"), Mark::Remove);
-            }
             if a.readonly {
                 badge(ui, tr!("Read only", "Salt okunur"), Mark::File);
             }

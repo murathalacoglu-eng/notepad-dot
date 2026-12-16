@@ -89,7 +89,7 @@ impl Document {
     /// Mark the document as having been edited — sets dirty flags and
     /// records the edit timestamp.
     pub fn mark_text_changed(&mut self) {
-        self.dirty = true;
+        // Tab::refresh_dirty compares both the text and its encoding.
         self.stats_dirty = true;
         self.preview_dirty = true;
         self.last_edit_at = Some(Instant::now());

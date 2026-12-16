@@ -4,7 +4,7 @@ use eframe::egui;
 
 use super::{
     BundledDoc, CloseChoice, ClosePrompt, Mode, RustdownApp, clamped_zoom_factor,
-    markdown_file_dialog, zoom_with_factor, zoom_with_step,
+    open_files_dialog, zoom_with_factor, zoom_with_step,
 };
 use crate::{
     cli::LaunchOptions,
@@ -55,7 +55,9 @@ impl RustdownApp {
             zoom: clamped_zoom_factor(prefs.zoom_factor),
             ..Self::default()
         };
-        app.spell.enabled = prefs.spell_check;
+        app.code.settings.clone_from(&prefs.code_settings);
+        app.desk.prefs = prefs.editor_options;
+        app.set_spell_languages(prefs.spell_languages, prefs.spell_check);
         app.remote.hide_transfers = prefs.hide_transfers;
         app.remote.show_queue = prefs.expand_transfers;
         app.restore_explorer(&prefs.explorer, folder.as_deref());
@@ -181,6 +183,14 @@ impl RustdownApp {
     /// Every "open a file" entry point (dialog, drag & drop, CLI, explorer)
     /// goes through here.
     pub(crate) fn open_path(&mut self, path: PathBuf) {
+        if crate::explorer::viewer_file(&path) && path.is_file() {
+            #[cfg(all(windows, not(test)))]
+            if let Err(error) = crate::win_ffi::shell_open(&crate::explorer_fs::display_path(&path))
+            {
+                self.tab_mut().error = Some(error.to_string());
+            }
+            return;
+        }
         let canonical = canonical_path(&path);
         if let Some(index) = self.tabs.iter().position(|tab| tab.has_path(&canonical)) {
             self.activate_tab(index);
@@ -190,7 +200,11 @@ impl RustdownApp {
         let mode = self.file_mode(&path);
         match Tab::from_path(path) {
             Ok(mut tab) => {
-                tab.mode = mode;
+                tab.mode = if matches!(tab.syntax(&self.code.settings), "Markdown" | "Text") {
+                    mode
+                } else {
+                    Mode::Raw
+                };
                 self.note_recent_file(&canonical);
                 self.add_tab(tab);
             }
@@ -244,8 +258,10 @@ impl RustdownApp {
     }
 
     pub(crate) fn open_file_dialog(&mut self) {
-        if let Some(path) = markdown_file_dialog().pick_file() {
-            self.open_path(path);
+        if let Some(paths) = open_files_dialog().pick_files() {
+            for path in paths {
+                self.open_drop(path);
+            }
         }
     }
 
@@ -259,27 +275,22 @@ impl RustdownApp {
         if self.editing_section() {
             return;
         }
-        let last = self.tabs.len() == 1;
-        if self.remote.writing(self.tab().id) {
-            if last {
-                self.request_exit();
-            }
-            return;
-        }
-        self.request_close_tab(self.tab().id);
-        if last {
-            if let Some(prompt) = &mut self.close_prompt {
-                prompt.exit_if_last = true;
-            } else {
-                self.window_close_pending = true;
-            }
-        }
+        let remote = self.tab().remote.is_some() || self.remote.keep_window_open();
+        #[cfg(windows)]
+        let remote = remote
+            || (self.show_explorer && self.explorer.page == crate::explorer::SidebarPage::Ssh);
+        // Ctrl+W may close the document, but never tear down a remote workspace.
+        self.request_tab_close_with_exit(self.tab().id, !remote && self.tabs.len() == 1);
     }
 
     /// Close tab `id`, asking "Save changes?" first if it is dirty.
     pub(crate) fn request_close_tab(&mut self, id: TabId) {
+        self.request_tab_close_with_exit(id, self.close_window_with_last_tab);
+    }
+
+    fn request_tab_close_with_exit(&mut self, id: TabId, exit_if_last: bool) {
         if self.remote.writing(id) {
-            if self.tabs.len() == 1 && self.close_window_with_last_tab {
+            if self.tabs.len() == 1 && exit_if_last {
                 self.request_exit();
             }
             return;
@@ -300,10 +311,10 @@ impl RustdownApp {
             self.close_prompt = Some(ClosePrompt {
                 queue: vec![id],
                 closing_window: false,
-                exit_if_last: false,
+                exit_if_last,
             });
         } else {
-            self.close_tab_now(index);
+            self.close_document(index, exit_if_last);
         }
     }
 
@@ -312,6 +323,10 @@ impl RustdownApp {
     /// Close window with last tab off, leaves an empty Untitled tab, so
     /// `tabs` is never empty.
     pub(crate) fn close_tab_now(&mut self, index: usize) {
+        self.close_document(index, self.close_window_with_last_tab);
+    }
+
+    fn close_document(&mut self, index: usize, exit_if_last: bool) {
         if index >= self.tabs.len() {
             return;
         }
@@ -322,7 +337,7 @@ impl RustdownApp {
             self.tabs.remove(0);
             self.active = 0;
             self.on_active_tab_changed();
-            self.window_close_pending |= self.close_window_with_last_tab;
+            self.window_close_pending |= exit_if_last;
             return;
         }
         self.tabs.remove(index);
@@ -349,7 +364,11 @@ impl RustdownApp {
         self.editing_section()
             || self.remote.dialog_open()
             || self.explorer.file_prompt_open()
+            || self.desk.page.is_some()
+            || self.code.window.is_some()
+            || self.spell.options.is_some()
             || self.shortcuts.open
+            || self.help.open
             || self.close_prompt.is_some()
             || self.goto_dialog.is_some()
             || self.quick_open.is_some()
@@ -470,9 +489,7 @@ impl RustdownApp {
                 self.note_saved_file();
             }
             if !closing_window {
-                let exit = exit_if_last && self.tabs.len() == 1;
-                self.close_tab_now(index);
-                self.window_close_pending |= exit;
+                self.close_document(index, exit_if_last);
             }
         }
 
@@ -549,7 +566,7 @@ impl RustdownApp {
     /// and the document is not too large for it.  Otherwise (Raw, Split,
     /// or a large file in Edit) the editor shows the raw text.
     pub(crate) fn formatted_view(&self) -> bool {
-        self.mode == Mode::Edit && !self.formatted_view_too_large()
+        self.mode == Mode::Edit && self.language() == "Markdown" && !self.formatted_view_too_large()
     }
 
     /// The active document is over [`live_format::MAX_FORMATTED_BYTES`]:
@@ -591,6 +608,9 @@ impl RustdownApp {
             shortcuts: self.shortcuts.save(),
             theme: self.theme.as_str().to_owned(),
             word_wrap: self.word_wrap,
+            code_settings: self.code.settings.clone(),
+            editor_options: self.desk.prefs,
+            spell_languages: self.spell.languages,
             spell_check: self.spell.enabled,
             show_status_bar: self.status_bar_visible,
             hide_transfers: self.remote.hide_transfers,

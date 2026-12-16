@@ -333,7 +333,15 @@ impl RustdownApp {
         let Some(quick_open) = self.quick_open.as_mut() else {
             return;
         };
-        match quick_open.show(ctx) {
+        let outcome = quick_open.show(ctx);
+        if quick_open.query.starts_with(['@', '#']) && outcome != Outcome::Cancelled {
+            let project = quick_open.query.starts_with('#');
+            let query = quick_open.query[1..].to_owned();
+            self.quick_open = None;
+            self.open_symbols(ctx, project, query);
+            return;
+        }
+        match outcome {
             Outcome::Open => {}
             Outcome::Cancelled => {
                 self.quick_open = None;
@@ -345,7 +353,7 @@ impl RustdownApp {
                 if let Some((id, remote)) = self.remote.quick.get(&path).cloned() {
                     self.open_remote(&id, remote);
                 } else {
-                    self.open_path(path);
+                    self.open_from_explorer(path);
                 }
             }
         }
@@ -594,6 +602,8 @@ mod tests {
             "a.md",
             "notes.txt",
             "image.png",
+            "index.php",
+            "script.js",
             "docs/b.markdown",
             ".git/c.md",
             "target/d.md",
@@ -608,10 +618,26 @@ mod tests {
                 .map(|path| path.to_string_lossy().replace('\\', "/"))
                 .collect()
         };
-        assert_eq!(names(false), ["a.md", "docs/b.markdown", "notes.txt"]);
+        assert_eq!(
+            names(false),
+            [
+                "a.md",
+                "docs/b.markdown",
+                "index.php",
+                "notes.txt",
+                "script.js"
+            ]
+        );
         assert_eq!(
             names(true),
-            ["a.md", "docs/b.markdown", "image.png", "notes.txt"]
+            [
+                "a.md",
+                "docs/b.markdown",
+                "image.png",
+                "index.php",
+                "notes.txt",
+                "script.js"
+            ]
         );
         let _ = std::fs::remove_dir_all(&root);
     }

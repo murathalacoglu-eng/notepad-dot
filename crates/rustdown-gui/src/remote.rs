@@ -68,13 +68,18 @@ fn vault_path() -> Result<PathBuf> {
 enum Protocol {
     #[default]
     Sftp,
+    Ssh,
     Ftps,
     Ftp,
 }
 impl Protocol {
+    const fn ssh(self) -> bool {
+        matches!(self, Self::Sftp | Self::Ssh)
+    }
     const fn label(self) -> &'static str {
         match self {
             Self::Sftp => "SFTP",
+            Self::Ssh => "SSH",
             Self::Ftps => "FTPS",
             Self::Ftp => "FTP",
         }
@@ -98,7 +103,7 @@ struct Account {
     root: String,
     visible: bool,
     readonly: bool,
-    live: bool,
+    environment: String,
     timeout: u16,
     #[serde(default = "default_parallel")]
     parallel: u8,
@@ -123,11 +128,16 @@ impl Account {
             ..Self::default()
         }
     }
-    fn needs_login(&self) -> bool {
-        self.secret.is_empty() && (self.protocol != Protocol::Sftp || self.key.is_empty())
+    const fn shell_enabled(&self) -> bool {
+        self.protocol.ssh() && !self.readonly
+    }
+    const fn needs_login(&self) -> bool {
+        self.secret.is_empty() && (!self.protocol.ssh() || self.key.is_empty())
     }
     fn validate(&self) -> Result<()> {
         if self.name.trim().is_empty()
+            || self.environment.chars().count() > 24
+            || self.environment.chars().any(char::is_control)
             || self.host.trim().is_empty()
             || self.user.is_empty()
             || self.port == 0
@@ -257,6 +267,8 @@ impl View {
 #[derive(Default)]
 #[allow(clippy::struct_excessive_bools)]
 pub(crate) struct Remote {
+    #[cfg(windows)]
+    pub(crate) ssh: ui::ssh::Workspace,
     accounts: Vec<Account>,
     store_error: Option<String>,
     checked: bool,
@@ -332,6 +344,14 @@ impl Remote {
                 .chain(&self.login)
                 .any(|j| j.action.tab() == Some(tab))
     }
+    pub(crate) fn keep_window_open(&self) -> bool {
+        #[cfg(windows)]
+        if self.ssh.keep_window_open() {
+            return true;
+        }
+        self.panel_open() || self.running.is_some() || !self.queue.is_empty()
+    }
+
     pub(crate) const fn panel_open(&self) -> bool {
         self.accounts_panel || self.active.is_some()
     }
@@ -387,6 +407,10 @@ impl Remote {
         self.cancel_current()
     }
     pub(crate) fn stop_for_exit(&mut self) -> bool {
+        #[cfg(windows)]
+        if !self.ssh.confirm_exit() {
+            return false;
+        }
         self.manager = false;
         self.text_edit = None;
         self.draft = None;
@@ -443,13 +467,17 @@ impl Remote {
             )
         })
     }
+    fn ftp_row(&self, a: &Account) -> bool {
+        a.visible && (a.protocol != Protocol::Ssh || self.active.as_ref() == Some(&a.id))
+    }
     pub(crate) fn has_tab(&self) -> bool {
-        self.accounts.is_empty() || self.accounts.iter().any(|a| a.visible)
+        self.accounts.iter().all(|a| a.protocol == Protocol::Ssh)
+            || self.accounts.iter().any(|a| self.ftp_row(a))
     }
     pub(crate) fn labels(&self) -> Vec<(String, String)> {
         self.accounts
             .iter()
-            .filter(|a| a.visible)
+            .filter(|a| self.ftp_row(a))
             .map(|a| (a.id.clone(), a.name.clone()))
             .collect()
     }
@@ -470,7 +498,11 @@ impl Remote {
     fn connect_startup(&mut self) {
         for index in 0..self.accounts.len() {
             let account = &self.accounts[index];
-            if account.startup && account.visible && !account.needs_login() {
+            if account.protocol != Protocol::Ssh
+                && account.startup
+                && account.visible
+                && !account.needs_login()
+            {
                 let id = account.id.clone();
                 let path = account.root.clone();
                 if self.active.is_none() {

@@ -201,7 +201,7 @@ impl WinSpellChecker {
     /// Start COM on this thread and make the checker; `None` when Windows
     /// has none (no checker for the language, or COM failed).
     #[allow(unsafe_code)]
-    pub(crate) fn new() -> Option<Self> {
+    pub(crate) fn new(language: crate::i18n::Language) -> Option<Self> {
         // SAFETY: called on the worker thread before any other COM call
         // there; a second call on the same thread is harmless.
         let _ = unsafe { CoInitializeEx(std::ptr::null(), COINIT_MULTITHREADED) };
@@ -221,7 +221,27 @@ impl WinSpellChecker {
             return None;
         }
         let factory = Com::<FactoryVtbl>::from_raw(factory)?;
-        let languages = user_language().into_iter().chain(Some("en-US".to_owned()));
+        use crate::i18n::Language as L;
+        let tags: &[&str] = match language {
+            L::System => &[],
+            L::English => &["en-US", "en-GB"],
+            L::Turkish => &["tr-TR"],
+            L::German => &["de-DE"],
+            L::French => &["fr-FR"],
+            L::Spanish => &["es-ES", "es-MX"],
+            L::Portuguese => &["pt-BR", "pt-PT"],
+            L::Russian => &["ru-RU"],
+            L::Chinese => &["zh-CN"],
+            L::Japanese => &["ja-JP"],
+            L::Hindi => &["hi-IN"],
+            L::Arabic => &["ar-SA"],
+            L::Indonesian => &["id-ID"],
+        };
+        let languages = (language == L::System)
+            .then(user_language)
+            .flatten()
+            .into_iter()
+            .chain(tags.iter().map(|s| (*s).to_string()));
         for language in languages {
             let tag = wide(&language);
             let mut supported = 0;

@@ -1,17 +1,24 @@
 //! Shortcut assignments are stored by their original key, independent of translated labels.
+use crate::editing::Tool;
 use crate::{AppCommand, BundledDoc, RustdownApp, commands, dialog};
 use eframe::egui::{self, Event, Key, KeyboardShortcut as Binding, Modifiers};
 use std::collections::BTreeMap;
 
 pub(crate) type Saved = BTreeMap<String, String>;
 #[derive(Clone, Default)]
-struct Bindings(Vec<(Binding, Binding)>);
+struct Bindings(Vec<(Binding, Binding)>, Vec<(Tool, Binding)>);
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Target {
+    Bound(Binding),
+    Extra(Tool),
+}
 
 #[derive(Default)]
 pub(crate) struct Shortcuts {
     pub(crate) open: bool,
     filter: String,
-    recording: Option<Binding>,
+    recording: Option<Target>,
     message: String,
     bindings: Bindings,
     synced: bool,
@@ -44,10 +51,12 @@ fn decode(text: &str) -> Option<Binding> {
     }
     Some(Binding::new(m, Key::from_name(name)?))
 }
-fn name(cmd: &AppCommand) -> &'static str {
+pub(crate) fn name(cmd: &AppCommand) -> &'static str {
     use AppCommand as C;
     match cmd {
         C::NewTab => tr!("New tab", "Yeni sekme"),
+        C::Help => tr!("Shortcuts and help", "Kısayollar ve yardım"),
+        C::ToggleNumbers => tr!("Line numbers", "Satır numaraları"),
         C::OpenDialog => tr!("Open…", "Aç…"),
         C::Save => tr!("Save", "Kaydet"),
         C::SaveAs => tr!("Save as…", "Farklı kaydet…"),
@@ -56,6 +65,7 @@ fn name(cmd: &AppCommand) -> &'static str {
         C::QuickOpen => tr!("Quick open…", "Hızlı aç…"),
         C::NextTab => tr!("Next tab", "Sonraki sekme"),
         C::PrevTab => tr!("Previous tab", "Önceki sekme"),
+        C::Tool(t) => t.label(),
         C::CycleMode => tr!("Switch view", "Görünümü değiştir"),
         C::ToggleFocusMode => tr!("Focus mode", "Odak modu"),
         C::ToggleWordWrap => tr!("Word wrap", "Satır kaydırma"),
@@ -71,6 +81,8 @@ fn name(cmd: &AppCommand) -> &'static str {
         }
         #[cfg(windows)]
         C::ToggleTerminal => "CMD",
+        #[cfg(windows)]
+        C::ToggleSsh => "SSH",
         _ => crate::menu::EDIT_MENU_GROUPS
             .iter()
             .flat_map(|group| group.iter())
@@ -100,7 +112,25 @@ impl Bindings {
             .find_map(|(a, b)| (*a == base).then_some(*b))
             .unwrap_or(base)
     }
+    fn set_extra(&mut self, tool: Tool, key: Binding) -> Result<(), String> {
+        if !valid(key)
+            || commands::bound_shortcuts()
+                .into_iter()
+                .chain(commands::editor_handled_shortcuts())
+                .any(|(k, _)| self.get(k) == key)
+            || self.1.iter().any(|(t, k)| *t != tool && *k == key)
+        {
+            return Err(tr!("Already assigned", "Zaten atanmış").into());
+        }
+        self.1.retain(|(t, _)| *t != tool);
+        self.1.push((tool, key));
+        Ok(())
+    }
+
     fn set(&mut self, base: Binding, key: Binding) -> Result<(), String> {
+        if self.1.iter().any(|(_, k)| *k == key) {
+            return Err(tr!("Already assigned", "Zaten atanmış").into());
+        }
         if let Some((_, cmd)) = commands::bound_shortcuts()
             .into_iter()
             .chain(commands::editor_handled_shortcuts())
@@ -127,11 +157,12 @@ impl Bindings {
     }
 }
 
-pub(crate) fn map_table(ctx: &egui::Context, table: &mut [(Binding, AppCommand)]) {
+pub(crate) fn map_table(ctx: &egui::Context, table: &mut Vec<(Binding, AppCommand)>) {
     if let Some(b) = ctx.data(|data| data.get_temp::<Bindings>(id())) {
-        for (key, _) in table {
+        for (key, _) in &mut *table {
             *key = b.get(*key);
         }
+        table.extend(b.1.iter().map(|&(tool, key)| (key, AppCommand::Tool(tool))));
     }
 }
 
@@ -148,6 +179,14 @@ pub(crate) fn display(ctx: &egui::Context, key: Binding) -> String {
 }
 
 impl Shortcuts {
+    pub(crate) fn shortcut_for(&self, cmd: &AppCommand) -> Option<Binding> {
+        if let AppCommand::Tool(t) = cmd
+            && let Some((_, key)) = self.bindings.1.iter().find(|(tool, _)| t == tool)
+        {
+            return Some(*key);
+        }
+        cmd.shortcut().map(|k| self.bindings.get(k))
+    }
     pub(crate) fn load(saved: &Saved) -> Self {
         let mut result = Self::default();
         let defaults = commands::bound_shortcuts();
@@ -156,6 +195,8 @@ impl Shortcuts {
             .filter_map(|(a, b)| {
                 // Older profiles used Ctrl+Shift+L as the task-list identifier.
                 let base = match a.as_str() {
+                    "Ctrl+Shift+P" => "Ctrl+Alt+P",
+                    "command_palette" => "Ctrl+Shift+P",
                     "Ctrl+Shift+L" => "Alt+Shift+L",
                     "select_occurrences_alt" => "Ctrl+Shift+L",
                     _ => a,
@@ -164,12 +205,48 @@ impl Shortcuts {
             })
             .filter(|(k, _)| defaults.iter().any(|(base, _)| base == k))
             .collect();
+        // An older profile may already use a new code shortcut. Keep that
+        // assignment and move the new tool to the freed binding.
+        for &(base, key) in &pending {
+            if base != key
+                && valid(key)
+                && !pending.iter().any(|(a, b)| *a == key || *b == base)
+                && defaults.iter().any(|(k, c)| {
+                    *k == key
+                        && matches!(c,AppCommand::Tool(t) if (*t as usize)<Tool::Palette as usize)
+                })
+                && !result
+                    .bindings
+                    .0
+                    .iter()
+                    .any(|(a, b)| *a == key || *b == base)
+            {
+                result.bindings.0.push((key, base));
+            }
+        }
         // A freed key may have been assigned to another command.
         while !pending.is_empty() {
             let before = pending.len();
             pending.retain(|&(a, b)| result.bindings.set(a, b).is_err());
             if pending.len() == before {
+                // Swaps emitted by the migration above are a complete cycle.
+                for &(a, b) in &pending {
+                    if valid(a)
+                        && valid(b)
+                        && pending.contains(&(b, a))
+                        && !result.bindings.0.iter().any(|(k, v)| *k == a || *v == b)
+                    {
+                        result.bindings.0.push((a, b));
+                    }
+                }
                 break;
+            }
+        }
+        for &t in Tool::ALL {
+            if !defaults.iter().any(|(_, cmd)| *cmd == AppCommand::Tool(t))
+                && let Some(key) = saved.get(&format!("tool_{t:?}")).and_then(|k| decode(k))
+            {
+                let _ = result.bindings.set_extra(t, key);
             }
         }
         result
@@ -181,11 +258,20 @@ impl Shortcuts {
             .iter()
             .map(|&(a, b)| {
                 let mut base = encode(a);
+                if base == "Ctrl+Shift+P" {
+                    "command_palette".clone_into(&mut base);
+                }
                 if base == "Ctrl+Shift+L" {
                     "select_occurrences_alt".clone_into(&mut base);
                 }
                 (base, encode(b))
             })
+            .chain(
+                self.bindings
+                    .1
+                    .iter()
+                    .map(|(tool, key)| (format!("tool_{tool:?}"), encode(*key))),
+            )
             .collect()
     }
 
@@ -236,8 +322,12 @@ impl Shortcuts {
         }
     }
 
-    fn assign(&mut self, base: Binding, key: Binding) {
-        match self.bindings.set(base, key) {
+    fn assign(&mut self, base: Target, key: Binding) {
+        let result = match base {
+            Target::Bound(old) => self.bindings.set(old, key),
+            Target::Extra(t) => self.bindings.set_extra(t, key),
+        };
+        match result {
             Ok(()) => {
                 self.synced = false;
                 self.recording = None;
@@ -249,9 +339,46 @@ impl Shortcuts {
 
     fn body(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
+            if ui.button(tr!("Export", "Dışa aktar")).clicked()
+                && let Some(path) = rfd::FileDialog::new()
+                    .set_file_name("Notepad-shortcuts.toml")
+                    .save_file()
+            {
+                self.message = match toml::to_string_pretty(&self.save())
+                    .map_err(|e| e.to_string())
+                    .and_then(|text| std::fs::write(path, text).map_err(|e| e.to_string()))
+                {
+                    Ok(()) => "✓".into(),
+                    Err(e) => e,
+                };
+            }
+            if ui.button(tr!("Import", "İçe aktar")).clicked()
+                && let Some(path) = rfd::FileDialog::new()
+                    .add_filter("TOML", &["toml"])
+                    .pick_file()
+            {
+                let parsed = std::fs::read_to_string(path)
+                    .ok()
+                    .and_then(|raw| toml::from_str::<Saved>(&raw).ok());
+                if let Some(saved) = parsed
+                    && let loaded = Self::load(&saved)
+                    && loaded.save().len() == saved.len()
+                {
+                    self.bindings = loaded.bindings;
+                    self.recording = None;
+                    self.message.clear();
+                    self.synced = false;
+                } else {
+                    self.message = tr!(
+                        "Check password or file",
+                        "Parolayı veya dosyayı kontrol edin"
+                    )
+                    .into();
+                }
+            }
             if ui
                 .add_enabled(
-                    !self.bindings.0.is_empty(),
+                    !self.bindings.0.is_empty() || !self.bindings.1.is_empty(),
                     egui::Button::new(tr!("Reset all", "Tümünü sıfırla")),
                 )
                 .clicked()
@@ -284,21 +411,35 @@ impl Shortcuts {
             ui.colored_label(ui.visuals().error_fg_color, &self.message);
         }
         let filter = self.filter.trim().to_lowercase();
-        let mut rows = commands::bound_shortcuts();
+        let defaults = commands::bound_shortcuts();
+        let mut rows: Vec<_> = defaults
+            .iter()
+            .map(|(key, cmd)| (Target::Bound(*key), cmd.clone()))
+            .collect();
+        for &tool in Tool::ALL {
+            if !defaults.iter().any(|(_, c)| *c == AppCommand::Tool(tool)) {
+                rows.push((Target::Extra(tool), AppCommand::Tool(tool)));
+            }
+        }
         rows.sort_by_cached_key(|(_, cmd)| name(cmd).to_lowercase());
         egui::ScrollArea::vertical()
             .max_height((ui.ctx().content_rect().height() - 230.0).clamp(110.0, 420.0))
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 3.0;
-                for (base, cmd, locked) in rows
-                    .into_iter()
-                    .map(|(k, c)| (k, c, false))
-                    .chain(commands::editor_handled_shortcuts().map(|(k, c)| (k, c, true)))
-                {
-                    let key = self.bindings.get(base);
+                for (base, cmd, locked) in rows.into_iter().map(|(k, c)| (k, c, false)).chain(
+                    commands::editor_handled_shortcuts().map(|(k, c)| (Target::Bound(k), c, true)),
+                ) {
+                    let key = match base {
+                        Target::Bound(k) => Some(self.bindings.get(k)),
+                        Target::Extra(t) => self
+                            .bindings
+                            .1
+                            .iter()
+                            .find_map(|(tool, k)| (*tool == t).then_some(*k)),
+                    };
                     let title = name(&cmd);
-                    let keys = display(ui.ctx(), key);
+                    let keys = key.map_or_else(|| "＋".into(), |k| display(ui.ctx(), k));
                     if !filter.is_empty()
                         && !title.to_lowercase().contains(&filter)
                         && !keys.to_lowercase().contains(&filter)
@@ -323,13 +464,17 @@ impl Shortcuts {
                             }
                             if locked {
                                 ui.weak("🔒");
-                            } else if key != base
-                                && ui
-                                    .small_button("↺")
-                                    .on_hover_text(display(ui.ctx(), base))
-                                    .clicked()
+                            } else if key.is_some_and(|key| Target::Bound(key) != base)
+                                && ui.small_button("↺").clicked()
                             {
-                                self.assign(base, base);
+                                match base {
+                                    Target::Bound(original) => self.assign(base, original),
+                                    Target::Extra(t) => {
+                                        self.bindings.1.retain(|(tool, _)| *tool != t);
+                                        self.synced = false;
+                                        self.recording = None;
+                                    }
+                                }
                             }
                         })
                     });
@@ -368,10 +513,21 @@ impl RustdownApp {
 mod tests {
     use super::*;
     #[test]
+    fn code_defaults_preserve_existing_user_keys() {
+        let saved = Saved::from([("Ctrl+D".into(), "F8".into())]);
+        let loaded = Shortcuts::load(&saved);
+        let restored = Shortcuts::load(&loaded.save());
+        assert_eq!(restored.shortcut_for(&AppCommand::Duplicate), decode("F8"));
+        assert_eq!(
+            restored.shortcut_for(&AppCommand::Tool(Tool::NextError)),
+            decode("Ctrl+D")
+        );
+    }
+    #[test]
     fn custom_keys_persist_dispatch_and_reject_conflicts() {
         let mut keys = Shortcuts::default();
         let original = Binding::new(Modifiers::COMMAND, Key::D);
-        let free = Binding::new(Modifiers::NONE, Key::F8);
+        let free = Binding::new(Modifiers::NONE, Key::F9);
         assert!(
             keys.bindings
                 .set(original, Binding::new(Modifiers::COMMAND, Key::S))
@@ -389,7 +545,7 @@ mod tests {
         assert_eq!(mapped(&ctx, original), free);
         let raw = egui::RawInput {
             events: vec![Event::Key {
-                key: Key::F8,
+                key: Key::F9,
                 physical_key: None,
                 pressed: true,
                 repeat: false,

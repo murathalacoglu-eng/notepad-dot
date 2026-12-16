@@ -117,9 +117,28 @@ impl RustdownApp {
 
         if submit {
             let lines = line_count(self.tab().doc.text.as_str());
-            match parse_line_number(&dialog.input, lines) {
+            let (number, column) = dialog
+                .input
+                .split_once([':', ','])
+                .map_or((dialog.input.as_str(), None), |(l, c)| (l, Some(c.trim())));
+            match parse_line_number(number, lines) {
                 Ok(line) => {
-                    self.go_to_line(ctx, line);
+                    let text = &self.tab().doc.text;
+                    let start = crate::edit_ops::line_start_char(text, line);
+                    let byte = crate::edit_ops::char_to_byte(text, start);
+                    let width = text[byte..]
+                        .lines()
+                        .next()
+                        .unwrap_or_default()
+                        .chars()
+                        .count();
+                    let pos = start
+                        + column
+                            .and_then(|v| v.parse::<usize>().ok())
+                            .unwrap_or(1)
+                            .saturating_sub(1)
+                            .min(width);
+                    self.select_in_editor(ctx, pos..pos);
                     return;
                 }
                 Err(error) => {

@@ -1,13 +1,14 @@
 //! View → Spell check: misspelled words in the editor get a red wavy line;
 //! right-click one for suggestions, Add to dictionary or Ignore.
 //!
-//! Windows' own checker does the work (`win_spell`, offline, with the
-//! user's dictionary), on a worker thread, for the active tab, a moment
+//! Embedded and Windows dictionaries check the active tab on a worker thread a moment
 //! after typing stops.  Only prose is checked: not code, HTML, link targets
 //! or words that look like addresses, paths or identifiers.  Between
 //! checks the marks before and after the edited part move with the text;
 //! the ones in it go until the next check.
 
+mod dictionaries;
+use crate::i18n::Language;
 use std::{
     collections::HashMap,
     ops::Range,
@@ -247,19 +248,22 @@ enum Reply {
         word: String,
         list: Vec<String>,
     },
-    /// This PC has no spell checker for the user's language (or this is
-    /// not Windows).
+    Missing(Language),
     Unavailable,
 }
 
-#[cfg(windows)]
-fn make_checker() -> Option<Box<dyn Checker>> {
-    crate::win_spell::WinSpellChecker::new().map(|checker| Box::new(checker) as Box<dyn Checker>)
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Languages {
+    pub primary: Language,
+    pub secondary: Option<Language>,
 }
-
-#[cfg(not(windows))]
-fn make_checker() -> Option<Box<dyn Checker>> {
-    None
+impl Default for Languages {
+    fn default() -> Self {
+        Self {
+            primary: Language::Turkish,
+            secondary: Some(Language::English),
+        }
+    }
 }
 
 /// The checker thread: answers requests until the app drops its sender.
@@ -268,12 +272,24 @@ fn run_worker(
     requests: &mpsc::Receiver<Request>,
     replies: &mpsc::Sender<Reply>,
     ctx: &egui::Context,
+    languages: Languages,
 ) {
-    let Some(checker) = make_checker() else {
+    let mut selected = std::iter::once(languages.primary)
+        .chain(languages.secondary.filter(|v| *v != languages.primary))
+        .filter_map(|lang| {
+            let result = dictionaries::checker(lang);
+            if result.is_none() {
+                let _ = replies.send(Reply::Missing(lang));
+                ctx.request_repaint();
+            }
+            result
+        });
+    let Some(first) = selected.next() else {
         let _ = replies.send(Reply::Unavailable);
         ctx.request_repaint();
         return;
     };
+    let checker = dictionaries::Combined::new(first, selected.next());
     while let Ok(first) = requests.recv() {
         let mut batch = vec![first];
         batch.extend(requests.try_iter());
@@ -289,7 +305,7 @@ fn run_worker(
                     if newest.get(&tab) != Some(&index) {
                         continue;
                     }
-                    let misspellings = find_misspellings(&text, checker.as_ref());
+                    let misspellings = find_misspellings(&text, &checker);
                     Reply::Checked {
                         tab,
                         text,
@@ -336,6 +352,9 @@ enum SpellAction {
 /// App-wide spell-check state.
 #[derive(Default)]
 pub(crate) struct SpellCheck {
+    pub(crate) languages: Languages,
+    pub(crate) options: Option<Languages>,
+    missing: Vec<Language>,
     /// View → Spell check (persisted).
     pub(crate) enabled: bool,
     /// The checker thread's channels, once started.
@@ -450,12 +469,13 @@ impl RustdownApp {
     /// active tab when its text changed and typing has paused.
     pub(crate) fn tick_spelling(&mut self, ctx: &egui::Context) {
         self.take_spelling_replies(ctx);
-        if !self.spell.active() || !self.mode.uses_editor() {
+        if self.coding() || !self.spell.active() || !self.mode.uses_editor() {
             return;
         }
         let tab = self.tab();
         let seq = tab.doc.edit_seq;
-        if tab.spelling.requested == Some(seq)
+        if tab.doc.text.is_empty()
+            || tab.spelling.requested == Some(seq)
             || tab.doc.text.len() > crate::live_format::MAX_FORMATTED_BYTES
         {
             return;
@@ -494,16 +514,20 @@ impl RustdownApp {
                 Reply::Suggestions { word, list } => {
                     self.spell.suggestions.insert(word, list);
                 }
+                Reply::Missing(lang) => {
+                    self.spell.missing.push(lang);
+                    self.notify(
+                        ctx,
+                        &format!(
+                            "{} · {}",
+                            lang.label(),
+                            tr!("Dictionary unavailable", "Sözlük kullanılamıyor")
+                        ),
+                    );
+                }
                 Reply::Unavailable => {
                     self.spell.unavailable = true;
                     self.spell.worker = None;
-                    if self.spell.enabled {
-                        self.notify(
-                            ctx,
-                            "Spell check isn't available: Windows has no spell checker for \
-                             your language.",
-                        );
-                    }
                 }
             }
         }
@@ -515,9 +539,10 @@ impl RustdownApp {
             let (request_tx, request_rx) = mpsc::channel();
             let (reply_tx, reply_rx) = mpsc::channel();
             let repaint = ctx.clone();
+            let languages = self.spell.languages;
             let spawned = std::thread::Builder::new()
                 .name("spell-check".to_owned())
-                .spawn(move || run_worker(&request_rx, &reply_tx, &repaint));
+                .spawn(move || run_worker(&request_rx, &reply_tx, &repaint, languages));
             if spawned.is_err() {
                 self.spell.unavailable = true;
                 return false;
@@ -533,16 +558,104 @@ impl RustdownApp {
     /// View → Spell check.
     pub(crate) fn toggle_spell_check(&mut self, ctx: &egui::Context) {
         self.spell.enabled = !self.spell.enabled;
-        if self.spell.enabled && self.spell.unavailable {
-            self.notify(
-                ctx,
-                tr!(
-                    "Spell check isn't available: Windows has no spell checker for your language.",
-                    "Windows'ta diliniz için yazım denetleyicisi bulunamadı."
-                ),
-            );
+        if self.spell.enabled && (self.spell.unavailable || !self.spell.missing.is_empty()) {
+            self.set_spell_languages(self.spell.languages, true);
         }
+        ctx.request_repaint();
         self.save_preferences();
+    }
+
+    pub(crate) fn set_spell_languages(&mut self, languages: Languages, enabled: bool) {
+        self.spell = SpellCheck {
+            languages,
+            enabled,
+            ..SpellCheck::default()
+        };
+        for tab in &mut self.tabs {
+            tab.spelling = TabSpelling::default();
+        }
+    }
+    pub(crate) fn spell_options(&mut self, ctx: &egui::Context) {
+        let Some(mut choice) = self.spell.options else {
+            return;
+        };
+        let mut open = true;
+        let mut save = false;
+        let mut cancel = false;
+        let title = tr!("Spelling languages", "Yazım denetimi dilleri");
+        egui::Window::new(title)
+            .id("spell_languages".into())
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.set_max_width(415.);
+                let info=tr!(
+                    "Only words rejected by both dictionaries are underlined.",
+                    "Yalnızca iki sözlüğün de kabul etmediği kelimelerin altı çizilir."
+                );
+                ui.label(info);
+                ui.add_space(6.);
+                egui::Grid::new("language_choices")
+                    .spacing([16.,8.])
+                    .show(ui, |ui| {
+                        ui.label(tr!("First language","Birinci dil"));
+                        let previous=choice.primary;
+                        egui::ComboBox::from_id_salt("primary")
+                            .width(205.)
+                            .selected_text(choice.primary.label())
+                            .show_ui(ui,|ui|{
+                                for lang in Language::ALL {
+                                    ui.selectable_value(&mut choice.primary,lang,lang.label());
+                                }
+                            });
+                        ui.end_row();
+                        if choice.secondary==Some(choice.primary) {
+                            choice.secondary=(previous!=Language::System && previous!=choice.primary).then_some(previous);
+                        }
+                        ui.label(tr!("Second language","İkinci dil"));
+                        let off=tr!("Off","Kapalı");
+                        egui::ComboBox::from_id_salt("secondary")
+                            .width(205.)
+                            .selected_text(choice.secondary.map_or(off,Language::label))
+                            .show_ui(ui,|ui|{
+                                ui.selectable_value(&mut choice.secondary,None,off);
+                                for lang in Language::ALL {
+                                    if lang!=choice.primary && lang!=Language::System {
+                                        ui.selectable_value(&mut choice.secondary, Some(lang),lang.label());
+                                    }
+                                }
+                            });
+                        ui.end_row();
+                    });
+                ui.add_space(6.);
+                if ui.selectable_label(choice==Languages::default(),"Türkçe + English").clicked() {
+                    choice=Languages::default();
+                }
+                let source=tr!(
+                    "Turkish and English are built in. Other languages use Windows dictionaries.",
+                    "Türkçe ve İngilizce sözlükler dahildir. Diğer diller için Windows sözlükleri kullanılır."
+                );
+                ui.weak(source);
+                for lang in &self.spell.missing {
+                    let unavailable=tr!("Dictionary unavailable","Sözlük kullanılamıyor");
+                    ui.colored_label(ui.visuals().error_fg_color,format!("{} · {unavailable}",lang.label()));
+                }
+                ui.separator();
+                ui.horizontal(|ui|{
+                    save=ui.button(tr!("Apply","Uygula")).clicked();
+                    cancel=ui.button(tr!("Cancel","İptal")).clicked();
+                });
+            });
+        if save {
+            self.set_spell_languages(choice, true);
+            self.save_preferences();
+            ctx.request_repaint();
+        } else if cancel || !open || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.spell.options = None;
+        } else {
+            self.spell.options = Some(choice);
+        }
     }
 
     /// The misspelling of the active tab at char `char_index`.

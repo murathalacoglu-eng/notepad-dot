@@ -24,6 +24,7 @@ pub struct LayoutParams {
 /// sections; a new text, view or text size (zoom)
 /// builds them again (the formatted view from the analysis in `analysis`,
 /// which survives caret moves).
+#[allow(clippy::too_many_arguments)]
 pub fn editor_galley(
     ui: &egui::Ui,
     text: &str,
@@ -31,6 +32,8 @@ pub fn editor_galley(
     params: &LayoutParams,
     cache: &mut Option<EditorGalleyCache>,
     analysis: &mut Option<(u64, live_format::Analysis)>,
+    folds: &[std::ops::Range<usize>],
+    report: Option<&crate::code::scan::Report>,
 ) -> Arc<egui::Galley> {
     // Word wrap off: one row per line; the editor grows sideways and the
     // scroll area scrolls horizontally.
@@ -99,6 +102,42 @@ pub fn editor_galley(
             .collect();
         let analysis = formatted_analysis(analysis, params.seq, text);
         live_format::hide_diagrams(&mut sections, analysis, &heights);
+    }
+    if fresh
+        && !folds.is_empty()
+        && matches!(params.view, EditorView::Raw)
+        && let Some(base) = sections.first().cloned()
+    {
+        let mut at = 0;
+        sections.clear();
+        for fold in folds {
+            if fold.start < at || text.get(fold.clone()).is_none() {
+                continue;
+            }
+            let mut plain = base.clone();
+            plain.byte_range = at..fold.start;
+            sections.push(plain);
+            let mut hidden = base.clone();
+            hidden.byte_range = fold.clone();
+            hidden.format.font_id.size = 0.01;
+            hidden.format.line_height = Some(0.01);
+            hidden.format.color = egui::Color32::TRANSPARENT;
+            sections.push(hidden);
+            at = fold.end;
+        }
+        let mut tail = base;
+        tail.byte_range = at..text.len();
+        sections.push(tail);
+    }
+    if fresh && let Some(report) = report {
+        let shifted;
+        let tokens = if report.source.as_str() == text {
+            &report.tokens
+        } else {
+            shifted = report.shifted(text);
+            &shifted
+        };
+        crate::code::colorize(&mut sections, tokens, ui.visuals().dark_mode);
     }
     let job = egui::text::LayoutJob {
         text: text.to_owned(),

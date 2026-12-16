@@ -4,6 +4,8 @@ use super::{
 use eframe::egui;
 mod dialog;
 mod files;
+#[cfg(windows)]
+pub(crate) mod ssh;
 mod text;
 mod transfers;
 use dialog::{Mark, actions, badge, caption, card, detail, field, identity, input, primary, sheet};
@@ -12,6 +14,10 @@ fn cancel(ui: &mut egui::Ui) -> bool {
 }
 impl Remote {
     pub(crate) const fn dialog_open(&self) -> bool {
+        #[cfg(windows)]
+        if self.ssh.modal() {
+            return true;
+        }
         self.manager
             || self.save_as.is_some()
             || self.confirm.is_some()
@@ -23,12 +29,13 @@ impl Remote {
     fn account_form(&mut self, ui: &mut egui::Ui, mut a: Account, locked: bool) {
         let wide = ui.available_width() >= 430.;
         card(ui, |ui| {
-            ui.columns(3, |parts| {
-                for (column, p) in
-                    parts
-                        .iter_mut()
-                        .zip([Protocol::Sftp, Protocol::Ftps, Protocol::Ftp])
-                {
+            ui.columns(4, |parts| {
+                for (column, p) in parts.iter_mut().zip([
+                    Protocol::Sftp,
+                    Protocol::Ftps,
+                    Protocol::Ftp,
+                    Protocol::Ssh,
+                ]) {
                     let selected = a.protocol == p;
                     let size = egui::vec2(column.available_width(), 34.);
                     let name = egui::RichText::new(p.label()).strong();
@@ -41,7 +48,7 @@ impl Remote {
                     };
                     if column.add_sized(size, button.selected(selected)).clicked() && !selected {
                         a.protocol = p;
-                        a.port = if p == Protocol::Sftp { 22 } else { 21 };
+                        a.port = if p.ssh() { 22 } else { 21 };
                         a.key.clear();
                         a.secret.clear();
                         a.startup = false;
@@ -53,6 +60,11 @@ impl Remote {
                 warning(ui);
             }
             field(ui, tr!("Name", "Ad"), &mut a.name, false, "");
+            let password_label = if a.protocol.ssh() && !a.key.is_empty() {
+                tr!("Key passphrase", "Anahtar parolası")
+            } else {
+                tr!("Password", "Parola")
+            };
             if wide {
                 ui.horizontal_top(|ui| {
                     let size = egui::vec2(ui.available_width() - 106., 0.);
@@ -86,13 +98,7 @@ impl Remote {
                         false,
                         "",
                     );
-                    field(
-                        &mut cols[1],
-                        tr!("Password", "Parola"),
-                        &mut a.secret,
-                        true,
-                        "",
-                    );
+                    field(&mut cols[1], password_label, &mut a.secret, true, "");
                 });
             } else {
                 field(
@@ -107,9 +113,9 @@ impl Remote {
                     ui.add(egui::DragValue::new(&mut a.port).range(1..=65535));
                 });
                 field(ui, tr!("Username", "Kullanıcı adı"), &mut a.user, false, "");
-                field(ui, tr!("Password", "Parola"), &mut a.secret, true, "");
+                field(ui, password_label, &mut a.secret, true, "");
             }
-            if a.protocol == Protocol::Sftp {
+            if a.protocol.ssh() {
                 caption(ui, tr!("Private key", "Özel anahtar"));
                 ui.horizontal(|ui| {
                     let width = (ui.available_width() - 62.).max(45.);
@@ -154,93 +160,120 @@ impl Remote {
                 );
             }
         });
-        card(ui, |ui| {
-            ui.columns(2, |cols| {
-                dialog::switch(
-                    &mut cols[0],
-                    &mut a.readonly,
-                    tr!("Read only", "Salt okunur"),
-                );
-                dialog::switch(&mut cols[1], &mut a.live, tr!("Live", "Canlı"));
-            });
-            ui.separator();
-            egui::CollapsingHeader::new(
-                egui::RichText::new(tr!("Advanced settings", "Gelişmiş ayarlar")).strong(),
-            )
-            .id_salt(("remote_options", &a.id))
-            .show_unindented(ui, |ui| {
-                field(
-                    ui,
-                    tr!("Remote folder", "Uzak klasör"),
-                    &mut a.root,
-                    false,
-                    "/",
-                );
-                field(
-                    ui,
-                    tr!("Local folder", "Yerel klasör"),
-                    &mut a.local,
-                    false,
-                    "",
-                );
-                caption(ui, tr!("Encoding", "Kodlama"));
-                egui::ComboBox::from_id_salt("remote_encoding")
-                    .width(ui.available_width())
-                    .selected_text(if a.codec.is_empty() { "Auto" } else { &a.codec })
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut a.codec, String::new(), "Auto");
-                        for &enc in crate::encoding::ALL {
-                            ui.selectable_value(&mut a.codec, enc.label().to_string(), enc.label());
-                        }
-                    });
-                if a.protocol != Protocol::Sftp {
-                    caption(ui, tr!("File name encoding", "Dosya adı kodlaması"));
-                    egui::ComboBox::from_id_salt("ftp_names")
-                        .width(ui.available_width())
-                        .selected_text(if a.filename_codec.is_empty() {
-                            "UTF-8"
-                        } else {
-                            &a.filename_codec
-                        })
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut a.filename_codec, String::new(), "UTF-8");
-                            for &enc in crate::encoding::ALL {
-                                if let crate::encoding::Encoding::Other(label) = enc {
-                                    ui.selectable_value(
-                                        &mut a.filename_codec,
-                                        label.to_owned(),
-                                        label,
-                                    );
-                                }
-                            }
-                        });
-                }
+        if a.protocol == Protocol::Ssh {
+            a.startup = false;
+            a.readonly = false;
+            card(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     caption(ui, tr!("Timeout (s)", "Zaman aşımı (sn)"));
                     ui.add(egui::DragValue::new(&mut a.timeout).range(3..=120));
                 });
-                ui.horizontal_wrapped(|ui| {
-                    caption(ui, tr!("Parallel transfers", "Eşzamanlı aktarım"));
-                    ui.add(egui::Slider::new(&mut a.parallel, 1..=super::MAX_PARALLEL));
-                });
-                ui.weak(tr!(
-                    "Fewer connections are used if the server limits them.",
-                    "Sunucu sınır koyarsa daha az bağlantı kullanılır."
-                ));
-                if dialog::switch(
+                field(
                     ui,
-                    &mut a.startup,
-                    tr!("Connect at startup", "Başlangıçta bağlan"),
-                ) && a.startup
-                {
-                    a.visible = true;
-                    a.remember = true;
-                }
+                    tr!("Environment", "Ortam"),
+                    &mut a.environment,
+                    false,
+                    "Test",
+                );
                 if !a.pinned.is_empty() {
                     detail(ui, &a.pinned);
                 }
             });
-        });
+        } else {
+            card(ui, |ui| {
+                dialog::switch(ui, &mut a.readonly, tr!("Read only", "Salt okunur"));
+                ui.separator();
+                egui::CollapsingHeader::new(
+                    egui::RichText::new(tr!("Advanced settings", "Gelişmiş ayarlar")).strong(),
+                )
+                .id_salt(("remote_options", &a.id))
+                .show_unindented(ui, |ui| {
+                    if a.protocol.ssh() {
+                        field(
+                            ui,
+                            tr!("Environment", "Ortam"),
+                            &mut a.environment,
+                            false,
+                            "Test",
+                        );
+                    }
+                    field(
+                        ui,
+                        tr!("Remote folder", "Uzak klasör"),
+                        &mut a.root,
+                        false,
+                        "/",
+                    );
+                    field(
+                        ui,
+                        tr!("Local folder", "Yerel klasör"),
+                        &mut a.local,
+                        false,
+                        "",
+                    );
+                    caption(ui, tr!("Encoding", "Kodlama"));
+                    egui::ComboBox::from_id_salt("remote_encoding")
+                        .width(ui.available_width())
+                        .selected_text(if a.codec.is_empty() { "Auto" } else { &a.codec })
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut a.codec, String::new(), "Auto");
+                            for &enc in crate::encoding::ALL {
+                                ui.selectable_value(
+                                    &mut a.codec,
+                                    enc.label().to_string(),
+                                    enc.label(),
+                                );
+                            }
+                        });
+                    if !a.protocol.ssh() {
+                        caption(ui, tr!("File name encoding", "Dosya adı kodlaması"));
+                        egui::ComboBox::from_id_salt("ftp_names")
+                            .width(ui.available_width())
+                            .selected_text(if a.filename_codec.is_empty() {
+                                "UTF-8"
+                            } else {
+                                &a.filename_codec
+                            })
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut a.filename_codec, String::new(), "UTF-8");
+                                for &enc in crate::encoding::ALL {
+                                    if let crate::encoding::Encoding::Other(label) = enc {
+                                        ui.selectable_value(
+                                            &mut a.filename_codec,
+                                            label.to_owned(),
+                                            label,
+                                        );
+                                    }
+                                }
+                            });
+                    }
+                    ui.horizontal_wrapped(|ui| {
+                        caption(ui, tr!("Timeout (s)", "Zaman aşımı (sn)"));
+                        ui.add(egui::DragValue::new(&mut a.timeout).range(3..=120));
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        caption(ui, tr!("Parallel transfers", "Eşzamanlı aktarım"));
+                        ui.add(egui::Slider::new(&mut a.parallel, 1..=super::MAX_PARALLEL));
+                    });
+                    ui.weak(tr!(
+                        "Fewer connections are used if the server limits them.",
+                        "Sunucu sınır koyarsa daha az bağlantı kullanılır."
+                    ));
+                    if dialog::switch(
+                        ui,
+                        &mut a.startup,
+                        tr!("Connect at startup", "Başlangıçta bağlan"),
+                    ) && a.startup
+                    {
+                        a.visible = true;
+                        a.remember = true;
+                    }
+                    if !a.pinned.is_empty() {
+                        detail(ui, &a.pinned);
+                    }
+                });
+            });
+        }
         let mut keep = true;
         actions(ui, |ui| {
             let test = primary(ui, tr!("Save and connect", "Kaydet ve bağlan"), true, false);
@@ -278,8 +311,13 @@ impl Remote {
                             self.active = None;
                         }
                         if test {
-                            self.active = Some(a.id.clone());
-                            self.browse(&a.id, a.root.clone());
+                            if a.protocol == Protocol::Ssh {
+                                #[cfg(windows)]
+                                self.ssh.open(&a.id, None, true);
+                            } else {
+                                self.active = Some(a.id.clone());
+                                self.browse(&a.id, a.root.clone());
+                            }
                             self.manager = false;
                         }
                     } else {
@@ -525,13 +563,18 @@ impl Remote {
                 a.visible = true;
                 save = true;
             }
-            self.active = Some(id.clone());
-            if let Some(a) = self.get(&id) {
-                let dir = self
-                    .views
-                    .get(&id)
-                    .map_or_else(|| a.root.clone(), |v| v.dir.clone());
-                self.browse(&id, dir);
+            if self.get(&id).is_some_and(|a| a.protocol == Protocol::Ssh) {
+                #[cfg(windows)]
+                self.ssh.open(&id, None, true);
+            } else {
+                self.active = Some(id.clone());
+                if let Some(a) = self.get(&id) {
+                    let dir = self
+                        .views
+                        .get(&id)
+                        .map_or_else(|| a.root.clone(), |v| v.dir.clone());
+                    self.browse(&id, dir);
+                }
             }
             self.manager = false;
         }
@@ -718,7 +761,12 @@ impl RustdownApp {
         ui.separator();
         let mut changed = false;
         let mut open = None;
-        for a in &mut self.remote.accounts {
+        for a in self
+            .remote
+            .accounts
+            .iter_mut()
+            .filter(|a| a.protocol != Protocol::Ssh)
+        {
             ui.horizontal(|ui| {
                 changed |= ui
                     .checkbox(&mut a.visible, &a.name)
@@ -837,9 +885,6 @@ impl RustdownApp {
             egui::TopBottomPanel::bottom("remote_origin").show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     if let Some(a) = r.get(&o.account) {
-                        if a.live {
-                            ui.colored_label(ui.visuals().warn_fg_color, tr!("Live", "Canlı"));
-                        }
                         ui.strong(a.protocol.label());
                     }
                     ui.label(format!("{} · {}", o.label, o.path));
@@ -860,6 +905,8 @@ impl RustdownApp {
                 .iter()
                 .filter_map(|t| t.remote.as_ref().map(|o| o.account.clone()))
                 .collect::<Vec<_>>();
+            #[cfg(windows)]
+            let open = r.ssh.with_running(open);
             let (id, title, mark) = if r.remove.is_some() {
                 ("remove_account", tr!("Remove", "Kaldır"), Mark::Remove)
             } else if let Some(a) = &r.draft {

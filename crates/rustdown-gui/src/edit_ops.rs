@@ -2,7 +2,7 @@
 //! clipboard, delete, select all, time/date, find next / previous, go to
 //! line) plus the text-position helpers they and the status bar share.
 //!
-//! egui's `TextEdit` already handles Ctrl+Z / Ctrl+Y / Ctrl+X / Ctrl+C /
+//! The focused editor handles Ctrl+Z / Ctrl+Y / Ctrl+X / Ctrl+C /
 //! Ctrl+V / Del / Ctrl+A itself while it has keyboard focus, so those keys
 //! are not bound here.  The menu items reuse that code path: they queue the
 //! equivalent input events and inject them into the editor's input on the
@@ -33,16 +33,6 @@ pub(crate) struct EditorOps {
     /// Scroll the caret / selection into view on the next editor render
     /// (after Go to line or Find next moved it).
     pub(crate) scroll_to_cursor: bool,
-    /// Undo / redo availability while the Edit menu is open.
-    undo_cache: Option<UndoCache>,
-}
-
-#[derive(Clone, Copy)]
-struct UndoCache {
-    tab: TabId,
-    edit_seq: u64,
-    undo: bool,
-    redo: bool,
 }
 
 /// Which Edit-menu items can apply right now.
@@ -122,17 +112,19 @@ impl RustdownApp {
         let id = tab.editor_id();
         let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
         let cursor = state.cursor.char_range().unwrap_or_default();
-        let mut undoer = state.undoer();
-        undoer.add_undo(&(cursor, tab.doc.text.as_str().to_owned()));
+        let before = crate::edit_history::Snapshot::new(&tab.doc.text, cursor);
         std::sync::Arc::make_mut(&mut tab.doc.text).replace_range(range, with);
         let text = tab.doc.text.as_str();
         let selection = CCursorRange::two(
             CCursor::new(byte_to_char(text, select.start)),
             CCursor::new(byte_to_char(text, select.end)),
         );
-        undoer.add_undo(&(selection, text.to_owned()));
+        tab.history.record(
+            before,
+            crate::edit_history::Snapshot::new(&tab.doc.text, selection),
+            None,
+        );
         state.cursor.set_char_range(Some(selection));
-        state.set_undoer(undoer);
         state.store(ctx, id);
         tab.bump_edit_seq();
         tab.note_text_changed(false);
@@ -224,7 +216,7 @@ impl RustdownApp {
     }
 
     /// What the Edit menu may offer right now.
-    pub(crate) fn edit_availability(&mut self, ctx: &egui::Context) -> EditAvailability {
+    pub(crate) fn edit_availability(&self, ctx: &egui::Context) -> EditAvailability {
         if !self.mode.uses_editor() {
             return EditAvailability::default();
         }
@@ -233,7 +225,7 @@ impl RustdownApp {
             .and_then(|state| state.cursor.char_range())
             .is_some_and(|range| !range.is_empty());
         let text = !tab.doc.text.is_empty();
-        let (undo, redo) = self.undo_redo_available(ctx);
+        let (undo, redo) = tab.history.available();
         EditAvailability {
             editor: true,
             selection,
@@ -241,38 +233,6 @@ impl RustdownApp {
             undo,
             redo,
         }
-    }
-
-    /// Whether the editor's undo history has anything to undo / redo.
-    /// Copies the history (each entry holds the full text), so the result
-    /// is cached while the Edit menu stays open; see [`Self::forget_undo_cache`].
-    fn undo_redo_available(&mut self, ctx: &egui::Context) -> (bool, bool) {
-        let tab = &self.tabs[self.active];
-        if let Some(cache) = self.editor_ops.undo_cache
-            && cache.tab == tab.id
-            && cache.edit_seq == tab.doc.edit_seq
-        {
-            return (cache.undo, cache.redo);
-        }
-        let (undo, redo) =
-            egui::TextEdit::load_state(ctx, tab.editor_id()).map_or((false, false), |state| {
-                let cursor = state.cursor.char_range().unwrap_or_default();
-                let current = (cursor, tab.doc.text.as_str().to_owned());
-                let undoer = state.undoer();
-                (undoer.has_undo(&current), undoer.has_redo(&current))
-            });
-        self.editor_ops.undo_cache = Some(UndoCache {
-            tab: tab.id,
-            edit_seq: tab.doc.edit_seq,
-            undo,
-            redo,
-        });
-        (undo, redo)
-    }
-
-    /// Drop the cached undo availability (the Edit menu closed).
-    pub(crate) const fn forget_undo_cache(&mut self) {
-        self.editor_ops.undo_cache = None;
     }
 
     /// The active editor's selection as a sorted char range (empty at the
@@ -879,6 +839,77 @@ mod editor_tests {
     }
 
     #[test]
+    fn redo_survives_navigation_and_selection_after_undo() {
+        for mode in [crate::Mode::Raw, crate::Mode::Edit] {
+            let ctx = ctx_with_fonts();
+            let mut app = app_with_text("ilk");
+            app.tab_mut().doc.base_text = app.tab().doc.text.clone();
+            app.mode = mode;
+            focused_with_selection(&ctx, &mut app, 3..3);
+            let send = |app: &mut RustdownApp, event| {
+                let mut raw = crate::diagnostics::diagnostics_raw_input();
+                raw.events.push(event);
+                let _ = editor_frame_with(&ctx, app, raw);
+            };
+            send(&mut app, egui::Event::Text(" son 🌍".into()));
+            assert_eq!(text(&app), "ilk son 🌍");
+            assert!(app.tab().doc.dirty);
+            send(&mut app, key_event(Key::Z, Modifiers::COMMAND));
+            assert_eq!(text(&app), "ilk");
+            assert!(!app.tab().doc.dirty);
+            send(&mut app, key_event(Key::ArrowLeft, Modifiers::NONE));
+            send(&mut app, key_event(Key::Home, Modifiers::SHIFT));
+            assert!(
+                app.edit_availability(&ctx).redo,
+                "moving the caret lost redo"
+            );
+            send(&mut app, key_event(Key::Y, Modifiers::COMMAND));
+            assert_eq!(text(&app), "ilk son 🌍");
+            send(&mut app, key_event(Key::Z, Modifiers::COMMAND));
+            assert_eq!(text(&app), "ilk");
+            send(&mut app, egui::Event::Text(" yeni".into()));
+            send(&mut app, key_event(Key::Y, Modifiers::COMMAND));
+            assert_eq!(text(&app), "ilk yeni");
+        }
+    }
+
+    #[test]
+    fn rapid_undo_redo_keeps_the_final_keystroke_and_order() {
+        let ctx = ctx_with_fonts();
+        let mut app = app_with_text("A");
+        app.mode = crate::Mode::Raw;
+        focused_with_selection(&ctx, &mut app, 1..1);
+        let send = |app: &mut RustdownApp, events| {
+            let mut raw = crate::diagnostics::diagnostics_raw_input();
+            raw.events = events;
+            let _ = editor_frame_with(&ctx, app, raw);
+        };
+        let undo = || key_event(Key::Z, Modifiers::COMMAND);
+        let redo = || key_event(Key::Y, Modifiers::COMMAND);
+        send(&mut app, vec![egui::Event::Paste("B".into())]);
+        send(&mut app, vec![egui::Event::Paste("C".into())]);
+        send(&mut app, vec![egui::Event::Text("ğ".into()), undo()]);
+        let _ = editor_frame(&ctx, &mut app);
+        assert_eq!(text(&app), "ABC");
+        send(&mut app, vec![undo(), undo()]);
+        assert_eq!(text(&app), "A");
+        send(&mut app, vec![redo(), redo()]);
+        assert_eq!(text(&app), "ABC");
+        send(
+            &mut app,
+            vec![key_event(Key::Z, Modifiers::COMMAND.plus(Modifiers::SHIFT))],
+        );
+        assert_eq!(text(&app), "ABCğ");
+        assert!(!app.edit_availability(&ctx).redo);
+        send(&mut app, vec![undo()]);
+        app.duplicate(&ctx);
+        let fresh = text(&app).to_owned();
+        assert_ne!(fresh, "ABC");
+        send(&mut app, vec![redo()]);
+        assert_eq!(text(&app), fresh);
+    }
+
+    #[test]
     fn menu_copy_cut_undo_redo_act_on_the_editor() {
         let ctx = ctx_with_fonts();
         let mut app = app_with_text("hello world");
@@ -902,7 +933,6 @@ mod editor_tests {
         let _ = editor_frame(&ctx, &mut app);
         assert_eq!(text(&app), "hello world");
 
-        app.forget_undo_cache();
         assert!(app.edit_availability(&ctx).redo);
         app.execute(AppCommand::Redo, &ctx);
         let _ = editor_frame(&ctx, &mut app);
@@ -1225,9 +1255,11 @@ mod editor_tests {
         input(&mut app, key_event(Key::Z, Modifiers::COMMAND));
         assert_eq!(text(&app), initial);
         assert!(app.tab().multi.active());
+        assert_eq!(app.status_info(&ctx).selections, 3);
         input(&mut app, key_event(Key::Y, Modifiers::COMMAND));
         assert_eq!(text(&app), "önce 🌍\r\nönce 2\r\nönce 3");
         assert!(app.tab().multi.active());
+        assert_eq!(app.status_info(&ctx).selections, 3);
         input(&mut app, egui::Event::Text("!".to_owned()));
         assert_eq!(text(&app), "önce! 🌍\r\nönce! 2\r\nönce! 3");
         input(&mut app, key_event(Key::Z, Modifiers::COMMAND));
@@ -1345,5 +1377,14 @@ mod editor_tests {
         assert_eq!(text(&app), "!one\n!two\nthree");
         click(&mut app, Modifiers::NONE);
         assert!(!app.tab().multi.active());
+        app.execute(AppCommand::Undo, &ctx);
+        let _ = editor_frame(&ctx, &mut app);
+        assert_eq!(text(&app), "one\ntwo\nthree");
+        click(&mut app, Modifiers::NONE);
+        assert!(app.edit_availability(&ctx).redo);
+        app.execute(AppCommand::Redo, &ctx);
+        let _ = editor_frame(&ctx, &mut app);
+        assert_eq!(text(&app), "!one\n!two\nthree");
+        assert!(app.tab().multi.active());
     }
 }

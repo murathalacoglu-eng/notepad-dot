@@ -22,8 +22,11 @@ pub(crate) enum AppCommand {
     NewTab,
     /// Show the Open dialog.
     OpenDialog,
+    Help,
+    ToggleNumbers,
     /// Open a file in a tab (or focus the tab that already has it).
     OpenPath(PathBuf),
+    Tool(crate::editing::Tool),
     Save,
     SaveAs,
     /// Save every dirty tab.
@@ -76,6 +79,10 @@ pub(crate) enum AppCommand {
     ToggleOutline,
     #[cfg(windows)]
     ToggleTerminal,
+    #[cfg(windows)]
+    ToggleSsh,
+    #[cfg(windows)]
+    SshFolder(String, String),
     ZoomIn,
     ZoomOut,
     ZoomReset,
@@ -148,15 +155,22 @@ pub(crate) fn bound_shortcuts() -> Vec<(KeyboardShortcut, AppCommand)> {
         .chain(crate::explorer::explorer_shortcuts())
         .chain(crate::windows_integration::windows_shortcuts())
         .chain(terminal_shortcuts())
+        .chain(crate::editing::bindings())
         .collect()
 }
 
 #[cfg(windows)]
-const fn terminal_shortcuts() -> [(KeyboardShortcut, AppCommand); 1] {
-    [(
-        KeyboardShortcut::new(CMD, Key::Quote),
-        AppCommand::ToggleTerminal,
-    )]
+const fn terminal_shortcuts() -> [(KeyboardShortcut, AppCommand); 2] {
+    [
+        (
+            KeyboardShortcut::new(CMD_SHIFT, Key::J),
+            AppCommand::ToggleSsh,
+        ),
+        (
+            KeyboardShortcut::new(CMD, Key::Quote),
+            AppCommand::ToggleTerminal,
+        ),
+    ]
 }
 #[cfg(not(windows))]
 const fn terminal_shortcuts() -> [(KeyboardShortcut, AppCommand); 0] {
@@ -173,7 +187,7 @@ fn modifier_count(modifiers: Modifiers) -> u8 {
 ///
 /// Ctrl+B / Ctrl+I / Ctrl+K / Ctrl+E / Ctrl+1–6 and Ctrl+Shift+letters are
 /// left free for the formatting group.
-const fn core_shortcuts() -> [(KeyboardShortcut, AppCommand); 34] {
+const fn core_shortcuts() -> [(KeyboardShortcut, AppCommand); 35] {
     let key = KeyboardShortcut::new;
     [
         (key(CMD_SHIFT, Key::S), AppCommand::SaveAs),
@@ -196,6 +210,7 @@ const fn core_shortcuts() -> [(KeyboardShortcut, AppCommand); 34] {
         (key(CMD, Key::N), AppCommand::NewTab),
         (key(CMD, Key::T), AppCommand::NewTab),
         (key(CMD, Key::O), AppCommand::OpenDialog),
+        (key(Modifiers::NONE, Key::F1), AppCommand::Help),
         (key(CMD, Key::P), AppCommand::QuickOpen),
         (key(Modifiers::ALT, Key::Z), AppCommand::ToggleWordWrap),
         (key(Modifiers::NONE, Key::F11), AppCommand::ToggleFocusMode),
@@ -315,9 +330,23 @@ impl RustdownApp {
         match cmd {
             #[cfg(windows)]
             AppCommand::ToggleTerminal => self.toggle_terminal(ctx),
+            #[cfg(windows)]
+            AppCommand::ToggleSsh => self.toggle_ssh(ctx),
+            #[cfg(windows)]
+            AppCommand::SshFolder(id, path) => self.remote.ssh.open(&id, Some(path), true),
+            AppCommand::Help => self.open_help(),
+            AppCommand::ToggleNumbers => {
+                if self.coding() {
+                    self.code.settings.hide_numbers ^= true;
+                } else {
+                    self.desk.prefs.numbers ^= true;
+                }
+                self.save_preferences();
+            }
             AppCommand::NewTab => self.new_tab(),
             AppCommand::OpenDialog => self.open_file_dialog(),
-            AppCommand::OpenPath(path) => self.open_path(path),
+            AppCommand::Tool(tool) => self.run_tool(ctx, tool),
+            AppCommand::OpenPath(path) => self.open_drop(path),
             AppCommand::Save if self.tab().remote.is_some() => self.remote_save(self.active),
             AppCommand::Save => {
                 if self.tab_mut().save_doc(false) {
@@ -365,10 +394,25 @@ impl RustdownApp {
                 }
             }
             AppCommand::Paste => self.paste_into_editor(ctx),
-            AppCommand::Find => self.open_search(false),
+            AppCommand::Find | AppCommand::Replace => {
+                let r = self.editor_selection(ctx);
+                if !r.is_empty() && r.len() <= 1024 {
+                    let selected = self
+                        .tab()
+                        .doc
+                        .text
+                        .chars()
+                        .skip(r.start)
+                        .take(r.len())
+                        .collect::<String>();
+                    if !selected.contains('\n') {
+                        self.search.query = selected;
+                    }
+                }
+                self.open_search(cmd == AppCommand::Replace);
+            }
             AppCommand::FindNext => self.find_in_editor(ctx, true),
             AppCommand::FindPrevious => self.find_in_editor(ctx, false),
-            AppCommand::Replace => self.open_search(true),
             AppCommand::CloseSearch => self.close_search(),
             AppCommand::GoToLine => self.open_goto_dialog(ctx),
             AppCommand::FormatDocument => self.tab_mut().format_document(),

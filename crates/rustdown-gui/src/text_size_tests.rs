@@ -480,7 +480,9 @@ fn explorer_context_menus_use_the_menu_rows() {
         rects.last().copied().unwrap_or(egui::Rect::NOTHING)
     };
     let secondary = egui::PointerButton::Secondary;
-    let folder = crate::explorer_ui::PANEL_TITLE.to_owned();
+    let folder = crate::explorer_fs::folder_display_name(&window.folder);
+    let path = crate::explorer_fs::display_path(&window.folder);
+    assert!(last(&output, &path).top() > last(&output, &folder).top());
     for (target, items, lead) in [
         ("notes.md", ["Yolu kopyala", "Klasörde göster"], 0.0),
         (

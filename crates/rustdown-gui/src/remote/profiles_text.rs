@@ -3,7 +3,8 @@
 use super::{Account, MAX_PARALLEL, Protocol, Remote, Result, vault};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use zeroize::Zeroizing;
+use std::path::PathBuf;
+use zeroize::{Zeroize, Zeroizing};
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -26,7 +27,10 @@ struct Record {
     timeout: Option<u16>,
     visible: Option<bool>,
     readonly: Option<bool>,
-    live: Option<bool>,
+    // Older text backups used this flag. Accept it without exporting it again.
+    #[serde(rename = "live", skip_serializing)]
+    _legacy_live: Option<bool>,
+    environment: Option<String>,
     remember: Option<bool>,
     codec: Option<String>,
     filename_codec: Option<String>,
@@ -53,7 +57,8 @@ fn document(items: &[Account], include: bool) -> Document {
             timeout: Some(a.timeout),
             visible: Some(a.visible),
             readonly: Some(a.readonly),
-            live: Some(a.live),
+            _legacy_live: None,
+            environment: (!a.environment.is_empty()).then(|| a.environment.clone()),
             remember: Some(a.remember),
             password: (include && a.remember && a.key.is_empty()).then(|| a.secret.clone()),
             codec: (!a.codec.is_empty()).then(|| a.codec.clone()),
@@ -74,13 +79,14 @@ impl Record {
     fn merge(self, old: Option<&Account>) -> Result<Account> {
         let protocol = match self.protocol.to_ascii_uppercase().as_str() {
             "SFTP" | "" => Protocol::Sftp,
+            "SSH" => Protocol::Ssh,
             "FTP" => Protocol::Ftp,
             "FTPS" => Protocol::Ftps,
             _ => return Err(invalid()),
         };
         let port = self
             .port
-            .unwrap_or(if protocol == Protocol::Sftp { 22 } else { 21 });
+            .unwrap_or_else(|| if protocol.ssh() { 22 } else { 21 });
         // Omitted passwords and machine-specific options survive an edit only
         // if the server, port, username and protocol are unchanged.
         let matched = old
@@ -108,7 +114,9 @@ impl Record {
         }
         a.visible = self.visible.unwrap_or(a.visible);
         a.readonly = self.readonly.unwrap_or(a.readonly);
-        a.live = self.live.unwrap_or(a.live);
+        if let Some(environment) = self.environment {
+            a.environment = environment;
+        }
         a.remember = self.remember.unwrap_or(a.remember);
         a.parallel = self.parallel.unwrap_or(a.parallel);
         a.timeout = self.timeout.unwrap_or(a.timeout);
@@ -124,7 +132,22 @@ impl Record {
         Ok(a)
     }
 }
+// A file opened for backup is a snapshot, never the active account store.
+struct Snapshot {
+    path: PathBuf,
+    accounts: Vec<Account>,
+}
+impl Drop for Snapshot {
+    fn drop(&mut self) {
+        for account in &mut self.accounts {
+            account.secret.zeroize();
+        }
+    }
+}
+
 pub(super) struct Edit {
+    source: Option<Snapshot>,
+    pub copied_until: f64,
     pub text: Zeroizing<String>,
     pub widget: eframe::egui::Id,
     pub include: bool,
@@ -134,12 +157,52 @@ pub(super) struct Edit {
 impl Edit {
     pub fn new(accounts: &[Account], include: bool) -> Result<Self> {
         Ok(Self {
+            source: None,
+            copied_until: f64::NEG_INFINITY,
             text: render(accounts, include)?,
             widget: eframe::egui::Id::new(vault::unique()),
             include,
             dirty: false,
             preview: None,
         })
+    }
+
+    pub fn from_file(path: PathBuf) -> Result<Self> {
+        let accounts = match vault::load_local(&path) {
+            Ok(accounts) => accounts,
+            Err(error) => match vault::import(&path, None) {
+                Ok(vault::Import::Accounts(accounts)) => accounts,
+                _ => return Err(error),
+            },
+        };
+        let source = Snapshot { path, accounts };
+        let mut edit = Self::new(&source.accounts, false)?;
+        edit.source = Some(source);
+        Ok(edit)
+    }
+
+    pub fn source_path(&self) -> Option<&std::path::Path> {
+        self.source.as_ref().map(|s| s.path.as_path())
+    }
+
+    pub fn saved<'a>(&'a self, local: &'a [Account]) -> &'a [Account] {
+        self.source.as_ref().map_or(local, |s| &s.accounts)
+    }
+
+    pub fn set_include(&mut self, local: &[Account], include: bool) -> Result<()> {
+        self.text = render(self.saved(local), include)?;
+        self.widget = eframe::egui::Id::new(vault::unique());
+        self.include = include;
+        self.copied_until = f64::NEG_INFINITY;
+        Ok(())
+    }
+
+    pub fn backup(&self, local: &[Account]) -> Result<String> {
+        // Never use an unsaved, possibly incomplete draft as a backup.
+        if self.dirty {
+            return Ok(render(self.saved(local), self.include)?.as_str().to_owned());
+        }
+        Ok(self.text.as_str().to_owned())
     }
 }
 
@@ -240,6 +303,60 @@ impl Remote {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn legacy_live_field_is_accepted_and_retired() -> Result<()> {
+        let old = r#"[[accounts]]
+name = "Test"
+host = "example.test"
+user = "demo"
+live = true
+readonly = true
+environment = "Staging"
+"#;
+        let rows = Remote::default().text_changes(old)?;
+        assert!(rows[0].readonly);
+        assert_eq!(rows[0].environment, "Staging");
+        assert!(!render(&rows, false)?.contains("live ="));
+        Ok(())
+    }
+    #[test]
+    fn backup_draft_and_external_file_are_isolated() -> Result<()> {
+        let folder = tempfile::tempdir().map_err(crate::remote::err)?;
+        let path = folder.path().join("external.npvault");
+        let mut a = Account::new();
+        a.host = "one.example.org".into();
+        a.name = "Bir".into();
+        a.user = "demo".into();
+        a.secret = "fixture-secret".into();
+        let local = [a.clone()];
+        let mut edit = Edit::new(&local, false)?;
+        edit.text.clear();
+        edit.dirty = true;
+        assert!(edit.backup(&local)?.contains("one.example.org"));
+        a.host = "two.example.org".into();
+        vault::export(&path, &[a.clone()], true)?;
+        let mut other = Edit::from_file(path.clone())?;
+        assert_eq!(other.source_path(), Some(path.as_path()));
+        assert!(!other.text.contains("fixture-secret"));
+        other.set_include(&local, true)?;
+        let copied = other.backup(&local)?;
+        assert!(copied.contains("fixture-secret") && !copied.contains("one.example.org"));
+        let restored = Remote::default().text_changes(&copied)?;
+        assert_eq!(restored[0].host, a.host);
+        assert_eq!(restored[0].secret, a.secret);
+        other.set_include(&local, false)?;
+        assert!(!other.backup(&local)?.contains("fixture-secret"));
+        #[cfg(windows)]
+        {
+            let protected = folder.path().join("accounts.windows.npvault");
+            vault::save_local(&protected, &[a])?;
+            let mut stored = Edit::from_file(protected)?;
+            assert!(!stored.text.contains("fixture-secret"));
+            stored.set_include(&local, true)?;
+            assert_eq!(stored.backup(&local)?, copied);
+        }
+        Ok(())
+    }
     #[test]
     fn paste_export_preserves_omitted_passwords() -> Result<()> {
         let folder = tempfile::tempdir().map_err(crate::remote::err)?;

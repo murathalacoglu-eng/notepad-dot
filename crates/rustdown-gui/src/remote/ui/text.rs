@@ -10,6 +10,15 @@ password = ""
 root = "/"
 parallel = 3
 "#;
+const SSH_EXAMPLE: &str = r#"[[accounts]]
+name = "SSH Demo"
+protocol = "SSH"
+host = "server.example.org"
+user = "editor"
+port = 22
+environment = "Test"
+remember = false
+"#;
 fn discard(ctx: &egui::Context, id: egui::Id) {
     ctx.data_mut(|data| data.remove::<egui::text_edit::TextEditState>(id));
 }
@@ -27,12 +36,90 @@ impl Remote {
             discard(ctx, edit.widget);
         }
     }
+    fn backup_bar(&mut self, ui: &mut egui::Ui, edit: &mut Edit) {
+        let count = edit.saved(&self.accounts).len();
+        let external = edit.source_path().is_some();
+        let mut switch = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.strong(format!(
+                "{} · {count}",
+                tr!("Saved accounts", "Kayıtlı hesaplar")
+            ));
+            let now = ui.input(|i| i.time);
+            let label = if now < edit.copied_until {
+                tr!("Backup copied", "Yedek kopyalandı")
+            } else {
+                tr!("Copy backup", "Yedeği kopyala")
+            };
+            if primary(ui, label, count > 0, false) {
+                match edit.backup(&self.accounts) {
+                    Ok(text) => {
+                        ui.ctx().copy_text(text);
+                        edit.copied_until = now + 2.;
+                        ui.ctx()
+                            .request_repaint_after(std::time::Duration::from_secs(2));
+                    }
+                    Err(e) => self.message = e,
+                }
+            }
+            if external {
+                if ui.button(tr!("Back", "Geri")).clicked() {
+                    switch = Some(Edit::new(&self.accounts, false));
+                }
+            } else if ui
+                .add_enabled(
+                    !edit.dirty,
+                    egui::Button::new(tr!("Open account file…", "Hesap dosyası aç…")),
+                )
+                .clicked()
+                && let Some(path) = rfd::FileDialog::new()
+                    .add_filter("Notepad.", &["npvault"])
+                    .pick_file()
+            {
+                switch = Some(Edit::from_file(path));
+            }
+        });
+        if let Some(result) = switch {
+            match result {
+                Ok(next) => {
+                    discard(ui.ctx(), edit.widget);
+                    *edit = next;
+                    self.message.clear();
+                }
+                Err(e) => self.message = e,
+            }
+        }
+        let local = crate::remote::vault_path().ok();
+        if let Some(path) = edit.source_path().or(local.as_deref()) {
+            let mut path = crate::explorer_fs::display_path(path);
+            if edit.source_path().is_some() {
+                path = format!("{} · {path}", tr!("Read only", "Salt okunur"));
+            }
+            ui.add(egui::Label::new(egui::RichText::new(&path).small().weak()).truncate())
+                .on_hover_text(path);
+        }
+        if !edit.saved(&self.accounts).is_empty() {
+            let mut include = edit.include;
+            if ui
+                .add_enabled(
+                    !edit.dirty,
+                    egui::Checkbox::new(
+                        &mut include,
+                        tr!("Include saved passwords", "Kayıtlı parolaları dahil et"),
+                    ),
+                )
+                .changed()
+            {
+                let old = edit.widget;
+                match edit.set_include(&self.accounts, include) {
+                    Ok(()) => discard(ui.ctx(), old),
+                    Err(e) => self.message = e,
+                }
+            }
+        }
+    }
     pub(super) fn text_page(&mut self, ui: &mut egui::Ui, open: &[String], mut edit: Edit) {
         let mut keep = true;
-        ui.weak(tr!(
-            "Matching names update accounts. Other accounts are kept.",
-            "Aynı adlı hesaplar güncellenir. Diğer hesaplar korunur."
-        ));
         if let Some(changes) = &edit.preview {
             card(ui, |ui| {
                 ui.strong(format!(
@@ -76,42 +163,38 @@ impl Remote {
                 self.message.clear();
             }
         } else {
-            ui.horizontal_wrapped(|ui| {
-                ui.strong("TOML");
-                if ui.button(tr!("Copy", "Kopyala")).clicked() {
-                    ui.ctx().copy_text(edit.text.as_str().to_owned());
-                }
-                if ui.button(tr!("Paste", "Yapıştır")).clicked() {
-                    ui.memory_mut(|m| m.request_focus(edit.widget));
-                    ui.ctx()
-                        .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
-                }
-                if ui.button(tr!("Add example", "Örnek ekle")).clicked() {
-                    edit.text.push('\n');
-                    edit.text.push_str(EXAMPLE);
-                    edit.dirty = true;
-                }
-            });
-            if !self.accounts.is_empty() {
-                let mut include = edit.include;
-                if ui
-                    .add_enabled(
-                        !edit.dirty,
-                        egui::Checkbox::new(
-                            &mut include,
-                            tr!("Include saved passwords", "Kayıtlı parolaları dahil et"),
-                        ),
-                    )
-                    .changed()
-                {
-                    match Edit::new(&self.accounts, include) {
-                        Ok(next) => {
-                            discard(ui.ctx(), edit.widget);
-                            edit = next;
-                        }
-                        Err(e) => self.message = e,
+            self.backup_bar(ui, &mut edit);
+            let external = edit.source_path().is_some();
+            if !external {
+                ui.weak(tr!(
+                    "Matching names update accounts. Other accounts are kept.",
+                    "Aynı adlı hesaplar güncellenir. Diğer hesaplar korunur."
+                ));
+                ui.horizontal_wrapped(|ui| {
+                    ui.strong("TOML");
+                    if edit.dirty && ui.button(tr!("Copy", "Kopyala")).clicked() {
+                        ui.ctx().copy_text(edit.text.as_str().to_owned());
                     }
-                }
+                    if ui.button(tr!("Paste", "Yapıştır")).clicked() {
+                        ui.memory_mut(|m| m.request_focus(edit.widget));
+                        ui.ctx()
+                            .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                    }
+                    if ui.button(tr!("Add example", "Örnek ekle")).clicked() {
+                        edit.text.push('\n');
+                        edit.text.push_str(EXAMPLE);
+                        edit.dirty = true;
+                    }
+                    if ui
+                        .button("+ SSH")
+                        .on_hover_text(tr!("Add example", "Örnek ekle"))
+                        .clicked()
+                    {
+                        edit.text.push('\n');
+                        edit.text.push_str(SSH_EXAMPLE);
+                        edit.dirty = true;
+                    }
+                });
             }
             if edit.include || edit.dirty {
                 ui.colored_label(
@@ -127,14 +210,20 @@ impl Remote {
                 .id_salt(edit.widget)
                 .max_height(height)
                 .show(ui, |ui| {
+                    let mut readonly = edit.text.as_str();
+                    let buffer: &mut dyn egui::TextBuffer = if external {
+                        &mut readonly
+                    } else {
+                        &mut *edit.text
+                    };
                     if ui
                         .add(
-                            egui::TextEdit::multiline(&mut *edit.text)
+                            egui::TextEdit::multiline(buffer)
                                 .id(edit.widget)
                                 .font(egui::TextStyle::Monospace)
                                 .desired_width(f32::INFINITY)
                                 .desired_rows(14)
-                                .hint_text(EXAMPLE),
+                                .hint_text(tr!("No saved accounts", "Kayıtlı hesap yok")),
                         )
                         .changed()
                     {
@@ -143,12 +232,14 @@ impl Remote {
                     }
                 });
             actions(ui, |ui| {
-                if primary(
-                    ui,
-                    tr!("Preview changes", "Değişiklikleri önizle"),
-                    !edit.text.trim().is_empty(),
-                    false,
-                ) {
+                if !external
+                    && primary(
+                        ui,
+                        tr!("Preview changes", "Değişiklikleri önizle"),
+                        !edit.text.trim().is_empty(),
+                        false,
+                    )
+                {
                     match self.text_changes(&edit.text) {
                         Ok(rows) if rows.is_empty() => {
                             tr!("No changes", "Değişiklik yok").clone_into(&mut self.message);
@@ -171,5 +262,83 @@ impl Remote {
         } else {
             discard(ui.ctx(), edit.widget);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::remote::{Account, Protocol, Result};
+    use crate::test_harness::{Harness, SCREEN, find_text};
+
+    #[test]
+    fn backup_button_copies_all_saved_profiles_including_hidden() -> Result<()> {
+        let mut app = crate::RustdownApp::default();
+        for protocol in [Protocol::Ftp, Protocol::Ftps, Protocol::Sftp, Protocol::Ssh] {
+            let mut a = Account::new();
+            a.protocol = protocol;
+            a.name = format!("Deneme {}", protocol.label());
+            a.host = "test.example.org".into();
+            a.user = "demo".into();
+            a.visible = protocol != Protocol::Ftps;
+            a.secret = "test-login".into();
+            if protocol == Protocol::Ssh {
+                a.key = "private-file".into();
+                a.secret = "test-passphrase".into();
+            }
+            app.remote.accounts.push(a);
+        }
+        app.remote.open_text();
+        let draft = app.remote.text_edit.as_ref().ok_or("missing editor")?;
+        assert_eq!(draft.text.matches("[[accounts]]").count(), 4);
+        let harness = Harness::new();
+        let mut frame = |events| {
+            harness.ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(SCREEN),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| app.remote_dialogs(ctx),
+            )
+        };
+        let _ = frame(vec![]);
+        let _ = frame(vec![]);
+        let mut click = |label| -> Result<egui::FullOutput> {
+            let rect =
+                find_text(&frame(vec![]), label).ok_or_else(|| format!("missing {label}"))?;
+            let pos = rect.center();
+            let _ = frame(vec![egui::Event::PointerMoved(pos)]);
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                pressed,
+                button: egui::PointerButton::Primary,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let _ = frame(vec![button(true)]);
+            Ok(frame(vec![button(false)]))
+        };
+        for include in [false, true] {
+            if include {
+                let _ = click("Kayıtlı parolaları dahil et")?;
+            }
+            let output = click("Yedeği kopyala")?;
+            let copied = output
+                .platform_output
+                .commands
+                .iter()
+                .find_map(|cmd| match cmd {
+                    egui::OutputCommand::CopyText(text) => Some(text),
+                    _ => None,
+                })
+                .ok_or("clipboard output missing")?;
+            assert_eq!(copied.contains("test-login"), include);
+            assert!(!copied.contains("test-passphrase") && !copied.contains("private-file"));
+            let rows = Remote::default().text_changes(copied)?;
+            assert_eq!(rows.len(), 4);
+            assert!(!rows[1].visible);
+            assert!(rows[3].protocol == Protocol::Ssh);
+        }
+        Ok(())
     }
 }

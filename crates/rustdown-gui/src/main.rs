@@ -48,13 +48,16 @@ mod app_scroll;
 mod app_tests;
 mod cli;
 mod clipboard;
+mod code;
 mod commands;
 mod crash_report;
 mod diagnostics;
 mod dialog;
 mod disk;
 mod document;
+mod edit_history;
 mod edit_ops;
+mod editing;
 mod editor;
 mod encoding;
 mod explorer;
@@ -65,6 +68,7 @@ mod focus_mode;
 mod format;
 mod format_toolbar;
 mod goto_line;
+mod help;
 mod i18n;
 mod icons;
 mod large_file;
@@ -212,6 +216,7 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: app.window.apply(
             egui::ViewportBuilder::default()
+                .with_drag_and_drop(true)
                 .with_decorations(false)
                 .with_icon(egui::IconData::default()),
         ),
@@ -252,16 +257,24 @@ fn main() -> eframe::Result {
 }
 
 #[must_use]
+fn open_files_dialog() -> rfd::FileDialog {
+    // A single *.* filter also handles Explorer restoring a prior selection.
+    rfd::FileDialog::new().add_filter(tr!("All files", "Tüm dosyalar"), &["*"])
+}
+
 fn markdown_file_dialog() -> rfd::FileDialog {
     rfd::FileDialog::new()
+        .add_filter(tr!("All files", "Tüm dosyalar"), &["*"])
         .add_filter("Markdown", &["md", "markdown"])
         .add_filter(tr!("Text", "Metin"), &["txt"])
-        .add_filter(tr!("All files", "Tüm dosyalar"), &["*"])
 }
 
 /// Match registered text extensions and bare dotfiles such as .env.
 #[must_use]
 fn is_text_path(path: &Path) -> bool {
+    if code::known_code_file(path) {
+        return true;
+    }
     let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
         return false;
     };
@@ -285,7 +298,7 @@ fn is_markdown_path(path: &Path) -> bool {
 fn dropped_text_paths<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Vec<PathBuf> {
     paths
         .into_iter()
-        .filter(|path| is_markdown_path(path) || is_text_path(path))
+        .filter(|path| !path.as_os_str().is_empty())
         .map(Path::to_path_buf)
         .collect()
 }
@@ -351,7 +364,10 @@ struct RustdownApp {
     /// Explorer side panel on the left (Phase 2C fills it in).
     show_explorer: bool,
     rename_tab: Option<(tab::TabId, String)>,
+    code: code::Code,
+    desk: editing::Desk,
     shortcuts: shortcuts::Shortcuts,
+    help: help::Help,
     #[cfg(windows)]
     terminal: terminal::Terminal,
     show_about: bool,
@@ -464,7 +480,10 @@ impl Default for RustdownApp {
             show_format_toolbar: true,
             show_explorer: false,
             rename_tab: None,
+            code: code::Code::default(),
+            desk: editing::Desk::default(),
             shortcuts: shortcuts::Shortcuts::default(),
+            help: help::Help::default(),
             #[cfg(windows)]
             terminal: terminal::Terminal::default(),
             show_about: false,
@@ -475,7 +494,7 @@ impl Default for RustdownApp {
             allow_window_close: false,
             window_close_pending: false,
             last_viewport_title: String::new(),
-            explorer: explorer::ExplorerState::default(),
+            explorer: explorer::ExplorerState::initial(),
             remote: remote::Remote::default(),
             windows: windows_integration::WindowsState::default(),
             theme: ui_style::ThemeChoice::default(),
@@ -520,7 +539,7 @@ struct ClosePrompt {
     /// `true` when raised by a window close (then the window closes once the
     /// queue drains); `false` for closing a single tab.
     closing_window: bool,
-    /// The close-tab keyboard shortcut exits after closing the last document.
+    /// Preserve the caller's last-tab policy while the save prompt is open.
     exit_if_last: bool,
 }
 
@@ -688,6 +707,7 @@ impl eframe::App for RustdownApp {
         self.tick_auto_save(ctx);
         self.tick_session(ctx);
         self.tab_mut().refresh_stats_if_due(ctx);
+        self.code_tick(ctx);
         self.tick_spelling(ctx);
         self.poll_pdf_export(ctx);
         self.handle_keyboard_shortcuts(ctx);
@@ -713,8 +733,16 @@ impl eframe::App for RustdownApp {
         }
         #[cfg(windows)]
         self.show_terminal(ctx);
+        self.code_panels(ctx);
         self.show_content_panels(ctx);
 
+        #[cfg(windows)]
+        if self.remote.ssh.modal() {
+            self.ssh_dialogs(ctx);
+        } else {
+            self.remote_dialogs(ctx);
+        }
+        #[cfg(not(windows))]
         self.remote_dialogs(ctx);
         self.explorer_file_dialog(ctx);
         self.show_goto_dialog(ctx);
@@ -722,6 +750,10 @@ impl eframe::App for RustdownApp {
         self.show_disk_change_dialog(ctx);
         self.show_about_window(ctx);
         self.show_shortcuts(ctx);
+        self.show_help(ctx);
+        self.spell_options(ctx);
+        self.show_desk(ctx);
+        self.code_windows(ctx);
         self.show_reset_settings_prompt(ctx);
         self.show_image_paste_dialog(ctx);
         self.show_quick_open(ctx);

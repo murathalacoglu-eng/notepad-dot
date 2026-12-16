@@ -1,6 +1,7 @@
 //! One ordered set of byte ranges, one undo transaction per input event.
 //! The first selection uses egui's cursor; the rest share the same galley.
 use crate::{
+    edit_history::{History, Snapshot},
     edit_ops::{char_to_byte, paint_inactive_selection},
     line_ending::{self, EndOfLine},
 };
@@ -9,66 +10,19 @@ use eframe::egui::{
     text::{CCursor, CCursorRange},
 };
 use std::{
-    collections::VecDeque,
     ops::Range,
     sync::{Arc, Weak},
     time::Duration,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Multi {
-    history: History,
     ranges: Vec<Range<usize>>,
     cursors: Vec<CCursorRange>,
     source: Weak<String>,
+    additions: Vec<usize>,
     pub(crate) notice: Option<&'static str>,
-}
-
-// TextEdit owns text history. Keep only the companion selections here, keyed
-// by the text transition and the primary selection restored by TextEdit.
-#[derive(Default)]
-struct History {
-    entries: VecDeque<[Snapshot; 2]>,
-    position: usize,
-    pending: Option<(bool, egui::Id)>,
-}
-
-struct Snapshot {
-    revision: egui::Id,
-    primary: (usize, usize),
-    selections: Vec<(Range<usize>, bool)>,
-}
-
-impl History {
-    fn record(&mut self, before: Snapshot, after: Snapshot) {
-        self.entries.truncate(self.position);
-        self.entries.push_back([before, after]);
-        // Match egui's default undo limit. No document copies are retained.
-        if self.entries.len() > 100 {
-            self.entries.pop_front();
-        }
-        self.position = self.entries.len();
-    }
-
-    fn restored(&mut self, id: egui::Id, text: &str, cursor: CCursorRange) -> Option<&Snapshot> {
-        let (redo, from) = self.pending.take()?;
-        let index = if redo {
-            self.position
-        } else {
-            self.position.checked_sub(1)?
-        };
-        let pair = self.entries.get(index)?;
-        let target = &pair[usize::from(redo)];
-        if pair[usize::from(!redo)].revision != from
-            || target.revision != egui::Id::new((id, text))
-            || target.primary != (cursor.primary.index, cursor.secondary.index)
-        {
-            return None;
-        }
-        self.position = index + usize::from(redo);
-        Some(target)
-    }
 }
 
 fn bytes(text: &str, range: CCursorRange) -> Range<usize> {
@@ -120,6 +74,9 @@ const MAX_CURSORS: usize = 10_000;
 
 enum Input {
     Insert(String),
+    Paste(String),
+    Tab(bool),
+    Newline,
     Back,
     Delete,
     Copy,
@@ -190,22 +147,10 @@ impl Multi {
     }
 
     fn clear_selection(&mut self) {
+        self.additions.clear();
         self.ranges.clear();
         self.cursors.clear();
         self.source = Weak::new();
-    }
-
-    fn snapshot(&self, id: egui::Id, text: &str, first: CCursorRange) -> Snapshot {
-        Snapshot {
-            revision: egui::Id::new((id, text)),
-            primary: (first.primary.index, first.secondary.index),
-            selections: self
-                .ranges
-                .iter()
-                .zip(&self.cursors)
-                .map(|(r, c)| (r.clone(), c.primary.index < c.secondary.index))
-                .collect(),
-        }
     }
 
     fn set(
@@ -299,6 +244,77 @@ impl Multi {
         ctx.memory_mut(|m| m.request_focus(id));
     }
 
+    pub(crate) fn count(&self) -> usize {
+        self.ranges.len().max(1)
+    }
+    pub(crate) fn extra(
+        &mut self,
+        ctx: &egui::Context,
+        id: egui::Id,
+        text: &Arc<String>,
+        c: CCursorRange,
+        tool: crate::editing::Tool,
+    ) {
+        use crate::editing::Tool;
+        let mut ranges = if self.active() && self.source.ptr_eq(&Arc::downgrade(text)) {
+            self.ranges.clone()
+        } else {
+            vec![bytes(text, c)]
+        };
+        let count = ranges.len();
+        let mut additions = std::mem::take(&mut self.additions);
+        match tool {
+            Tool::MoreUp | Tool::MoreDown => {
+                let up = tool == Tool::MoreUp;
+                let at = if up {
+                    ranges[0].start
+                } else {
+                    ranges.last().map_or(0, |r| r.end)
+                };
+                let pos = advance(
+                    text,
+                    at,
+                    if up { Key::ArrowUp } else { Key::ArrowDown },
+                    false,
+                );
+                if at != pos && text[at.min(pos)..at.max(pos)].contains('\n') {
+                    ranges.push(pos..pos);
+                }
+            }
+            Tool::Less if ranges.len() > 1 => {
+                let last = additions.pop().unwrap_or(ranges.len() - 1);
+                ranges.remove(last.min(ranges.len() - 1));
+            }
+            Tool::Next => {
+                let candidates = selections(text, ranges[0].clone(), false);
+                let last = ranges.last().map_or(0, |r| r.end);
+                if ranges[0].is_empty() {
+                    ranges = candidates
+                        .into_iter()
+                        .find(|r| r.start <= last && last <= r.end)
+                        .into_iter()
+                        .collect();
+                } else if let Some(new) = candidates
+                    .iter()
+                    .filter(|r| r.start >= last)
+                    .chain(&candidates)
+                    .find(|r| ranges.binary_search_by_key(&r.start, |v| v.start).is_err())
+                {
+                    ranges.push(new.clone());
+                }
+            }
+            _ => return,
+        }
+        if ranges.len() > count {
+            let start = ranges[count].start;
+            additions.push(ranges[..count].partition_point(|r| r.start < start));
+        }
+        let expected = ranges.len();
+        self.set(ctx, id, text, ranges);
+        if self.ranges.len() == expected {
+            self.additions = additions;
+        }
+    }
     fn move_all(
         &mut self,
         ctx: &egui::Context,
@@ -329,6 +345,76 @@ impl Multi {
         self.set_directed(ctx, id, text, ranges);
     }
 
+    // Transform each touched row once. Remap both ends, including reversed
+    // selections and a selection ending at column zero on the following row.
+    fn indent_rows(
+        &self,
+        text: &str,
+        indent: crate::editing::Indent,
+        back: bool,
+    ) -> (String, Vec<(Range<usize>, bool)>) {
+        let mut out = String::with_capacity(text.len());
+        let mut offsets = Vec::with_capacity(self.ranges.len() * 2);
+        let mut index = 0;
+        let mut origin = 0;
+        for row in text.split_inclusive('\n') {
+            let end = origin + row.len();
+            while index < self.ranges.len() && self.ranges[index].end < origin {
+                index += 1;
+            }
+            let first = index
+                + usize::from(
+                    self.ranges
+                        .get(index)
+                        .is_some_and(|r| !r.is_empty() && r.end == origin),
+                );
+            let touched = self.ranges.get(first).is_some_and(|r| r.start < end);
+            let prefix = crate::editing::leading(row);
+            let remove = if touched && back {
+                indent.less(prefix)
+            } else {
+                0
+            };
+            let pad = if touched && !back {
+                indent.step(prefix)
+            } else {
+                String::new()
+            };
+            let at = prefix.len() - remove;
+            while let Some(r) = self.ranges.get(offsets.len() / 2) {
+                let old = if offsets.len() % 2 == 0 {
+                    r.start
+                } else {
+                    r.end
+                };
+                if old >= end {
+                    break;
+                }
+                let col = old - origin;
+                offsets.push(
+                    out.len()
+                        + if col < at {
+                            col
+                        } else {
+                            col - remove.min(col - at) + pad.len()
+                        },
+                );
+            }
+            out.push_str(&row[..at]);
+            out.push_str(&pad);
+            out.push_str(&row[prefix.len()..]);
+            origin = end;
+        }
+        offsets.resize(self.ranges.len() * 2, out.len());
+        let next = offsets
+            .chunks_exact(2)
+            .zip(&self.cursors)
+            .map(|(p, c)| (p[0]..p[1], c.primary.index < c.secondary.index))
+            .collect();
+        (out, next)
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn replace(
         &mut self,
         ctx: &egui::Context,
@@ -336,6 +422,8 @@ impl Multi {
         text: &mut Arc<String>,
         input: &Input,
         eol: EndOfLine,
+        history: &mut History,
+        indent: crate::editing::Indent,
     ) {
         if matches!(input, Input::Copy | Input::Cut) {
             let parts: Vec<_> = self
@@ -351,19 +439,57 @@ impl Multi {
                 return;
             }
         }
+        if let Input::Tab(back) = input
+            && (*back || self.ranges.iter().any(|r| !r.is_empty()))
+        {
+            let (out, next) = self.indent_rows(text, indent, *back);
+            if out != **text
+                && let Some(&first) = self.cursors.first()
+            {
+                let before = Snapshot::multiple(text, first, self);
+                *text = Arc::new(out);
+                self.set_directed(ctx, id, text, next);
+                let primary = egui::TextEdit::load_state(ctx, id)
+                    .and_then(|s| s.cursor.char_range())
+                    .unwrap_or_default();
+                history.record(before, Snapshot::multiple(text, primary, self), None);
+            }
+            return;
+        }
         let inserted = match input {
-            Input::Insert(s) => line_ending::normalize(s, eol),
+            Input::Insert(s) | Input::Paste(s) => line_ending::normalize(s, eol),
             _ => "".into(),
         };
-        if inserted.len().saturating_mul(self.ranges.len()) > 32 * 1024 * 1024 {
+        let parts: Vec<_> = if matches!(input, Input::Paste(_)) {
+            inserted
+                .split(eol.as_str())
+                .take(self.ranges.len() + 1)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let split = parts.len() == self.ranges.len();
+        if !split && inserted.len().saturating_mul(self.ranges.len()) > 32 * 1024 * 1024 {
             self.notice = Some(tr!("Paste too large", "Yapıştırılacak metin çok büyük"));
             return;
         }
         let mut out = String::with_capacity(text.len());
         let mut last = 0;
         let mut next = Vec::with_capacity(self.ranges.len());
-        for r in &self.ranges {
+        for (i, r) in self.ranges.iter().enumerate() {
             let mut range = r.clone();
+            let part = if matches!(input, Input::Tab(_) | Input::Newline) {
+                let prefix = text[..r.start].rsplit('\n').next().unwrap_or_default();
+                if matches!(input, Input::Newline) {
+                    format!("{}{}", eol.as_str(), crate::editing::leading(prefix))
+                } else {
+                    indent.step(prefix)
+                }
+            } else if split {
+                parts[i].to_owned()
+            } else {
+                inserted.to_string()
+            };
             if range.is_empty() {
                 if matches!(input, Input::Back) {
                     let before = &text[..range.start];
@@ -384,7 +510,7 @@ impl Multi {
             if range.start > last {
                 out.push_str(&text[last..range.start]);
             }
-            out.push_str(&inserted);
+            out.push_str(&part);
             next.push(out.len()..out.len());
             last = last.max(range.end);
         }
@@ -392,24 +518,13 @@ impl Multi {
         let Some(&first) = self.cursors.first() else {
             return;
         };
-        let state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
-        let mut undo = state.undoer();
-        let before = self.snapshot(id, text, first);
-        undo.add_undo(&(first, text.as_str().to_owned()));
+        let before = Snapshot::multiple(text, first, self);
         *text = Arc::new(out);
         self.set(ctx, id, text, next);
-        let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
-        let primary = state.cursor.char_range().unwrap_or_default();
-        let after = self.snapshot(id, text, primary);
-        if before.revision != after.revision || before.primary != after.primary {
-            self.history.record(before, after);
-        }
-        let current = (primary, text.as_str().to_owned());
-        // A new edit after undo must also invalidate TextEdit's redo branch.
-        undo.feed_state(ctx.input(|i| i.time), &current);
-        undo.add_undo(&current);
-        state.set_undoer(undo);
-        state.store(ctx, id);
+        let primary = egui::TextEdit::load_state(ctx, id)
+            .and_then(|s| s.cursor.char_range())
+            .unwrap_or_default();
+        history.record(before, Snapshot::multiple(text, primary, self), None);
     }
 
     pub(crate) fn input(
@@ -418,28 +533,9 @@ impl Multi {
         id: egui::Id,
         text: &mut Arc<String>,
         eol: EndOfLine,
+        history: &mut History,
+        indent: crate::editing::Indent,
     ) -> bool {
-        self.history.pending = None;
-        if !self.history.entries.is_empty() && ctx.memory(|m| m.has_focus(id)) {
-            let direction = ctx.input(|i| {
-                i.events.iter().find_map(|event| match event {
-                    Event::Key {
-                        key: key @ (Key::Z | Key::Y),
-                        pressed: true,
-                        modifiers,
-                        ..
-                    } if modifiers.command && !modifiers.alt => {
-                        Some(*key == Key::Y || modifiers.shift)
-                    }
-                    _ => None,
-                })
-            });
-            if let Some(redo) = direction {
-                self.history.pending = Some((redo, egui::Id::new((id, text.as_str()))));
-                // Let TextEdit apply its own undo/redo, then restore in paint.
-                return false;
-            }
-        }
         if !self.active() {
             return false;
         }
@@ -462,7 +558,8 @@ impl Multi {
         ctx.input_mut(|i| {
             i.events.retain(|event| {
                 let action = match event {
-                    Event::Text(s) | Event::Paste(s) if !s.is_empty() => Input::Insert(s.clone()),
+                    Event::Text(s) if !s.is_empty() => Input::Insert(s.clone()),
+                    Event::Paste(s) if !s.is_empty() => Input::Paste(s.clone()),
                     Event::Copy => Input::Copy,
                     Event::Cut => Input::Cut,
                     Event::Key {
@@ -473,8 +570,8 @@ impl Multi {
                     } => match key {
                         Key::Backspace => Input::Back,
                         Key::Delete => Input::Delete,
-                        Key::Enter => Input::Insert(eol.as_str().to_owned()),
-                        Key::Tab => Input::Insert("\t".to_owned()),
+                        Key::Enter => Input::Newline,
+                        Key::Tab => Input::Tab(modifiers.shift),
                         Key::Escape => Input::Exit,
                         Key::ArrowUp
                         | Key::ArrowDown
@@ -507,7 +604,7 @@ impl Multi {
             if let Input::Move(key, mods) = event {
                 self.move_all(ctx, id, text, key, mods);
             } else {
-                self.replace(ctx, id, text, &event, eol);
+                self.replace(ctx, id, text, &event, eol, history, indent);
             }
         }
         !initial.ptr_eq(&Arc::downgrade(text))
@@ -521,21 +618,6 @@ impl Multi {
         before: Option<CCursorRange>,
     ) {
         let ctx = ui.ctx();
-        if self.history.pending.is_some() && edit.response.changed() {
-            self.clear_selection();
-            if let Some(primary) = edit.state.cursor.char_range()
-                && let Some(snapshot) = self.history.restored(edit.response.id, text, primary)
-                && !snapshot.selections.is_empty()
-            {
-                let selections = snapshot.selections.clone();
-                if selections
-                    .iter()
-                    .all(|(r, _)| text.get(r.clone()).is_some())
-                {
-                    self.set_directed(ctx, edit.response.id, text, selections);
-                }
-            }
-        }
         if edit.response.is_pointer_button_down_on()
             && ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary))
         {
@@ -564,6 +646,31 @@ impl Multi {
             } else {
                 self.clear_selection();
             }
+        }
+        if ui.input(|i| i.modifiers.alt && i.modifiers.shift && i.pointer.primary_down())
+            && edit.response.dragged()
+            && let Some((a, b)) =
+                ui.input(|i| i.pointer.press_origin().zip(i.pointer.interact_pos()))
+        {
+            let point = |p: egui::Pos2| edit.galley.cursor_from_pos(p - edit.galley_pos).index;
+            let (y1, x1) = crate::edit_ops::line_col(text, point(a));
+            let (y2, x2) = crate::edit_ops::line_col(text, point(b));
+            let mut offset = 0;
+            let mut spans = Vec::new();
+            for (i, line) in text.split_inclusive('\n').enumerate().take(y1.max(y2)) {
+                if i + 1 >= y1.min(y2) {
+                    let row = line.trim_end_matches(['\r', '\n']);
+                    spans.push(
+                        offset + char_to_byte(row, x1.min(x2) - 1)
+                            ..offset + char_to_byte(row, x1.max(x2) - 1),
+                    );
+                    if spans.len() > MAX_CURSORS {
+                        break;
+                    }
+                }
+                offset += line.len();
+            }
+            self.set(ctx, edit.response.id, text, spans);
         }
         if !self.active() {
             return;

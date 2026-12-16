@@ -27,6 +27,9 @@ jobs:
           toolchain: "1.94.1"
           components: rustfmt, clippy
 
+      - name: Install static OpenSSL for SSH and SFTP
+        run: vcpkg install openssl:x64-windows-static-md
+
       - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
           # Separate cache for the quick `ci` profile's target/ci output.
@@ -74,7 +77,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: cargo test --workspace --locked
 
-      - name: Check FTP and SFTP transfers and reject untrusted TLS on loopback
+      - name: Check SSH sessions, key exchange and FTP, FTPS and SFTP transfers on loopback
         if: ${{ !cancelled() }}
         run: |
           python -m pip install asyncssh pyftpdlib pyopenssl

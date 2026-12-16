@@ -194,6 +194,8 @@ impl RustdownApp {
                             width,
                             active,
                             active && scroll_to_active,
+                            #[cfg(windows)]
+                            self.remote.ssh_target(tab),
                             cmds,
                         ));
                     }
@@ -241,6 +243,7 @@ fn tab_button(
     width: f32,
     active: bool,
     scroll_into_view: bool,
+    #[cfg(windows)] ssh: Option<(&str, &str)>,
     cmds: &mut Vec<AppCommand>,
 ) -> TabVisual {
     // Notepad's Caption size (the Small text style).
@@ -275,6 +278,16 @@ fn tab_button(
     let response = response.on_hover_text(tab.doc.path_label());
     crate::menu::context_menu(&response, |ui| {
         crate::menu::hide_lead_column(ui);
+        #[cfg(windows)]
+        if let Some((id, path)) = ssh
+            && crate::menu::plain_row(
+                ui,
+                tr!("Open SSH terminal", "SSH terminali aç"),
+                crate::menu::Mark::None,
+            )
+        {
+            cmds.push(AppCommand::SshFolder(id.into(), path.into()));
+        }
         let path = tab.doc.path.as_deref().filter(|path| path.is_file());
         if let Some(command) = crate::explorer_ui::reveal_item(ui, path) {
             cmds.push(AppCommand::Explorer(command));

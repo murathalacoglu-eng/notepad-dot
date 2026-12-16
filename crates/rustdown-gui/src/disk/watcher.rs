@@ -56,6 +56,8 @@ impl Tab {
         if let Some(eol) = EndOfLine::detect(text.as_str()) {
             self.doc.line_ending = eol;
         }
+        self.history = crate::edit_history::History::default();
+        self.multi = crate::multi::Multi::default();
         self.doc.text = text.clone();
         self.doc.base_text = text;
         self.doc.disk_rev = Some(disk_rev);

@@ -1,0 +1,61 @@
+# Notepad. · Kod editörü kılavuzu
+
+[Örnek dosyalar](kod-ornekleri/) · [Yazım denemesi](Yazim.txt) · [Düzenleme araçları](editor-kilavuzu.md)
+
+## İlk beş dakika
+
+1. **Ctrl+O** ile `index.php` ve `fiyatlar.js` dosyalarını birlikte aç. Açma penceresi tüm dosyalarla başlar. PHP dosyasındaki HTML, CSS ve JavaScript parçalarının renklerini incele.
+2. PHP dosyasında `$tutar` adına bir kez tıkla. Dolar işaretiyle birlikte seçilir. Aynı ada tekrar tıklayınca imleç o noktaya yerleşir. `toplam` çağrısına Ctrl ile tıkla veya F12 kullan. Alt+Sol ile önceki konuma dön.
+3. Üstteki **ƒ** düğmesiyle sembolleri aç. **Ctrl+P** kutusuna `@toplam` yaz. Açık proje klasöründe tanım aramak için `#toplam` kullan. Proje araması yerel klasörü tarar.
+4. `hata.py` dosyasında bir kapanış parantezi bilerek eksik bırakıldı. Alttaki sorun sayısına tıkla. F8 ile hataya git. `oran` sonrasına `)` ekle ve çizginin kalktığını kontrol et. Ctrl+. yalnızca düzenleyicinin veya dil sunucusunun önerebildiği düzeltmeleri sunar.
+5. Python dosyasında boş satıra `de` yaz. İlk öneri olan `def` şablonunu Tab ile kabul et. İsim ve parametre alanları arasında Tab ve Shift+Tab ile dolaş. Öneri listesi kapalıyken Tab girinti uygular.
+6. `etiketler.html` dosyasında `section` adına tıkla, F2’ye bas, `article` yaz. Önizlemede iki etiketi kontrol et ve uygula. `renkler.css` içinde renk altındaki şeride tıkla veya komut paletinden **Renk seç** komutunu çalıştır.
+7. Birkaç satır seçip üstteki **</>** menüsünden **Kod taslağı** komutunu çalıştır. Yeni sekmede değişiklik yapıp **Taslağı uygula** düğmesine tıkla. Önizlemeyi kabul edince asıl belge güncellenir. Bu sırada asıl belge değiştiyse uygulama engellenir.
+
+## Günlük kullanım
+
+| Kısayol veya denetim | İşlev |
+| --- | --- |
+| Ctrl+Shift+P | Komut paleti. Yeni komutlar Klavye kısayolları penceresinden atanabilir. |
+| Ctrl+Boşluk | Önerileri aç. Oklarla seç, Tab veya Enter ile uygula, Esc ile kapat. |
+| F12 veya Ctrl+tıklama | Yerel tanıma git. Belirsizlik varsa proje sembollerini ara. |
+| F2 | Kod odağında sembolü, dosya ağacında dosyayı yeniden adlandır. |
+| Ctrl+. | Uygun öneri varsa hızlı düzeltmeyi önizle. |
+| F8 / Shift+F8 | Sonraki / önceki soruna geç. |
+| Ctrl+F2 / Ctrl+Shift+L | Tüm metin eşleşmelerini birlikte düzenle. Kapsam ayrımı yapmaz. |
+| Ctrl+Alt+B | Bulunulan bloğu katla veya aç. |
+| ± | Kaydedilmiş sürümle farkları göster. Kenar çizgisinden tek bir değişikliği geri al. |
+| Alt çubuktaki dil adı | Bu sekmenin dilini seç, uzantı için hatırla veya otomatik algılamaya dön. |
+
+Alt çubuktaki dil menüsünde **Normal tıklama** seçeneği tek tıkla kelime seçimini kapatır. Aynı menüden otomatik önerileri, satır numaralarını ve üst konum çubuğunu yönetebilirsin.
+
+## Dil destek tablosu
+
+56 profilin ikisi metin ve Markdown içindir. Aşağıdaki 54 kod ve yapılandırma profilinde renkler, yerel sözcük önerileri ve genel editör araçları yerleşiktir. Sembol bulma kuralları dile göre değişir. Bir isim eşleşmesi, iki değişkenin aynı kapsama ait olduğunu kanıtlamaz.
+
+| Dil veya profil | Yerleşik sözdizimi denetimi | Ek özellikler |
+| --- | --- | --- |
+| PHP | Tree-sitter | Dolar işaretli adlar, fonksiyonlar, şablonlar ve karma HTML görünümü |
+| JavaScript ve JSX, TypeScript, TSX | Tree-sitter | Fonksiyonlar, sınıflar ve kod şablonları |
+| Python | Tree-sitter | Tanımlar, sınıflar, girintili şablonlar |
+| SQL | Tree-sitter, genel SQL | MySQL, PostgreSQL, SQLite ve T-SQL seçimi öneri sözlüğünü değiştirir. Veritabanı bağlantısı kurulmaz. |
+| HTML ve XML | Tree-sitter | Etiket kapatma, F2 ile eşlenmiş basit etiket adını değiştirme. XML biçimlendirme yerleşiktir. |
+| CSS | Tree-sitter | Renk şeritleri, HEX, RGB ve HSL seçici |
+| JSON | Tree-sitter | Girintileme ve sıkıştırma |
+| Vue, Svelte, Less, SCSS, JSONC | Temel renklendirme | Vue ve Svelte içindeki tanınan script ve style parçalarında ek denetim |
+| C, C++, C#, Java, Kotlin, Rust, Go, Ruby, Swift, Dart, Lua, R, Perl, Scala, Clojure, Elixir, Haskell, Julia, Visual Basic, Pascal, Groovy, Zig | Temel renklendirme | Yaygın tanım kalıpları ve sözcük önerileri |
+| Bash, PowerShell, Batch, YAML, TOML, INI, dotenv, Registry, Dockerfile, Makefile, Nginx, Apache, GraphQL, Diff, CMake, LaTeX, Kubernetes | Temel renklendirme | Genel metin araçları ve dile göre sözcük önerileri |
+
+Karma PHP belgelerinde HTML ve gömülü script/style sınırları yaklaşık algılanır. İç içe şablonlarda ve dile özgü bazı SQL ifadelerinde yanlış renkler veya uyarılar görülebilir. Kod içindeki SQL metnini seçip **SQL önizlemesi** komutunu kullanabilirsin. Önizleme ilk 2.000 karakteri gösterir.
+
+## Dil sunucusu ve çalıştırma
+
+- **</> → Dil sunucusu** ile güvendiğin, stdio destekli bir Windows EXE’si seç. Gerekiyorsa önce bağımsız değişkenleri yaz. Örneğin sunucu istiyorsa `--stdio` kullanılabilir. Bu sürüm basit, boşlukla ayrılmış bağımsız değişkenleri destekler.
+- Sunucu, kullanıcı yetkilerinle ayrı işlem olarak çalışır ve dosyaları okuyabilir. Notepad. sunucu kurmaz. Etkin sekme veya dil değişince oturum biter. Uzak dosyalarda ve .env dosyalarında sunucu devre dışıdır.
+- Tür ve kapsam bilgisine dayalı tamamlama, tanıma gitme, hızlı düzeltme, yeniden adlandırma ve diğer dillerin biçimlendirmesi sunucunun sağladığı işlevlere bağlıdır. Sunucu olmadan F2, eşlenmiş HTML/XML etiketleri dışında seçili adı değiştirir.
+- Çok dosyalı LSP işlemlerinde yalnızca desteklenen metin değişiklikleri önizlenir. Diğer dosyalar yerelde açık ve temiz olmalıdır. Dosya oluşturma, taşıma, silme ve sunucudan gelen çalıştırma komutları uygulanmaz. Değişiklikler sekmelere uygulanır. Kaydetme ve geri alma belge bazındadır.
+- **Çalıştırma profili** ekranında çalışma klasörünü ve komutu kontrol et. Örneğin Python kuruluysa örnek klasöründe `python hesap.py` kullanılabilir. **Kaydet** komutu saklar, **Çalıştır** ayrı CMD oturumuna gönderir. **Durdur** o oturumu kapatır. Özel anahtar veya parola içeren komutları profile kaydetme.
+
+## Boyut ve hız sınırları
+
+1 MiB üzerindeki belgelerde, 65.536 bayttan uzun satırlarda veya 100.000 satır aşıldığında yerleşik kod analizi kısıtlanır. İlk 65.536 renk aralığı işlenir. 8 MiB ve üzerindeki dosyalar mevcut parçalı büyük dosya düzenleyicisinde açılır. Proje sembol araması .gitignore kurallarını dikkate alır ve klasör başına en fazla 20.000 giriş, toplam 64 MiB içerik ve 12.000 sembol tarar. Bu sınırlar arayüzün yanıt vermesini korumak içindir.

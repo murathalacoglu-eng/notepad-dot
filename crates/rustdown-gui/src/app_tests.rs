@@ -252,6 +252,62 @@ fn document_stats_and_path_helpers() {
 }
 
 #[test]
+fn internal_file_drag_opens_the_document_on_release() -> std::io::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let file = temp.path().join("deneme.txt");
+    std::fs::write(&file, "örnek metin")?;
+    let ctx = warm_ctx();
+    let mut app = RustdownApp::default();
+    let pos = egui::pos2(180.0, 150.0);
+    for pressed in [true, false] {
+        let mut raw = crate::diagnostics::diagnostics_raw_input();
+        raw.events = vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ];
+        let _ = ctx.run(raw, |ctx| {
+            if pressed {
+                egui::DragAndDrop::set_payload(ctx, file.clone());
+            }
+            app.show_content_panels(ctx);
+        });
+    }
+    assert_eq!(app.tab().doc.text.as_str(), "örnek metin");
+    Ok(())
+}
+
+#[test]
+fn dropped_paths_open_unknown_text_extensions_folders_and_existing_tabs() -> std::io::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    let a = dir.join("README");
+    let b = dir.join("Türkçe.datax");
+    assert!(std::fs::write(&a, "bir").is_ok() && std::fs::write(&b, "iki").is_ok());
+    let ctx = warm_ctx();
+    let mut app = RustdownApp::default();
+    let input = egui::RawInput {
+        dropped_files: [dir.to_owned(), a.clone(), b, a]
+            .into_iter()
+            .map(|path| egui::DroppedFile {
+                path: Some(path),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let _ = ctx.run(input, |ctx| app.handle_keyboard_shortcuts(ctx));
+    assert!(app.show_explorer);
+    assert_eq!(app.tab().doc.text.as_str(), "bir");
+    assert_eq!(app.tabs.iter().filter(|t| t.doc.path.is_some()).count(), 2);
+    Ok(())
+}
+
+#[test]
 fn search_and_replace_helpers_handle_empty_and_replacement_cases() {
     assert_eq!(find_match_count("abc abc", ""), 0);
     let (text, replaced) = replace_all_occurrences("alpha beta alpha", "alpha", "zeta");
@@ -329,6 +385,7 @@ fn edit_seq_dirty_flags_stats_and_replace_all() {
     let seq = tab.doc.edit_seq;
     tab.bump_edit_seq();
     assert_eq!(tab.doc.edit_seq, seq + 1);
+    tab.doc.text = Arc::new("x".into());
     tab.note_text_changed(true);
     assert!(tab.doc.dirty && tab.doc.stats_dirty && tab.doc.preview_dirty);
     assert!(tab.doc.last_edit_at.is_some());
@@ -1924,6 +1981,48 @@ fn keyboard_shortcuts_drive_tabs_and_are_consumed() {
     assert!(app.close_prompt.is_some());
     press(&mut app, egui::Key::N, cmd);
     assert_eq!(app.tabs.len(), 3);
+}
+
+#[test]
+fn ctrl_w_keeps_remote_panels_open_even_after_discard() {
+    let ctx = warm_ctx();
+    for setting in [false, true] {
+        for ssh in [false, true] {
+            let mut app = app_with_tabs(vec![Tab::default(), Tab::default()]);
+            app.close_window_with_last_tab = setting;
+            app.show_explorer = true;
+            if ssh {
+                #[cfg(windows)]
+                {
+                    app.explorer.page = crate::explorer::SidebarPage::Ssh;
+                }
+                #[cfg(not(windows))]
+                continue;
+            } else {
+                app.remote.open_panel("test".into());
+            }
+            let close = |app: &mut RustdownApp| {
+                let _ = ctx.run(key_event(egui::Key::W, egui::Modifiers::COMMAND), |ctx| {
+                    app.handle_keyboard_shortcuts(ctx);
+                });
+            };
+            close(&mut app);
+            assert_eq!(app.tabs.len(), 1);
+            app.tab_mut().doc.dirty = true;
+            let before = app.tab().id;
+            close(&mut app);
+            assert!(app.close_prompt.is_some());
+            app.resolve_close_prompt(CloseChoice::Cancel);
+            assert_eq!(app.tab().id, before);
+            close(&mut app);
+            app.resolve_close_prompt(CloseChoice::DontSave);
+            assert_ne!(app.tab().id, before);
+            close(&mut app);
+            assert_eq!(app.tabs.len(), 1);
+            assert!(!app.window_close_pending);
+            assert!(app.show_explorer && (ssh || app.remote.panel_open()));
+        }
+    }
 }
 
 #[test]

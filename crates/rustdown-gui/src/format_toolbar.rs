@@ -42,7 +42,10 @@ pub(crate) fn format_shortcuts() -> Vec<(KeyboardShortcut, AppCommand)> {
         (key(CMD_SHIFT, Key::D), format(MdCommand::Strikethrough)),
         (key(CMD, Key::E), format(MdCommand::InlineCode)),
         (key(CMD, Key::K), format(MdCommand::Link)),
-        (key(CMD_SHIFT, Key::P), format(MdCommand::Paragraph)),
+        (
+            key(CMD.plus(Modifiers::ALT), Key::P),
+            format(MdCommand::Paragraph),
+        ),
         (key(CMD_SHIFT, Key::U), format(MdCommand::BulletList)),
         (key(CMD_SHIFT, Key::O), format(MdCommand::NumberedList)),
         (
@@ -158,8 +161,8 @@ fn preview_hint() -> &'static str {
 pub(crate) fn controls_width(window_width: f32) -> f32 {
     let buttons = INLINE_COMMANDS.len() as f32;
     let gaps = buttons + 2.0;
-    let fixed = 2.0f32.mul_add(ICON_DROPDOWN_WIDTH, heading_width(window_width));
-    buttons.mul_add(BUTTON_SIZE.x, gaps.mul_add(CONTROL_GAP, fixed))
+    let fixed = 2.0f32.mul_add(icon_width(window_width), heading_width(window_width));
+    buttons.mul_add(button_width(window_width), gaps.mul_add(CONTROL_GAP, fixed))
 }
 
 /// Id of the toolbar button for `cmd`.
@@ -201,11 +204,13 @@ impl RustdownApp {
             CCursor::new(edit.selection.end),
         );
         if !edit.is_noop() {
-            let mut undoer = state.undoer();
-            undoer.add_undo(&(before, tab.doc.text.as_str().to_owned()));
+            let old = crate::edit_history::Snapshot::new(&tab.doc.text, before);
             edit.apply_to(Arc::make_mut(&mut tab.doc.text));
-            undoer.add_undo(&(after, tab.doc.text.as_str().to_owned()));
-            state.set_undoer(undoer);
+            tab.history.record(
+                old,
+                crate::edit_history::Snapshot::new(&tab.doc.text, after),
+                None,
+            );
             tab.bump_edit_seq();
             tab.note_text_changed(false);
         }
@@ -328,8 +333,18 @@ fn dropdown_button(
     response
 }
 
+const fn button_width(width: f32) -> f32 {
+    if width < 700. { 25. } else { BUTTON_SIZE.x }
+}
+const fn icon_width(width: f32) -> f32 {
+    if width < 700. {
+        46.
+    } else {
+        ICON_DROPDOWN_WIDTH
+    }
+}
 const fn heading_width(window_width: f32) -> f32 {
-    if window_width < 700.0 {
+    if window_width < 800.0 {
         44.0
     } else {
         HEADING_DROPDOWN_WIDTH
@@ -403,9 +418,15 @@ fn icon_dropdown(
         );
         icon(painter, icon_rect, color);
     };
-    let response = dropdown_button(ui, id, ICON_DROPDOWN_WIDTH, label, face)
-        .on_hover_text(label)
-        .on_disabled_hover_text(format!("{label}. {}", preview_hint()));
+    let response = dropdown_button(
+        ui,
+        id,
+        icon_width(ui.ctx().viewport_rect().width()),
+        label,
+        face,
+    )
+    .on_hover_text(label)
+    .on_disabled_hover_text(format!("{label}. {}", preview_hint()));
     menu::popup_menu(&response).show(|ui| {
         menu::slide_in(ui);
         for &cmd in items {
@@ -433,7 +454,10 @@ fn paint_chevron(painter: &Painter, center: egui::Pos2, color: Color32) {
 /// A small flat toolbar button with a painted icon.
 fn tool_button(ui: &mut egui::Ui, cmd: MdCommand) -> egui::Response {
     let enabled = ui.is_enabled();
-    let (_, rect) = ui.allocate_space(BUTTON_SIZE);
+    let (_, rect) = ui.allocate_space(vec2(
+        button_width(ui.ctx().viewport_rect().width()),
+        BUTTON_SIZE.y,
+    ));
     let response = ui.interact(rect, tool_button_id(cmd), egui::Sense::click());
     menu::register_bar_button(&response);
     response.widget_info(|| {

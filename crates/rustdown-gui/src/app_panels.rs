@@ -16,6 +16,15 @@ use crate::{
 };
 use eframe::egui::text::{CCursor, CCursorRange};
 
+#[derive(Clone)]
+struct DropLayout {
+    id: egui::Id,
+    seq: u64,
+    rect: egui::Rect,
+    origin: egui::Pos2,
+    galley: std::sync::Weak<egui::Galley>,
+}
+
 /// Whether `reveal` already shows the marks of all of `lines`.
 const fn reveal_covers(reveal: live_format::Reveal, lines: live_format::Reveal) -> bool {
     match (reveal, lines) {
@@ -74,23 +83,24 @@ impl RustdownApp {
         }
         self.shortcuts.sync(ctx);
         let dialog_open = self.dialog_open();
+        if !dialog_open && ctx.input(|i| !i.raw.dropped_files.is_empty()) {
+            if !self.remote.dropped(ctx) {
+                let paths = ctx.input(|i| {
+                    dropped_text_paths(i.raw.dropped_files.iter().filter_map(|f| f.path.as_deref()))
+                });
+                if !self.insert_dropped_paths(ctx, &paths, true) {
+                    for path in paths {
+                        self.execute(AppCommand::OpenPath(path), ctx);
+                    }
+                }
+            }
+            return;
+        }
         #[cfg(windows)]
         if !dialog_open && self.terminal_keys(ctx) {
             return;
         }
 
-        let upload = !dialog_open && self.remote.dropped(ctx);
-        let dropped = ctx.input(|i| {
-            if upload {
-                return Vec::new();
-            }
-            dropped_text_paths(
-                i.raw
-                    .dropped_files
-                    .iter()
-                    .filter_map(|file| file.path.as_deref()),
-            )
-        });
         // Leave plain file keys for the focused row or text input. Global
         // editor commands must not delete text behind a dialog or a sidebar.
         let file_key = ctx.input(|i| {
@@ -101,6 +111,9 @@ impl RustdownApp {
             || (file_key
                 && ctx.memory(|m| m.focused().is_some_and(|id| id != self.tab().editor_id())))
         {
+            return;
+        }
+        if self.code_keys(ctx) {
             return;
         }
         let shortcut_cmds = Self::consume_shortcuts(ctx);
@@ -119,8 +132,7 @@ impl RustdownApp {
         let (zoom_delta, escape) =
             ctx.input(|i| (i.zoom_delta(), i.key_pressed(egui::Key::Escape)));
 
-        let mut cmds: Vec<AppCommand> = dropped.into_iter().map(AppCommand::OpenPath).collect();
-        cmds.extend(shortcut_cmds);
+        let mut cmds = shortcut_cmds;
         #[cfg(windows)]
         if self.take_bold_key(ctx) {
             cmds.push(AppCommand::Format(crate::md_commands::MdCommand::Bold));
@@ -136,6 +148,11 @@ impl RustdownApp {
         for cmd in cmds {
             if cmd == AppCommand::CloseActiveTab {
                 self.close_tab_shortcut();
+                continue;
+            }
+            if matches!(cmd, AppCommand::Tool(_))
+                && ctx.memory(|m| m.focused().is_some_and(|id| id != self.tab().editor_id()))
+            {
                 continue;
             }
             if cmd == AppCommand::Duplicate
@@ -176,6 +193,13 @@ impl RustdownApp {
                     find = Some(AppCommand::FindNext);
                 }
 
+                if ui
+                    .button("⋯")
+                    .on_hover_text(crate::editing::Tool::Advanced.label())
+                    .clicked()
+                {
+                    find = Some(AppCommand::Tool(crate::editing::Tool::Advanced));
+                }
                 let matches = self.active_match_count();
                 ui.label(tr_format!(
                     [matches],
@@ -286,6 +310,89 @@ impl RustdownApp {
         egui::emath::easing::cubic_out(t.max(0.0)).mul_add(1.0 - SWITCH_FADE_FROM, SWITCH_FADE_FROM)
     }
 
+    pub(crate) fn open_drop(&mut self, path: std::path::PathBuf) {
+        if path.is_dir() {
+            self.open_folder(&path);
+        } else {
+            self.open_from_explorer(path);
+            self.focus_editor = true;
+        }
+    }
+
+    fn insert_dropped_paths(
+        &mut self,
+        ctx: &egui::Context,
+        paths: &[std::path::PathBuf],
+        local: bool,
+    ) -> bool {
+        if paths.is_empty()
+            || !self.coding()
+            || !self.mode.uses_editor()
+            || self.remote.writing(self.tab().id)
+        {
+            return false;
+        }
+        let id = self.tab().editor_id();
+        let Some(pos) = self.remote.drag_pos.or_else(|| ctx.pointer_latest_pos()) else {
+            return false;
+        };
+        let Some(target) = ctx.data(|d| d.get_temp::<DropLayout>(egui::Id::new("code_drop")))
+        else {
+            return false;
+        };
+        if target.id != id || !target.rect.contains(pos) || target.seq != self.tab().doc.edit_seq {
+            return false;
+        }
+        let Some(galley) = target.galley.upgrade() else {
+            return false;
+        };
+        if local && paths.iter().any(|path| path.is_dir()) {
+            return false;
+        }
+        let text = paths
+            .iter()
+            .map(|path| {
+                if local {
+                    crate::explorer_fs::display_path(
+                        &std::path::absolute(path).unwrap_or_else(|_| path.clone()),
+                    )
+                } else {
+                    path.to_string_lossy().into_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(self.tab().doc.line_ending.as_str());
+        let at = edit_ops::char_to_byte(
+            &self.tab().doc.text,
+            galley.cursor_from_pos(pos - target.origin).index,
+        );
+        let end = at + text.len();
+        self.tab_mut().multi = crate::multi::Multi::default();
+        self.replace_text_undoable(ctx, at..at, &text, end..end);
+        self.focus_editor = true;
+        true
+    }
+
+    // Internal drags carry egui payloads instead of native dropped files.
+    fn drop_on_document(&mut self, response: &egui::Response) {
+        if self.dialog_open() || self.editing_section() || self.rename_tab.is_some() {
+            return;
+        }
+        if egui::DragAndDrop::has_payload_of_type::<std::path::PathBuf>(&response.ctx)
+            && let Some(path) = response.dnd_release_payload::<std::path::PathBuf>()
+        {
+            if !self.insert_dropped_paths(&response.ctx, std::slice::from_ref(path.as_ref()), true)
+            {
+                self.open_drop((*path).clone());
+            }
+        } else if egui::DragAndDrop::has_payload_of_type::<(String, String)>(&response.ctx)
+            && let Some(remote) = response.dnd_release_payload::<(String, String)>()
+            && !self.insert_dropped_paths(&response.ctx, &[remote.1.clone().into()], false)
+        {
+            self.open_remote(&remote.0, remote.1.clone());
+        }
+    }
+
     /// The central panel's view for `mode`.
     fn show_document(&mut self, ui: &mut egui::Ui, mode: Mode) {
         match mode {
@@ -303,7 +410,7 @@ impl RustdownApp {
         let writing = self.remote.writing(self.tab().id);
         let tab = self.tab_mut();
         if let (Some(reader), Some(path)) = (&mut tab.reader, tab.doc.path.as_deref()) {
-            egui::CentralPanel::default()
+            let panel = egui::CentralPanel::default()
                 .frame(panel_frame)
                 .show(ctx, |ui| {
                     if writing {
@@ -315,6 +422,7 @@ impl RustdownApp {
                 tab.doc.dirty = true;
                 self.remote_save(self.active);
             }
+            self.drop_on_document(&panel.response);
             return;
         }
         let mode = self.mode;
@@ -357,7 +465,7 @@ impl RustdownApp {
                 });
         }
 
-        egui::CentralPanel::default()
+        let panel = egui::CentralPanel::default()
             .frame(panel_frame)
             .show(ctx, |ui| {
                 ui.multiply_opacity(opacity);
@@ -383,12 +491,14 @@ impl RustdownApp {
             tab.sync_side_by_side_scroll(ctx, linked_scrolling);
             tab.animate_side_by_side_scroll(ctx);
         }
+        self.drop_on_document(&panel.response);
     }
 
     /// The editor, in `ui` (a document panel, at the base text sizes).
     pub(crate) fn show_editor(&mut self, ui: &mut egui::Ui) {
         ui_style::TextSizes::base().apply(ui.style_mut());
-        let formatted = self.formatted_view();
+        self.refresh_marks(ui.ctx());
+        let formatted = self.formatted_view() && self.tab().local.folds.is_empty();
         let mut params = editor::LayoutParams {
             seq: 0,
             view: EditorView::Raw,
@@ -397,14 +507,24 @@ impl RustdownApp {
             word_wrap: self.word_wrap,
         };
         let (editor_id, tab_id) = (self.tab().editor_id(), self.tab().id);
-        let spell_active = self.spell.active();
+        let coding = self.coding();
+        let spell_active = self.spell.active() && !coding;
         // Edit-menu commands queue input events for the editor; they need
         // it focused, which may take one more frame.
         let focus_later = self.inject_pending_editor_events(ui.ctx(), editor_id, tab_id);
+        let indentation = self.tab().local.indent(self.desk.prefs);
         let tab = self.tab_mut();
-        if tab
-            .multi
-            .input(ui.ctx(), editor_id, &mut tab.doc.text, tab.doc.line_ending)
+        let restored =
+            tab.history
+                .apply_keys(ui.ctx(), editor_id, &mut tab.doc.text, &mut tab.multi);
+        if tab.multi.input(
+            ui.ctx(),
+            editor_id,
+            &mut tab.doc.text,
+            tab.doc.line_ending,
+            &mut tab.history,
+            indentation,
+        ) || restored
         {
             tab.bump_edit_seq();
             tab.note_text_changed(true);
@@ -413,7 +533,7 @@ impl RustdownApp {
             tab.error = Some(message.to_owned());
         }
         let focus_editor = std::mem::take(&mut self.focus_editor) || focus_later;
-        let scroll_to_cursor = std::mem::take(&mut self.editor_ops.scroll_to_cursor);
+        let scroll_to_cursor = std::mem::take(&mut self.editor_ops.scroll_to_cursor) || restored;
         let cursor_before = egui::TextEdit::load_state(ui.ctx(), editor_id)
             .and_then(|state| state.cursor.char_range());
         // Lists continue themselves: Enter on a list line, before the
@@ -425,12 +545,34 @@ impl RustdownApp {
             && let Some(range) = cursor_before
         {
             let text = self.tab().doc.text.clone();
-            if !self.table_keys(ui, &text, range.primary.index)
-                && range.primary.index == range.secondary.index
-            {
-                crate::list_continue::handle_enter(ui, &text, range.primary.index);
+            if coding || !self.table_keys(ui, &text, range.primary.index) {
+                if !coding
+                    && self.desk.prefs.lists
+                    && range.primary.index == range.secondary.index
+                    && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                {
+                    crate::list_continue::handle_enter(ui, &text, range.primary.index);
+                }
+                self.smart_input(ui.ctx(), range);
             }
         }
+        let cursor_before = egui::TextEdit::load_state(ui.ctx(), editor_id)
+            .and_then(|state| state.cursor.char_range());
+        let focus_editor = std::mem::take(&mut self.focus_editor) || focus_editor;
+        let mut decorations = self.desk.prefs;
+        if coding {
+            decorations.numbers = !self.code.settings.hide_numbers;
+        }
+        let mut pointer = None;
+        let mut anchor = None;
+        let auto_click = !self.code.settings.disable_click;
+        let report = self
+            .tab()
+            .code
+            .report
+            .clone()
+            .filter(|s| coding && s.lang == self.language());
+        let service_errors = self.service_errors();
         let tab = self.tab_mut();
         // Formatted view: the lines holding the caret show their marks.
         let reveal = formatted.then(|| {
@@ -446,12 +588,14 @@ impl RustdownApp {
             tab.spelling.refresh(&tab.doc.text, tab.doc.edit_seq);
             tab.doc.edit_seq
         });
-        let (response, menu_char, changed, next_seq, task_toggle, discarded) = {
+        let before_text = tab.doc.text.clone();
+        let (response, menu_char, changed, next_seq, task_toggle, discarded, cursor_after) = {
             let seq = Cell::new(tab.doc.edit_seq);
             let spelling = &tab.spelling;
             let Document {
                 text,
                 line_ending,
+                stats,
                 editor_galley_cache,
                 formatted_analysis,
                 ..
@@ -463,7 +607,16 @@ impl RustdownApp {
                 line_ending: *line_ending,
             };
 
-            let editor_size = ui.available_size();
+            let gutter = if decorations.numbers {
+                let digits = (stats.lines.max(1).ilog10() + 1).max(2);
+                let cell = ui.fonts_mut(|f| f.glyph_width(&egui::FontId::monospace(11.), '0'));
+                (digits as f32).mul_add(cell, 21.).ceil()
+            } else {
+                0.
+            };
+            let right = if decorations.minimap { 46. } else { 0. };
+            let mut editor_size = ui.available_size();
+            editor_size.x = (editor_size.x - gutter - right).max(1.);
             let scroll_to = tab.nav.pending_editor_scroll_y.take();
             let mut scroll_area = egui::ScrollArea::both()
                 .id_salt(("editor_scroll", tab_id))
@@ -488,6 +641,8 @@ impl RustdownApp {
                             &params,
                             editor_galley_cache,
                             formatted_analysis,
+                            &tab.local.folds,
+                            report.as_deref(),
                         )
                     };
                 let editor = egui::TextEdit::multiline(&mut buffer)
@@ -505,12 +660,56 @@ impl RustdownApp {
                 // Anchor oversized lines at the scroll origin. Centering would put
                 // their leading half outside the scrollable content.
                 let layout = egui::Layout::top_down(egui::Align::Min);
-                let edit = ui
+                let mut edit = ui
                     .allocate_ui_with_layout(editor_size, layout, |ui| {
-                        editor.min_size(editor_size).show(ui)
+                        egui::Frame::NONE
+                            .inner_margin(egui::Margin {
+                                left: gutter as i8,
+                                right: right as i8,
+                                ..Default::default()
+                            })
+                            .show(ui, |ui| editor.min_size(editor_size).show(ui))
+                            .inner
                     })
                     .inner;
+                if coding {
+                    let target = DropLayout {
+                        id: editor_id,
+                        seq: seq.get(),
+                        rect: ui.clip_rect().intersect(edit.response.rect),
+                        origin: edit.galley_pos,
+                        galley: Arc::downgrade(&edit.galley),
+                    };
+                    ui.ctx()
+                        .data_mut(|d| d.insert_temp(egui::Id::new("code_drop"), target));
+                }
+                // TextEdit also tracks cursor-only changes. Keep one history,
+                // owned by this tab, shared by typing and editor commands.
+                edit.state.clear_undoer();
+                if coding {
+                    if let Some(r) = &report
+                        && std::sync::Arc::ptr_eq(&r.source, buffer.text)
+                    {
+                        pointer = crate::code::input::paint(
+                            ui,
+                            &mut edit,
+                            r,
+                            &mut tab.code,
+                            auto_click,
+                            &service_errors,
+                        );
+                    }
+                    if let Some(cursor) = edit.state.cursor.char_range() {
+                        anchor = Some(
+                            edit.galley
+                                .pos_from_cursor(cursor.primary)
+                                .translate(edit.galley_pos.to_vec2())
+                                .left_bottom(),
+                        );
+                    }
+                }
                 tab.multi.paint(ui, &edit, buffer.text, cursor_before);
+                tab.local.paint(ui, &edit, buffer.text, decorations, gutter);
                 // Diagram pictures (Mermaid blocks off the caret).
                 if let Some(cache) = editor_galley_cache.as_ref() {
                     for (rect, uri) in &cache.pictures {
@@ -634,7 +833,9 @@ impl RustdownApp {
                     discarded = true;
                 }
             }
-            if focus_editor {
+            // A Tab in the first focused frame can still trigger egui focus traversal.
+            // Do not reset the widget's keyboard filter on an already focused editor.
+            if focus_editor && !response.has_focus() {
                 response.request_focus();
             }
             let changed = response.changed();
@@ -645,11 +846,22 @@ impl RustdownApp {
                 seq.get(),
                 task_toggle,
                 discarded,
+                cursor,
             )
         };
 
         tab.doc.edit_seq = next_seq;
         if changed {
+            tab.code.track_fields(&before_text, &tab.doc.text);
+            tab.local
+                .after_input(&before_text, &tab.doc.text, cursor_after);
+            tab.history.record_input(
+                ui.ctx(),
+                &before_text,
+                cursor_before,
+                &tab.doc.text,
+                cursor_after,
+            );
             tab.note_text_changed(true);
         }
         if discarded && scroll_to_cursor {
@@ -660,6 +872,9 @@ impl RustdownApp {
             self.toggle_task(ui.ctx(), byte);
         }
         self.editor_context_menu(ui.ctx(), &response, menu_char);
+        if coding {
+            self.code_input(ui.ctx(), pointer, anchor, changed, &response);
+        }
     }
 
     /// Tick or untick the task checkbox whose state char (between the
@@ -672,14 +887,16 @@ impl RustdownApp {
             _ => return,
         };
         let id = tab.editor_id();
-        let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
-        let cursor = state.cursor.char_range().unwrap_or_default();
-        let mut undoer = state.undoer();
-        undoer.add_undo(&(cursor, tab.doc.text.as_str().to_owned()));
+        let cursor = egui::TextEdit::load_state(ctx, id)
+            .and_then(|s| s.cursor.char_range())
+            .unwrap_or_default();
+        let before = crate::edit_history::Snapshot::new(&tab.doc.text, cursor);
         Arc::make_mut(&mut tab.doc.text).replace_range(byte..=byte, replacement);
-        undoer.add_undo(&(cursor, tab.doc.text.as_str().to_owned()));
-        state.set_undoer(undoer);
-        state.store(ctx, id);
+        tab.history.record(
+            before,
+            crate::edit_history::Snapshot::new(&tab.doc.text, cursor),
+            None,
+        );
         tab.bump_edit_seq();
         tab.note_text_changed(false);
     }

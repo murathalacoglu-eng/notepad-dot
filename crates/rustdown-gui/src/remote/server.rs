@@ -180,14 +180,10 @@ fn await_greeting(stream: &TcpStream, progress: &Progress, timeout: Duration) ->
     stream.set_nonblocking(false).map_err(err)?;
     progress.check()
 }
-pub(super) fn connect(a: &Account, progress: &Progress) -> Result<Connection> {
-    connect_using(a, progress, || TlsConnector::new().map_err(err))
-}
-pub(super) fn connect_using(
-    a: &Account,
-    progress: &Progress,
-    tls: impl FnOnce() -> Result<TlsConnector>,
-) -> Result<Connection> {
+#[cfg(windows)]
+pub(super) mod shell;
+
+fn dial(a: &Account, progress: &Progress) -> Result<(TcpStream, Duration)> {
     progress.check()?;
     a.validate()?;
     let timeout = Duration::from_secs(u64::from(a.timeout.clamp(3, 120)));
@@ -212,40 +208,66 @@ pub(super) fn connect_using(
         .ok_or_else(|| network_error(failure).to_owned())?;
     progress.handles().watch(&stream, false).map_err(err)?;
     progress.check()?;
-    if a.protocol == Protocol::Sftp {
-        let mut session = ssh2::Session::new().map_err(err)?;
-        session.set_timeout(u32::from(a.timeout.clamp(3, 120)) * 1000);
-        session.set_tcp_stream(stream);
-        session.handshake().map_err(|e| {
-            format!(
-                "{} · {e}",
-                tr!(
-                    "Check the protocol and port.",
-                    "Protokolü ve portu kontrol edin."
-                )
-            )
-        })?;
-        let (key, _) = session
-            .host_key()
-            .ok_or_else(|| "SSH host key".to_owned())?;
-        let pin = format!("SHA256:{}", STANDARD_NO_PAD.encode(Sha256::digest(key)));
-        if a.pinned.is_empty() {
-            return Ok(Connection::Verify(pin));
-        }
-        if a.pinned != pin {
-            return Err(tr!("SSH host key changed", "SSH sunucu anahtarı değişti").to_owned());
-        }
-        if a.key.is_empty() {
-            session.userauth_password(&a.user, &a.secret)
-        } else {
-            session.userauth_pubkey_file(
-                &a.user,
-                None,
-                Path::new(&a.key),
-                (!a.secret.is_empty()).then_some(a.secret.as_str()),
-            )
-        }
-        .map_err(|_| auth_error())?;
+    Ok((stream, timeout))
+}
+
+// A previously unseen key is returned before any credentials are sent.
+fn authenticate(
+    a: &Account,
+    stream: TcpStream,
+) -> Result<std::result::Result<ssh2::Session, String>> {
+    let mut session = ssh2::Session::new().map_err(err)?;
+    session.set_timeout(u32::from(a.timeout.clamp(3, 120)) * 1000);
+    session.set_tcp_stream(stream);
+    session.handshake().map_err(|e| {
+        let hint = match e.code() {
+            ssh2::ErrorCode::Session(-5 | -8) => tr!(
+                "SSH key exchange failed before login. Check the server’s SSH algorithms.",
+                "Oturum açılmadan önce SSH anahtar alışverişi başarısız oldu. Sunucunun SSH algoritmalarını kontrol edin."
+            ),
+            ssh2::ErrorCode::Session(-9 | -30) => tr!("Connection timed out. Check the network and server.", "Bağlantı zaman aşımına uğradı. Ağı ve sunucuyu kontrol edin."),
+            _ => tr!("Check the protocol and port.", "Protokolü ve portu kontrol edin."),
+        };
+        format!("{hint} · {e}")
+    })?;
+    let (key, _) = session
+        .host_key()
+        .ok_or_else(|| "SSH host key".to_owned())?;
+    let pin = format!("SHA256:{}", STANDARD_NO_PAD.encode(Sha256::digest(key)));
+    if a.pinned.is_empty() {
+        return Ok(Err(pin));
+    }
+    if a.pinned != pin {
+        return Err(tr!("SSH host key changed", "SSH sunucu anahtarı değişti").to_owned());
+    }
+    if a.key.is_empty() {
+        session.userauth_password(&a.user, &a.secret)
+    } else {
+        session.userauth_pubkey_file(
+            &a.user,
+            None,
+            Path::new(&a.key),
+            (!a.secret.is_empty()).then_some(a.secret.as_str()),
+        )
+    }
+    .map_err(|_| auth_error())?;
+    Ok(Ok(session))
+}
+
+pub(super) fn connect(a: &Account, progress: &Progress) -> Result<Connection> {
+    connect_using(a, progress, || TlsConnector::new().map_err(err))
+}
+pub(super) fn connect_using(
+    a: &Account,
+    progress: &Progress,
+    tls: impl FnOnce() -> Result<TlsConnector>,
+) -> Result<Connection> {
+    let (stream, timeout) = dial(a, progress)?;
+    if a.protocol.ssh() {
+        let session = match authenticate(a, stream)? {
+            Ok(s) => s,
+            Err(pin) => return Ok(Connection::Verify(pin)),
+        };
         return Ok(Connection::Ready(Server::Ssh(session.sftp().map_err(err)?)));
     }
     await_greeting(&stream, progress, timeout)?;

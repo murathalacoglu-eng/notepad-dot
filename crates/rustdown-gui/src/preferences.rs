@@ -36,8 +36,11 @@ pub struct UserPreferences {
     pub(crate) language: crate::i18n::Language,
     /// View → Word wrap.
     pub word_wrap: bool,
+    pub(crate) code_settings: crate::code::Settings,
+    pub(crate) editor_options: crate::editing::Options,
     /// View → Spell check.
     pub spell_check: bool,
+    pub(crate) spell_languages: crate::spell::Languages,
     /// View → Status bar.
     pub show_status_bar: bool,
     pub hide_transfers: bool,
@@ -80,7 +83,10 @@ impl Default for UserPreferences {
             language: crate::i18n::Language::default(),
             theme: crate::ui_style::ThemeChoice::default().as_str().to_owned(),
             word_wrap: true,
+            code_settings: crate::code::Settings::default(),
+            editor_options: crate::editing::Options::default(),
             spell_check: true,
+            spell_languages: crate::spell::Languages::default(),
             show_status_bar: true,
             hide_transfers: false,
             expand_transfers: false,

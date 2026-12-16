@@ -76,22 +76,29 @@ pub(crate) enum SidebarPage {
     Folders,
     Recent,
     Drafts,
+    #[cfg(windows)]
+    Ssh,
 }
 
 impl SidebarPage {
+    #[cfg(not(windows))]
     pub(crate) const ALL: [Self; 3] = [Self::Folders, Self::Recent, Self::Drafts];
+    #[cfg(windows)]
+    pub(crate) const ALL: [Self; 4] = [Self::Folders, Self::Recent, Self::Drafts, Self::Ssh];
 
     pub(crate) fn title(self) -> &'static str {
         match self {
             Self::Folders => tr!("Folder tree", explorer_ui::PANEL_TITLE),
             Self::Recent => tr!("Recent files", "Son dosyalar"),
             Self::Drafts => tr!("Drafts", "Taslaklar"),
+            #[cfg(windows)]
+            Self::Ssh => "SSH",
         }
     }
 }
 
 /// Explorer settings persisted in `settings.toml` (`[explorer]` table).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ExplorerPreferences {
     /// The panel is shown (View → Explorer).
@@ -102,8 +109,23 @@ pub struct ExplorerPreferences {
     /// The open folder; restored at startup if it still exists.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub root: Option<PathBuf>,
-    /// Show every file, not just Markdown.
+    /// The old `show_all_files=false` was the implicit Markdown-only default.
+    /// Persist explicit filter choices separately after this one-time migration.
+    #[serde(rename = "include_all_files")]
     pub show_all_files: bool,
+}
+
+impl Default for ExplorerPreferences {
+    fn default() -> Self {
+        Self {
+            visible: false,
+            page: SidebarPage::Folders,
+            hidden_tabs: Vec::new(),
+            pinned: false,
+            root: None,
+            show_all_files: true,
+        }
+    }
 }
 
 /// App-level explorer state (the panel's visibility is
@@ -198,6 +220,12 @@ fn list_drafts(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
 }
 
 impl ExplorerState {
+    pub(crate) fn initial() -> Self {
+        Self {
+            show_all_files: true,
+            ..Self::default()
+        }
+    }
     pub(crate) const fn expand_panel(&mut self) {
         self.collapsed = false;
         self.hide_at = None;
@@ -431,6 +459,7 @@ impl RustdownApp {
             return;
         }
         if !is_markdown_path(&path)
+            && !viewer_file(&path)
             && let Err(message) = check_text_file(&path)
         {
             self.tab_mut().error = Some(message);
@@ -548,6 +577,15 @@ impl RustdownApp {
         });
     }
 
+    #[cfg(windows)]
+    pub(crate) fn reveal_ssh(&mut self) {
+        self.remote.leave_panel();
+        self.explorer.hidden_tabs.retain(|p| *p != SidebarPage::Ssh);
+        self.explorer.page = SidebarPage::Ssh;
+        self.show_explorer = true;
+        self.explorer.expand_panel();
+        self.save_preferences();
+    }
     fn select_sidebar_page(&mut self, page: SidebarPage) {
         let was_open = !self.remote.leave_panel()
             && self.show_explorer
@@ -634,6 +672,15 @@ impl RustdownApp {
                 match self.explorer.page {
                     SidebarPage::Folders => {
                         explorer_ui::panel_contents(ui, &mut self.explorer, &mut commands);
+                    }
+                    #[cfg(windows)]
+                    SidebarPage::Ssh => {
+                        ui.horizontal(|ui| {
+                            ui.add_space(3.);
+                            explorer_ui::pin_button(ui, self.explorer.pinned, &mut commands);
+                            self.remote.ssh_header(ui);
+                        });
+                        self.remote.ssh_panel(ui);
                     }
                     SidebarPage::Recent | SidebarPage::Drafts => explorer_ui::file_list_panel(
                         ui,
@@ -846,6 +893,33 @@ impl RustdownApp {
         Ok(())
     }
 }
+/// Only document and image extensions may leave the text-open path.
+pub(crate) fn viewer_file(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        matches!(
+            e.to_ascii_lowercase().as_str(),
+            "pdf"
+                | "png"
+                | "jpg"
+                | "jpeg"
+                | "gif"
+                | "webp"
+                | "bmp"
+                | "ico"
+                | "tif"
+                | "tiff"
+                | "heic"
+                | "heif"
+                | "avif"
+                | "jfif"
+                | "jpe"
+                | "jxl"
+                | "svg"
+                | "svgz"
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::{fs, sync::Arc, time::Duration};
@@ -918,7 +992,10 @@ mod tests {
         app.select_sidebar_page(SidebarPage::Drafts);
         for page in SidebarPage::ALL {
             run(&mut app, ExplorerCommand::ToggleTab(page));
-            assert_eq!(app.show_explorer, page != SidebarPage::Drafts);
+            assert_eq!(
+                app.show_explorer,
+                !app.explorer.hidden_tabs.contains(&SidebarPage::Drafts)
+            );
         }
         let saved = app.explorer_preferences();
         assert_eq!(saved.hidden_tabs, SidebarPage::ALL);
@@ -933,10 +1010,19 @@ mod tests {
         assert_eq!(restored.explorer.page, SidebarPage::Drafts);
         assert_eq!(
             restored.explorer.hidden_tabs,
-            [SidebarPage::Folders, SidebarPage::Recent]
+            SidebarPage::ALL
+                .into_iter()
+                .filter(|p| *p != SidebarPage::Drafts)
+                .collect::<Vec<_>>()
         );
         run(&mut restored, ExplorerCommand::TogglePanel);
-        assert_eq!(restored.explorer.hidden_tabs, [SidebarPage::Recent]);
+        assert_eq!(
+            restored.explorer.hidden_tabs,
+            SidebarPage::ALL
+                .into_iter()
+                .filter(|p| !matches!(p, SidebarPage::Folders | SidebarPage::Drafts))
+                .collect::<Vec<_>>()
+        );
         assert_eq!(restored.explorer.page, SidebarPage::Folders);
     }
 
@@ -1074,12 +1160,12 @@ mod tests {
             Some(dir.clone())
         );
         wait_for_tree(&mut app);
-        assert_eq!(row_names(&app), ["docs", "a.md", "notes.txt"]);
+        assert_eq!(row_names(&app), ["docs", "a.md", "image.png", "notes.txt"]);
         assert_eq!(app.explorer_preferences().root, Some(dir.clone()));
 
         run(&mut app, ExplorerCommand::ToggleShowAllFiles);
         wait_for_tree(&mut app);
-        assert_eq!(row_names(&app), ["docs", "a.md", "image.png", "notes.txt"]);
+        assert_eq!(row_names(&app), ["docs", "a.md", "notes.txt"]);
 
         run(&mut app, ExplorerCommand::CloseFolder);
         assert!(app.explorer.tree.is_none());
@@ -1098,7 +1184,16 @@ mod tests {
     }
 
     #[test]
-    fn clicking_files_opens_tabs_with_text_checks() {
+    fn migrate_old_folder_filter() -> Result<(), Box<dyn std::error::Error>> {
+        let mut prefs: ExplorerPreferences = toml::from_str("show_all_files = false")?;
+        assert!(prefs.show_all_files && RustdownApp::default().explorer.show_all_files);
+        prefs.show_all_files = false;
+        let roundtrip: ExplorerPreferences = toml::from_str(&toml::to_string(&prefs)?)?;
+        assert!(!roundtrip.show_all_files);
+        Ok(())
+    }
+    #[test]
+    fn clicking_files_opens_tabs_with_text_checks() -> std::io::Result<()> {
         let dir = sample_dir("app-files");
         let mut app = RustdownApp::default();
         app.open_folder(&dir);
@@ -1115,8 +1210,19 @@ mod tests {
         run(&mut app, ExplorerCommand::OpenFile(dir.join("a.md")));
         assert_eq!((app.tabs.len(), app.active), (2, 0));
 
-        // Binary file: refused with a message on the active tab's banner.
-        run(&mut app, ExplorerCommand::OpenFile(dir.join("image.png")));
+        // Viewer documents must never be decoded into editable text tabs.
+        for name in ["image.png", "test.PDF", "photo.JpG"] {
+            let file = dir.join(name);
+            std::fs::write(&file, [0, 1, 2])?;
+            assert!(viewer_file(&file));
+            run(&mut app, ExplorerCommand::OpenFile(file));
+            assert!(app.tab().error.is_none());
+            assert_eq!(app.tabs.len(), 2);
+        }
+        let binary = dir.join("image.png.exe");
+        assert!(!viewer_file(&binary));
+        std::fs::write(&binary, [0, 1, 2, 0, 0])?;
+        run(&mut app, ExplorerCommand::OpenFile(binary));
         assert_eq!(app.tabs.len(), 2);
         assert!(
             app.tab()
@@ -1137,6 +1243,7 @@ mod tests {
                 .is_some_and(|e| e.contains("deleted.md artık mevcut değil"))
         );
         let _ = fs::remove_dir_all(&dir);
+        Ok(())
     }
 
     #[test]

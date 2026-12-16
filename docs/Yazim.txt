@@ -1,0 +1,20 @@
+Merhaba dünya hello world
+yanlıış mispelledd
+
+İlk satırdaki Türkçe ve İngilizce sözcüklerin altı çizilmemeli.
+İkinci satırdaki iki sözcük bilerek yanlış yazıldı. Öneriler için sağ tıklayın.
+
+F1 veya ayarların yanındaki soru işareti kısayolları ve kısa kılavuzu açar.
+Görünüm menüsünden yazım denetimi dillerini ve satır numaralarını seçebilirsiniz.
+
+Çoklu seçim denemesi
+örnek bir
+örnek iki
+örnek üç
+
+Son üç satırdaki ortak kelimeyi seçip Ctrl+Shift+L tuşlarına basın.
+Alt çubukta seçim sayısını görebilirsiniz. Değiştirip Ctrl+Z ile geri alın.
+
+Kod denemesi
+Soldan hesap.py dosyasını açıp yeni bir satıra de yazın. Öneri gelince Tab tuşuna basın.
+Bir dosyayı kodun üzerine bırakırsanız dosyanın tam yolu eklenir.

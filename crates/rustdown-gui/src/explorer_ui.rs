@@ -30,7 +30,7 @@ const HEADER_BUTTON: f32 = 24.0;
 const CORNER: f32 = 4.0;
 /// Folder icon colour: a muted amber that reads on white and dark panels.
 const FOLDER_COLOR: Color32 = Color32::from_rgb(0xE0, 0xAA, 0x3E);
-/// Title of the panel (the folder's name and path show on hover).
+/// Label on the vertical tab. The panel header shows the actual root.
 pub(crate) const PANEL_TITLE: &str = "Klasörler";
 
 pub(crate) fn panel_frame(style: &egui::Style) -> egui::Frame {
@@ -157,10 +157,8 @@ fn header(
             }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 ui.add_space(ROW_INSET + ROW_LEAD);
-                // The folder itself: its path on hover, its menu on a
-                // right click.
                 let name = egui::Label::new(
-                    RichText::new(tr!("Folder tree", PANEL_TITLE))
+                    RichText::new(folder_display_name(root))
                         .font(font.clone())
                         .strong(),
                 )
@@ -173,6 +171,25 @@ fn header(
             });
         },
     );
+    // Keep the path outside the scrolling rows and give it the entire
+    // panel width. Drive roots are already shown in full in the title.
+    if root.file_name().is_some() {
+        ui.horizontal(|ui| {
+            ui.add_space(ROW_INSET + ROW_LEAD);
+            let path = display_path(root);
+            let response = ui
+                .add(
+                    egui::Label::new(RichText::new(&path).small().weak())
+                        .truncate()
+                        .sense(Sense::click()),
+                )
+                .on_hover_text(path);
+            menu::context_menu(&response, |ui| {
+                folder_menu(ui, root, None, true, show_all, out);
+            });
+        });
+        ui.add_space(4.0);
+    }
     let y = ui.cursor().top();
     let x = ui.max_rect().x_range();
     ui.painter()
@@ -638,7 +655,7 @@ pub(crate) fn sidebar_tabs(
     let mut clicked = None;
     let mut font = tree_font(ui);
     font.size = font.size.clamp(12., 14.);
-    let height = (ui.available_height() / (count as f32) - 5.).clamp(134., 166.);
+    let height = (ui.available_height() / (count as f32) - 5.).clamp(76., 166.);
     ui.spacing_mut().item_spacing.y = 5.;
     for (page, title) in tabs
         .map(|p| (Some(p), p.title()))
@@ -699,6 +716,22 @@ pub(crate) fn sidebar_tabs(
                         egui::StrokeKind::Inside,
                     );
                 }
+            }
+            #[cfg(windows)]
+            Some(SidebarPage::Ssh) => {
+                painter.rect_stroke(
+                    Rect::from_center_size(center, vec2(17., 14.)),
+                    3.,
+                    Stroke::new(1.3, accent),
+                    StrokeKind::Inside,
+                );
+                painter.text(
+                    center,
+                    egui::Align2::CENTER_CENTER,
+                    ">_",
+                    FontId::monospace(10.),
+                    accent,
+                );
             }
             Some(SidebarPage::Folders) => paint_folder(painter, center),
             Some(SidebarPage::Drafts) => paint_file(painter, center, false, accent),
@@ -944,7 +977,11 @@ pub(crate) fn paint_row(
             painter,
             Pos2::new(x + CHEVRON_WIDTH / 2.0, center_y),
             expanded,
-            weak,
+            if expanded {
+                crate::ui_style::accent_fill(visuals)
+            } else {
+                weak
+            },
         );
     }
     x += CHEVRON_WIDTH;
@@ -977,7 +1014,7 @@ pub(crate) fn paint_row(
     }
     let (text, color, italics) = match &row.kind {
         RowKind::Folder { .. } | RowKind::File { .. } => {
-            let color = if selected {
+            let color = if selected || matches!(row.kind, RowKind::Folder { expanded: true }) {
                 visuals.strong_text_color()
             } else {
                 visuals.text_color()
@@ -986,7 +1023,7 @@ pub(crate) fn paint_row(
         }
         RowKind::Loading => (tr!("Loading…", "Yükleniyor…"), weak, true),
         RowKind::Empty if show_all => (tr!("Empty folder", "Klasör boş"), weak, true),
-        RowKind::Empty => (tr!("No Markdown files", "Markdown dosyası yok"), weak, true),
+        RowKind::Empty => (tr!("No matching files.", "Eşleşen dosya yok."), weak, true),
         RowKind::Error(message) => (message.as_str(), visuals.error_fg_color, false),
     };
     let mut job = LayoutJob::default();

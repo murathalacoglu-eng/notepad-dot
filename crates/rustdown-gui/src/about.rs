@@ -219,6 +219,8 @@ impl RustdownApp {
     /// time.
     pub(crate) fn reset_settings(&mut self, ctx: &egui::Context) {
         let defaults = crate::preferences::UserPreferences::default();
+        self.desk.prefs = defaults.editor_options;
+        self.set_spell_languages(defaults.spell_languages, defaults.spell_check);
         self.shortcuts = crate::shortcuts::Shortcuts::default();
         self.shortcuts.sync(ctx);
         self.language = defaults.language;

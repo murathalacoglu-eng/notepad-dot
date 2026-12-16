@@ -72,6 +72,7 @@ pub(super) struct Edit {
     text: Arc<String>,
     eol: EndOfLine,
     multi: crate::multi::Multi,
+    history: crate::edit_history::History,
     pending: Option<mpsc::Receiver<io::Result<()>>>,
     error: Option<String>,
     focus: bool,
@@ -88,6 +89,7 @@ impl Edit {
         Self {
             text: Arc::new(chunk.text.clone()),
             multi: crate::multi::Multi::default(),
+            history: crate::edit_history::History::default(),
             eol: EndOfLine::detect(&chunk.text).unwrap_or(EndOfLine::NEW_DOCUMENT),
             pending: None,
             error: None,
@@ -169,7 +171,20 @@ impl Edit {
                     self.multi.select(ctx, editor_id, &self.text, lines);
                 }
             }
-            self.multi.input(ctx, editor_id, &mut self.text, self.eol);
+            self.history
+                .apply_keys(ctx, editor_id, &mut self.text, &mut self.multi);
+            self.multi.input(
+                ctx,
+                editor_id,
+                &mut self.text,
+                self.eol,
+                &mut self.history,
+                crate::editing::Indent {
+                    tabs: false,
+                    width: 4,
+                },
+            );
+            let old = self.text.clone();
             if let Some(msg) = self.multi.notice.take() {
                 self.error = Some(msg.to_owned());
             }
@@ -184,12 +199,22 @@ impl Edit {
             egui::ScrollArea::vertical()
                 .max_height(size.y * 0.6)
                 .show(ui, |ui| {
-                    let edit = egui::TextEdit::multiline(&mut buffer)
+                    let mut edit = egui::TextEdit::multiline(&mut buffer)
                         .id(editor_id)
                         .font(egui::TextStyle::Monospace)
                         .desired_rows(15)
                         .desired_width(f32::INFINITY)
                         .show(ui);
+                    edit.state.clear_undoer();
+                    if edit.response.changed() {
+                        self.history.record_input(
+                            ctx,
+                            &old,
+                            before,
+                            buffer.text,
+                            edit.state.cursor.char_range(),
+                        );
+                    }
                     self.multi.paint(ui, &edit, buffer.text, before);
                     if std::mem::take(&mut self.focus) {
                         edit.response.request_focus();

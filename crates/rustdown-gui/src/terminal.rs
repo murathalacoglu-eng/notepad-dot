@@ -1,4 +1,5 @@
 //! A folder-scoped `ConPTY` session. Hiding the panel never sends input to cmd.
+mod grid;
 use crate::RustdownApp;
 use eframe::egui::{self, Color32, Event, Key};
 use portable_pty::{CommandBuilder, PtySize};
@@ -16,24 +17,29 @@ pub(crate) struct Terminal {
     active: Option<PathBuf>,
     sessions: HashMap<PathBuf, Session>,
     focus: bool,
+    profile: Option<PathBuf>,
 }
 
 #[derive(Default)]
-struct Screen {
-    parser: vt100::Parser,
-    ended: bool,
-    error: Option<String>,
+pub(crate) struct Screen {
+    pub(crate) ready: bool,
+    pub(crate) verify: Option<String>,
+    pub(crate) parser: vt100::Parser,
+    pub(crate) ended: bool,
+    pub(crate) error: Option<String>,
 }
 
-enum Request {
+pub(crate) enum Request {
     Input(Vec<u8>),
     Resize(PtySize),
 }
 
-struct Session {
-    screen: Arc<Mutex<Screen>>,
-    sender: mpsc::SyncSender<Request>,
-    size: PtySize,
+pub(crate) struct Session {
+    pub(crate) remote: bool,
+    pub(crate) selection: Option<[(u16, u16); 2]>,
+    pub(crate) screen: Arc<Mutex<Screen>>,
+    pub(crate) sender: mpsc::SyncSender<Request>,
+    pub(crate) size: PtySize,
 }
 
 fn run(
@@ -126,18 +132,117 @@ impl Session {
             state.error = Some(err.to_string());
         }
         Self {
+            remote: false,
+            selection: None,
             screen,
             sender,
             size,
         }
     }
 
-    fn paint(&mut self, ui: &mut egui::Ui, focus: bool) {
+    pub(crate) fn keys(&mut self, ctx: &egui::Context, paste: &mut Option<String>) -> bool {
+        let remote = self.remote;
+        let mut bytes = Vec::new();
+        let mut copy = false;
+        let mut request_paste = false;
+        let mut pasted = false;
+        ctx.input_mut(|i| {
+            let shift = i.modifiers.shift;
+            i.events.retain(|event| {
+                if paste.is_some() {
+                    return !matches!(
+                        event,
+                        Event::Text(_)
+                            | Event::Key { .. }
+                            | Event::Cut
+                            | Event::Paste(_)
+                            | Event::Copy
+                    );
+                }
+                match event {
+                    Event::Copy if shift => copy = true,
+                    Event::Key {
+                        key: Key::C,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if modifiers.command && modifiers.shift => copy = true,
+                    Event::Key {
+                        key: Key::V,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if modifiers.command && modifiers.shift => request_paste = true,
+                    Event::Paste(value) => {
+                        pasted = true;
+                        if remote && value.chars().any(char::is_control) {
+                            *paste = Some(
+                                value
+                                    .chars()
+                                    .filter(|c| !c.is_control() || matches!(c, '\r' | '\n' | '\t'))
+                                    .collect(),
+                            );
+                        } else {
+                            bytes.extend_from_slice(
+                                value
+                                    .replace(['\r', '\n'], " ")
+                                    .replace('\x1b', "")
+                                    .as_bytes(),
+                            );
+                        }
+                    }
+                    Event::Cut => bytes.push(24),
+                    Event::Key {
+                        key,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if modifiers.command
+                        && !modifiers.alt
+                        && key.name().len() == 1
+                        && key.name().as_bytes()[0].is_ascii_alphabetic() =>
+                    {
+                        bytes.push(key.name().as_bytes()[0] & 31);
+                    }
+                    _ => {
+                        if let Some(text) = input(event) {
+                            bytes.extend_from_slice(text.as_bytes());
+                        } else {
+                            return !matches!(event, Event::Key { .. });
+                        }
+                    }
+                }
+                false
+            });
+        });
+        if request_paste && !pasted {
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+        }
+        if let Ok(mut state) = self.screen.lock() {
+            if copy && let Some([a, b]) = self.selection {
+                let (from, to) = (a.min(b), a.max(b));
+                ctx.copy_text(
+                    state
+                        .parser
+                        .screen()
+                        .contents_between(from.0, from.1, to.0, to.1),
+                );
+            }
+            if !bytes.is_empty() && (!remote || state.ready) {
+                state.parser.screen_mut().set_scrollback(0);
+                self.selection = None;
+                return self.sender.try_send(Request::Input(bytes)).is_ok();
+            }
+        }
+        true
+    }
+
+    pub(crate) fn paint(&mut self, ui: &mut egui::Ui, focus: bool) {
         let font = egui::FontId::monospace(14.0);
         let (w, h) = ui.fonts_mut(|f| (f.glyph_width(&font, 'M'), f.row_height(&font).ceil()));
         let rect = ui.available_rect_before_wrap();
-        let response = ui.interact(rect, terminal_id(), egui::Sense::click());
-        if focus || response.clicked() {
+        let response = ui.interact(rect, terminal_id(), egui::Sense::click_and_drag());
+        if focus || response.clicked() || response.drag_started() {
             response.request_focus();
         }
         if response.has_focus() {
@@ -159,6 +264,7 @@ impl Session {
             ..Default::default()
         };
         if self.size != size && self.sender.try_send(Request::Resize(size)).is_ok() {
+            self.selection = None;
             self.size = size;
         }
         let Ok(mut state) = self.screen.lock() else {
@@ -168,6 +274,7 @@ impl Session {
         if response.hovered() {
             let delta = ui.input(|i| i.raw_scroll_delta.y);
             if delta != 0.0 {
+                self.selection = None;
                 let lines = (delta.abs() / h).ceil() as usize;
                 let offset = screen.scrollback();
                 screen.set_scrollback(if delta > 0.0 {
@@ -177,22 +284,37 @@ impl Session {
                 });
             }
         }
-        let rows: Vec<_> = screen.rows(0, size.cols).collect();
+        let point = |p: egui::Pos2| {
+            let (rows, cols) = screen.size();
+            (
+                ((p.y - rect.top()) / h)
+                    .floor()
+                    .clamp(0., f32::from(rows.get() - 1)) as u16,
+                ((p.x - rect.left()) / w)
+                    .round()
+                    .clamp(0., f32::from(cols.get())) as u16,
+            )
+        };
+        if response.clicked() || self.size != size {
+            self.selection = None;
+        }
+        if response.drag_started()
+            && let Some(pos) = ui.input(|i| i.pointer.press_origin())
+        {
+            self.selection = Some([point(pos); 2]);
+        }
+        if response.dragged()
+            && let Some(pos) = response.interact_pointer_pos()
+            && let Some(range) = &mut self.selection
+        {
+            range[1] = point(pos);
+        }
         let cursor = (response.has_focus() && !screen.hide_cursor() && screen.scrollback() == 0)
             .then(|| screen.cursor_position());
+        grid::paint(ui, rect, &font, egui::vec2(w, h), screen, self.selection);
         let error = state.error.clone();
         drop(state);
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 0.0, Color32::from_rgb(18, 19, 22));
-        for (i, line) in rows.iter().enumerate() {
-            painter.text(
-                rect.min + egui::vec2(0.0, i as f32 * h),
-                egui::Align2::LEFT_TOP,
-                line,
-                font.clone(),
-                Color32::LIGHT_GRAY,
-            );
-        }
         if let Some((row, col)) = cursor {
             let pos =
                 rect.min + egui::vec2(f32::from(col) * w, (f32::from(row) + 1.0).mul_add(h, -2.0));
@@ -202,7 +324,9 @@ impl Session {
                 Color32::WHITE,
             );
         }
-        if let Some(err) = error {
+        if let Some(err) = error
+            && !self.remote
+        {
             painter.text(
                 rect.min,
                 egui::Align2::LEFT_TOP,
@@ -215,7 +339,7 @@ impl Session {
     }
 }
 
-fn terminal_id() -> egui::Id {
+pub(crate) fn terminal_id() -> egui::Id {
     egui::Id::new("cmd_terminal")
 }
 
@@ -240,7 +364,11 @@ fn input(event: &Event) -> Option<&str> {
         } => Some(match key {
             Key::Enter => "\r",
             Key::Backspace => "\x7f",
+            Key::Tab if modifiers.shift => "\x1b[Z",
             Key::Tab => "\t",
+            Key::PageUp => "\x1b[5~",
+            Key::PageDown => "\x1b[6~",
+            Key::Insert => "\x1b[2~",
             Key::Escape => "\x1b",
             Key::Delete => "\x1b[3~",
             Key::Home => "\x1b[H",
@@ -261,7 +389,7 @@ impl Terminal {
     pub(crate) const fn visible(&self) -> bool {
         self.active.is_some()
     }
-    fn hide(&mut self, ctx: &egui::Context) {
+    pub(crate) fn hide(&mut self, ctx: &egui::Context) {
         self.active = None;
         self.focus = false;
         ctx.memory_mut(|m| m.surrender_focus(terminal_id()));
@@ -287,7 +415,35 @@ impl RustdownApp {
             .unwrap_or_else(|| PathBuf::from("."))
     }
 
+    pub(crate) fn run_profile(&mut self, ctx: &egui::Context, dir: PathBuf, command: &str) {
+        if self.terminal.profile.is_some() {
+            self.notify(ctx, tr!("Stop", "Durdur"));
+            return;
+        }
+        let key = dir.join("<run>");
+        let session = Session::start(dir, ctx);
+        if session
+            .sender
+            .try_send(Request::Input(format!("{command}\r").into_bytes()))
+            .is_ok()
+        {
+            self.remote.ssh.hide();
+            self.terminal.profile = Some(key.clone());
+            self.terminal.sessions.insert(key.clone(), session);
+            self.terminal.active = Some(key);
+            self.terminal.focus = true;
+        }
+    }
+    pub(crate) fn stop_profile(&mut self) {
+        if let Some(key) = self.terminal.profile.take() {
+            self.terminal.sessions.remove(&key);
+            if self.terminal.active.as_ref() == Some(&key) {
+                self.terminal.active = None;
+            }
+        }
+    }
     pub(crate) fn toggle_terminal(&mut self, ctx: &egui::Context) {
+        self.remote.ssh.hide();
         if self.terminal.visible() {
             self.terminal.hide(ctx);
             self.focus_editor = true;
@@ -326,47 +482,49 @@ impl RustdownApp {
             self.toggle_terminal(ctx);
             return true;
         }
-        if !self.terminal.visible() || !ctx.memory(|m| m.has_focus(terminal_id())) {
+        if !ctx.memory(|m| m.has_focus(terminal_id())) {
             return false;
+        }
+        let ssh_key = crate::shortcuts::mapped(
+            ctx,
+            egui::KeyboardShortcut::new(
+                egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
+                Key::J,
+            ),
+        );
+        if ctx.input_mut(|i| i.consume_shortcut(&ssh_key)) {
+            self.toggle_ssh(ctx);
+            return true;
+        }
+        if self.remote.ssh.visible() {
+            self.remote.ssh.keys(ctx);
+            return true;
         }
         let Some(session) = self
             .terminal
             .active
             .as_ref()
-            .and_then(|p| self.terminal.sessions.get(p))
+            .and_then(|p| self.terminal.sessions.get_mut(p))
         else {
             return false;
         };
-        let mut bytes = Vec::new();
-        ctx.input_mut(|i| {
-            i.events.retain(|e| {
-                if let Some(text) = input(e) {
-                    if matches!(e, Event::Paste(_)) {
-                        bytes.extend_from_slice(text.replace(['\r', '\n'], " ").as_bytes());
-                    } else {
-                        bytes.extend_from_slice(text.as_bytes());
-                    }
-                    return false;
-                }
-                !matches!(e, Event::Key { .. } | Event::Cut)
-            });
-        });
-        if !bytes.is_empty() {
-            if let Ok(mut state) = session.screen.lock() {
-                state.parser.screen_mut().set_scrollback(0);
-            }
-            let _ = session.sender.try_send(Request::Input(bytes));
-        }
+        session.keys(ctx, &mut None);
         true
     }
 
     pub(crate) fn show_terminal(&mut self, ctx: &egui::Context) {
+        self.ssh_tick(ctx);
+        if self.remote.ssh.visible() {
+            self.show_ssh(ctx);
+            return;
+        }
         let Some(dir) = self.terminal.active.as_ref() else {
             return;
         };
         let Some(session) = self.terminal.sessions.get_mut(dir) else {
             return;
         };
+        let mut ssh = false;
         let mut hide = false;
         let mut end = false;
         egui::TopBottomPanel::bottom("cmd_panel")
@@ -376,6 +534,7 @@ impl RustdownApp {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.strong("CMD").on_hover_text(dir.display().to_string());
+                    ssh = ui.small_button("SSH").clicked();
 
                     let shortcut = crate::shortcuts::mapped(
                         ctx,
@@ -400,9 +559,14 @@ impl RustdownApp {
                 session.paint(ui, std::mem::take(&mut self.terminal.focus));
             });
         if end {
+            if self.terminal.profile.as_ref() == Some(dir) {
+                self.terminal.profile = None;
+            }
             self.terminal.sessions.remove(dir);
         }
-        if hide || end {
+        if ssh {
+            self.toggle_ssh(ctx);
+        } else if hide || end {
             self.toggle_terminal(ctx);
         }
     }

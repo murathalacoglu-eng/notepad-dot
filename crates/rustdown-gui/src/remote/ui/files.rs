@@ -40,6 +40,7 @@ impl View {
     }
 }
 enum Command {
+    Shell(String),
     Request(String, Action),
     SelectFile(PathBuf),
     Rename(String, String),
@@ -62,6 +63,7 @@ fn row_menu(
     path: &str,
     e: &Entry,
     readonly: bool,
+    shell: bool,
     paired: Option<&Path>,
     command: &mut Option<Command>,
 ) {
@@ -69,6 +71,13 @@ fn row_menu(
     menu::hide_lead_column(ui);
     if plain_row(ui, tr!("Open", "Aç"), Plain) {
         *command = Some(open(path, e.dir));
+    }
+    if shell && plain_row(ui, tr!("Open SSH terminal", "SSH terminali aç"), Plain) {
+        *command = Some(Command::Shell(if e.dir {
+            path.into()
+        } else {
+            crate::remote::parent_dir(path).into()
+        }));
     }
     if e.dir {
         if plain_row(ui, tr!("Download", "İndir"), Plain)
@@ -129,7 +138,7 @@ impl Remote {
                 if ui.selectable_label(self.active.is_none(), title).clicked() {
                     picked.clone_from(&self.active);
                 }
-                for a in self.accounts.iter().filter(|a| a.visible) {
+                for a in self.accounts.iter().filter(|a| self.ftp_row(a)) {
                     if ui
                         .selectable_label(
                             self.active.as_ref() == Some(&a.id),
@@ -166,7 +175,7 @@ impl Remote {
     }
     fn account_rows(&mut self, ui: &mut egui::Ui) {
         ui.separator();
-        if self.accounts.is_empty() {
+        if !self.accounts.iter().any(|a| self.ftp_row(a)) {
             ui.vertical_centered(|ui| {
                 ui.add_space(14.);
                 if ui.button(tr!("New connection", "Yeni bağlantı")).clicked() {
@@ -203,6 +212,18 @@ impl Remote {
                         self.drop_local(&id, &path);
                     }
                     menu::context_menu(&response, |ui| {
+                        #[cfg(windows)]
+                        if self
+                            .get(&id)
+                            .is_some_and(crate::remote::Account::shell_enabled)
+                            && menu::plain_row(
+                                ui,
+                                tr!("Open SSH terminal", "SSH terminali aç"),
+                                menu::Mark::None,
+                            )
+                        {
+                            self.ssh.open(&id, None, false);
+                        }
                         if menu::plain_row(
                             ui,
                             if expanded {
@@ -240,19 +261,18 @@ impl Remote {
         }
     }
     fn file_toolbar(&mut self, ui: &mut egui::Ui, id: &str, dir: &str, readonly: bool) {
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 3.;
-            if icon_button(ui, Icon::Up, tr!("Parent folder", "Üst klasör")).clicked() {
-                self.browse(id, parent_dir(dir).to_owned());
+        let compact = !readonly && ui.available_width() < 185.;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.;
+            let up = icon_button(ui, Icon::Up, tr!("Parent folder", "Üst klasör")).clicked();
+            let refresh = icon_button(ui, Icon::Refresh, tr!("Refresh", "Yenile")).clicked();
+            if up || refresh {
+                self.browse(id, if up { parent_dir(dir) } else { dir }.to_owned());
             }
-            if icon_button(ui, Icon::Refresh, tr!("Refresh", "Yenile")).clicked() {
-                self.browse(id, dir.to_owned());
-            }
-            if icon_button(ui, Icon::CollapseAll, tr!("Collapse all", "Tümünü daralt")).clicked()
-                && let Some(v) = self.views.get_mut(id)
-            {
-                v.branches.clear();
-            }
+            let collapse = tr!("Collapse all", "Tümünü daralt");
+            let upload = tr!("Upload files", "Dosya yükle");
+            let folder = tr!("Upload folder", "Klasör yükle");
+            let mut fold = !compact && icon_button(ui, Icon::CollapseAll, collapse).clicked();
             if !readonly {
                 if icon_button(
                     ui,
@@ -265,20 +285,37 @@ impl Remote {
                     self.new_name.clear();
                     self.rename = Some((id.to_owned(), dir.to_owned()));
                 }
-                if icon_button(ui, Icon::Upload(false), tr!("Upload files", "Dosya yükle"))
-                    .clicked()
-                    && let Some(files) = rfd::FileDialog::new().pick_files()
-                {
-                    self.upload_selection(id, dir, files);
+                let (mut files, mut folders) = (false, false);
+                if compact {
+                    let more = ui
+                        .add_sized([24., 24.], egui::Button::new("•••").frame(false))
+                        .on_hover_text(tr!("More actions", "Diğer işlemler"));
+                    menu::popup_menu(&more).show(|ui| {
+                        files = menu::plain_row(ui, upload, menu::Mark::None);
+                        folders = menu::plain_row(ui, folder, menu::Mark::None);
+                        fold = menu::plain_row(ui, collapse, menu::Mark::None);
+                        if files || folders || fold {
+                            ui.close();
+                        }
+                    });
+                } else {
+                    files = icon_button(ui, Icon::Upload(false), upload).clicked();
+                    folders = icon_button(ui, Icon::Upload(true), folder).clicked();
                 }
-                if icon_button(ui, Icon::Upload(true), tr!("Upload folder", "Klasör yükle"))
-                    .clicked()
-                    && let Some(folder) = rfd::FileDialog::new().pick_folder()
-                    && let Ok(name) = local_name(&folder)
+                if files && let Some(paths) = rfd::FileDialog::new().pick_files() {
+                    self.upload_selection(id, dir, paths);
+                }
+                if folders
+                    && let Some(path) = rfd::FileDialog::new().pick_folder()
+                    && let Ok(name) = local_name(&path)
                 {
-                    self.enqueue(id, join(dir, name), Action::Upload(folder));
+                    self.enqueue(id, join(dir, name), Action::Upload(path));
                 }
             }
+            if fold && let Some(v) = self.views.get_mut(id) {
+                v.branches.clear();
+            }
+            ui.add_space((ui.available_width() - 26.).max(0.));
             if icon_button(ui, Icon::Close, tr!("Disconnect", "Bağlantıyı kes")).clicked() {
                 self.disconnect(id);
             }
@@ -287,6 +324,18 @@ impl Remote {
             .add(egui::Label::new(egui::RichText::new(dir).small().monospace()).truncate())
             .on_hover_text(dir);
         menu::context_menu(&path, |ui| {
+            #[cfg(windows)]
+            if self
+                .get(id)
+                .is_some_and(crate::remote::Account::shell_enabled)
+                && menu::plain_row(
+                    ui,
+                    tr!("Open SSH terminal", "SSH terminali aç"),
+                    menu::Mark::None,
+                )
+            {
+                self.ssh.open(id, Some(dir.to_owned()), true);
+            }
             if menu::plain_row(ui, tr!("Copy path", "Yolu kopyala"), menu::Mark::None) {
                 ui.ctx().copy_text(dir.to_owned());
             }
@@ -302,6 +351,7 @@ impl Remote {
             return;
         };
         let readonly = a.readonly;
+        let shell = cfg!(windows) && a.shell_enabled();
         let root = a.root.clone();
         let local = (!a.local.is_empty()).then(|| PathBuf::from(&a.local));
         let dir = self
@@ -310,15 +360,8 @@ impl Remote {
             .map_or_else(|| root.clone(), |v| v.dir.clone());
         let mut target = dir.clone();
         let mut command = None;
-        if a.live || readonly {
-            ui.horizontal(|ui| {
-                if a.live {
-                    badge(ui, tr!("Live", "Canlı"), Mark::Remove);
-                }
-                if readonly {
-                    badge(ui, tr!("Read only", "Salt okunur"), Mark::Server);
-                }
-            });
+        if readonly {
+            badge(ui, tr!("Read only", "Salt okunur"), Mark::Server);
         }
         let top = ui.cursor().top();
         ui.separator();
@@ -456,7 +499,15 @@ impl Remote {
                                 let dest = local.as_ref().and_then(|p| {
                                     Path::new(&path).strip_prefix(&root).ok().map(|s| p.join(s))
                                 });
-                                row_menu(ui, &path, e, readonly, dest.as_deref(), &mut command);
+                                row_menu(
+                                    ui,
+                                    &path,
+                                    e,
+                                    readonly,
+                                    shell,
+                                    dest.as_deref(),
+                                    &mut command,
+                                );
                             });
                             response.on_hover_ui(|ui| {
                                 ui.label(&path);
@@ -504,6 +555,12 @@ impl Remote {
             );
         }
         match command {
+            Some(Command::Shell(path)) => {
+                #[cfg(windows)]
+                self.ssh.open(&id, Some(path), true);
+                #[cfg(not(windows))]
+                drop(path);
+            }
             Some(Command::Request(path, action)) => self.enqueue(&id, path, action),
             Some(Command::Rename(path, name)) => {
                 self.rename = Some((id, path));
@@ -580,4 +637,33 @@ fn account_row(ui: &mut egui::Ui, text: &str, expanded: bool, listed: bool) -> e
         visuals.text_color(),
     );
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+#[cfg(test)]
+mod toolbar_tests {
+    use super::*;
+    #[test]
+    fn actions_and_disconnect_fit_one_row() {
+        let ctx = egui::Context::default();
+        assert!(crate::ui_style::configure_fonts(&ctx).is_ok());
+        let mut remote = Remote::default();
+        let _ = ctx.run(crate::diagnostics::diagnostics_raw_input(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                for width in [130., 148., 185., 190., 340.] {
+                    ui.scope(|ui| {
+                        ui.set_width(width);
+                        let top = ui.cursor().top();
+                        remote.file_toolbar(ui, "test", "/", false);
+                        let h = ui.min_rect().bottom() - top;
+                        assert!(h < 55., "{width} x {h}");
+                        assert!(
+                            ui.min_rect().width() <= width + 1.,
+                            "{width}: {:?}",
+                            ui.min_rect()
+                        );
+                    });
+                }
+            });
+        });
+    }
 }

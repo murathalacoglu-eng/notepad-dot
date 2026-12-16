@@ -5,8 +5,8 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "A native markdown editor with live preview, built with egui"
-keywords = ["markdown", "editor", "egui", "preview"]
+description = "Native Windows text, code and Markdown editor with large file editing, SSH and SFTP"
+keywords = ["markdown", "editor", "sftp", "ssh", "egui"]
 categories = ["text-editors", "gui"]
 
 # The exe is named after the app (`app_identity::APP_NAME`): NotepadDot.exe.
@@ -25,13 +25,32 @@ crate-type = ["cdylib"]
 workspace = true
 
 [dependencies]
+spellbook = "=0.4.2"
+flate2 = "1"
+url = "2"
+tree-sitter = "0.26"
+tree-sitter-php = "0.25"
+tree-sitter-python = "0.25"
+tree-sitter-javascript = "0.25"
+tree-sitter-typescript = "0.23"
+tree-sitter-html = "0.23"
+tree-sitter-css = "0.25"
+tree-sitter-json = "0.24"
+tree-sitter-xml = "0.7"
+tree-sitter-sequel = "0.3"
+ignore = "0.4"
+regex = "1"
+quick-xml = "0.41"
+serde_json = "1"
 encoding_rs = "0.8"
 chardetng = "0.1"
 argon2 = "0.5"
 chacha20poly1305 = "0.10"
 sha2 = "0.10"
 base64 = "0.22"
-ssh2 = "0.9"
+# WinCNG lacks Ed25519 and Curve25519 in libssh2. Keep SSH and SFTP
+# interoperable with servers which only offer modern host keys and KEX.
+ssh2 = { version = "0.9", features = ["openssl-on-win32"] }
 suppaftp = { version = "13.1", features = ["native-tls"] }
 tempfile = "3"
 zeroize = "1"

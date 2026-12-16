@@ -429,18 +429,29 @@ impl RustdownApp {
                 bar.ui(ui, |ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         self.settings_button(ui);
+                        self.help_button(ui, vec2(28., ROW_CONTROL_HEIGHT));
                         // Wraps onto a second line only in narrow windows.
                         let layout =
                             egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true);
                         ui.with_layout(layout, |ui| {
-                            ui.spacing_mut().item_spacing.x = MENU_TITLE_GAP;
-                            // Give the longer Turkish titles less padding on small windows.
-                            if ui.available_width() < 760.0 {
-                                ui.spacing_mut().button_padding.x = 2.0;
-                                ui.spacing_mut().item_spacing.x = 2.0;
-                            }
+                            // Leave room for all five menus and the formatting group.
+                            let width = ui.available_width();
+                            let (padding, gap) = if width < 660.0 {
+                                (1.0, 2.0)
+                            } else if width < 760.0 {
+                                (2.0, 2.0)
+                            } else if width < 1080.0 {
+                                (6.0, 3.0)
+                            } else {
+                                (MENU_TITLE_PADDING_X, MENU_TITLE_GAP)
+                            };
+                            ui.spacing_mut().button_padding.x = padding;
+                            ui.spacing_mut().item_spacing.x = gap;
                             self.menus(ui);
-                            if self.show_format_toolbar && self.tab().reader.is_none() {
+                            if self.show_format_toolbar
+                                && self.tab().reader.is_none()
+                                && !self.coding()
+                            {
                                 ui.spacing_mut().item_spacing.x = format_toolbar::CONTROL_GAP;
                                 let free = Rangef::new(
                                     ui.cursor().left() + FORMAT_GROUP_MIN_GAP,
@@ -477,9 +488,6 @@ impl RustdownApp {
             slide_in(ui);
             self.edit_menu(ui);
         });
-        if edit.inner.is_none() {
-            self.forget_undo_cache();
-        }
         let view = ui.menu_button(tr!("View", "Görünüm"), |ui| {
             slide_in(ui);
             self.view_menu(ui);
@@ -488,6 +496,14 @@ impl RustdownApp {
             slide_in(ui);
             self.remote_menu(ui);
         });
+        #[cfg(windows)]
+        {
+            let ssh = ui.menu_button("SSH", |ui| {
+                slide_in(ui);
+                self.ssh_menu(ui);
+            });
+            register_bar_menu(&ssh.response, true);
+        }
         for title in [
             &file.response,
             &edit.response,
@@ -577,6 +593,14 @@ impl RustdownApp {
     fn edit_menu(&mut self, ui: &mut egui::Ui) {
         hide_lead_column(ui);
         let can = self.edit_availability(ui.ctx());
+        for tool in [
+            crate::editing::Tool::Palette,
+            crate::editing::Tool::Transforms,
+            crate::editing::Tool::Advanced,
+        ] {
+            self.menu_item(ui, tool.label(), AppCommand::Tool(tool));
+        }
+        separator(ui);
         for (index, group) in EDIT_MENU_GROUPS.into_iter().enumerate() {
             if index > 0 {
                 separator(ui);
@@ -624,6 +648,15 @@ impl RustdownApp {
                 AppCommand::ToggleStatusBar,
             ),
             (
+                tr!("Line numbers", "Satır numaraları"),
+                if self.coding() {
+                    !self.code.settings.hide_numbers
+                } else {
+                    self.desk.prefs.numbers
+                },
+                AppCommand::ToggleNumbers,
+            ),
+            (
                 tr!("Word wrap", "Satır kaydırma"),
                 self.word_wrap,
                 AppCommand::ToggleWordWrap,
@@ -650,6 +683,18 @@ impl RustdownApp {
             ),
         ] {
             self.menu_toggle(ui, label, checked, cmd);
+        }
+        if menu_row(
+            ui,
+            tr!("Spelling languages", "Yazım denetimi dilleri"),
+            Mark::None,
+            &Trailing::Nothing,
+            true,
+        )
+        .clicked()
+        {
+            self.spell.options = Some(self.spell.languages);
+            ui.close();
         }
         self.explorer_view_menu_items(ui);
         #[cfg(windows)]
@@ -712,6 +757,8 @@ impl RustdownApp {
     }
 
     fn settings_menu(&mut self, ui: &mut egui::Ui) {
+        let tool = crate::editing::Tool::Settings;
+        self.menu_item(ui, tool.label(), AppCommand::Tool(tool));
         if menu_row(
             ui,
             tr!("Keyboard shortcuts", "Klavye kısayolları"),
@@ -1275,6 +1322,8 @@ mod tests {
         let mut ui = Harness::new();
         let mut app = RustdownApp::default();
         let output = ui.settle(&mut app);
+        #[cfg(windows)]
+        assert!(find_text(&output, "SSH").is_some());
         for label in ["Dosya", "Düzenle", "Görünüm", "FTP/SFTP"] {
             assert!(find_text(&output, label).is_some(), "{label}");
         }
