@@ -326,24 +326,30 @@ impl RustdownApp {
         if !entries.contains_key(uri) || entries.len() > 20 {
             return None;
         }
-        let mut extra = vec![];
+        let mut extra: Vec<super::panels::Review> = vec![];
         let mut total = 0;
         for (path, items) in entries {
             if path == uri {
                 continue;
             }
             let url = Url::parse(path).ok()?;
-            if url.host().is_some() {
+            if url.scheme() != "file" || url.host().is_some() {
                 return None;
             }
             let path = url.to_file_path().ok()?;
+            // Windows can give us an 8.3 path and the server its long form.
+            // Resolve both exactly as when activating an already open file.
+            let canonical = crate::tab::canonical_path(&path);
             let tab = self.tabs.iter().find(|tab| {
-                tab.doc.path.as_ref() == Some(&path)
-                    && tab.remote.is_none()
-                    && !tab.doc.dirty
-                    && tab.reader.is_none()
+                tab.remote.is_none() && tab.reader.is_none() && tab.has_path(&canonical)
             })?;
-            if tab.id == self.tab().id || tab.key() == "env" || tab.doc.text.len() > 1024 * 1024 {
+            if tab.id == self.tab().id
+                || tab.doc.dirty
+                || tab.key() == "env"
+                || super::language::key(&canonical) == "env"
+                || tab.doc.text.len() > 1024 * 1024
+                || extra.iter().any(|r| r.id == tab.id)
+            {
                 return None;
             }
             let out = edits(&tab.doc.text, items)?;
@@ -595,7 +601,10 @@ while True:
         let edits = json!([{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":3}},"newText":"xyz"}]);
         let changes = json!({(first.as_str()):edits,(second.as_str()):edits});
         assert!(app.review_workspace(&changes, first.as_str()).is_none());
-        app.open_path(b);
+        // Cover alternate path spellings even on hosts without 8.3 aliases.
+        let subdir = tmp.path().join("nested");
+        std::fs::create_dir(&subdir)?;
+        app.open_path(subdir.join("..").join("b.js"));
         app.activate_tab(0);
         assert!(app.review_workspace(&changes, first.as_str()).is_some());
         assert_eq!(app.code.related.len(), 1);
