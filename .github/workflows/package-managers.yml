@@ -36,7 +36,7 @@ jobs:
           if ($v -notlike "$want*") { throw "version $v does not match the manifest ($want)" }
           $out = & "$env:USERPROFILE\scoop\shims\notepaddot.exe" --version 2>&1 | Out-String
           Write-Host "notepaddot --version: $out"
-          $lnk = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Scoop Apps\Notepad. Markdown.lnk"
+          $lnk = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Scoop Apps\Notepad..lnk"
           if (-not (Test-Path $lnk)) { throw "the Start menu shortcut is missing" }
           scoop uninstall notepaddot
           if (Test-Path "$dir\NotepadDot.exe") { throw "NotepadDot.exe is still there after the uninstall" }

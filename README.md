@@ -10,14 +10,14 @@ Edit PHP, JavaScript, Python, SQL and Markdown in one native Windows app. Search
 
 **Windows 10 / 11 x64** · **12 languages** · **Portable ZIP or installer** · **MIT**
 
-| Download 1.4.2 | Choose this if you want to… |
+| Download 1.4.3 | Choose this if you want to… |
 | --- | --- |
-| **[Windows installer · Kurulum EXE](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.4.2/NotepadDot-1.4.2-setup.exe)** | Add a Start menu entry, register file types or enable Markdown preview in File Explorer. |
-| **[Portable edition · Taşınabilir ZIP](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.4.2/NotepadDot-1.4.2-portable.zip)** | Extract the ZIP and run `NotepadDot.exe`. Settings stay in the adjacent `data` folder. |
+| **[Windows installer · Kurulum EXE](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.4.3/NotepadDot-1.4.3-setup.exe)** | Add a Start menu entry, register file types or enable Markdown preview in File Explorer. |
+| **[Portable edition · Taşınabilir ZIP](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.4.3/NotepadDot-1.4.3-portable.zip)** | Extract the ZIP and run `NotepadDot.exe`. Settings stay in the adjacent `data` folder. |
 
-The binaries are unsigned. Compare the SHA-256 hash with the matching checksum on the [release page](https://github.com/murathalacoglu-eng/notepad-dot/releases/tag/v1.4.2) before running them.
+The binaries are unsigned. Compare the SHA-256 hash with the matching checksum on the [release page](https://github.com/murathalacoglu-eng/notepad-dot/releases/tag/v1.4.3) before running them.
 
-**[What’s new in 1.4.2 · Yenilikler](docs/releases/1.4.2.md)** · [Code](#code-editor) · [Large files](#large-file-editor-for-windows) · [File transfers](#ftp-ftps-and-sftp-editor-for-windows) · [SSH](#ssh-terminal--ssh-terminali) · [Markdown](#markdown-logs-and-everyday-text) · [Build](#build-from-source)
+**[What’s new in 1.4.3 · Yenilikler](docs/releases/1.4.3.md)** · [Code](#code-editor) · [Large files](#large-file-editor-for-windows) · [File transfers](#ftp-ftps-and-sftp-editor-for-windows) · [SSH](#ssh-terminal--ssh-terminali) · [Markdown](#markdown-logs-and-everyday-text) · [Build](#build-from-source)
 
 ## Code editor
 
@@ -63,7 +63,7 @@ Working with a big log file? Open it with **Ctrl+O**. At 8 MiB, Notepad. switche
 | FTPS | Explicit TLS with certificate validation. |
 | FTP | Passive, binary transfer. Passwords and data travel in clear text. Use SFTP or FTPS when available. |
 
-**Explorer and transfers.** Click a folder to expand it in the tree. Double-click to enter it. With a file or folder focused, use **F2** to rename it or **Delete** to review a deletion. Read-only accounts disable both commands. Hover over toolbar icons for hints. Click the **Transfers** heading and drag the top edge to resize the panel. Collapse the panel to keep transfers running. Closing it disconnects, cancels the current and queued transfers, and keeps the panel hidden across restarts until you choose **View → Transfers**. Connection failures still open a dialog with retry and connection settings.
+**Explorer and transfers.** Click a folder to expand it in the tree. Double-click to enter it. A thin line under **Refresh** shows that a request is in progress. The search box and file list stay in place while the folder loads. With a file or folder focused, use **F2** to rename it or **Delete** to review a deletion. Read-only accounts disable both commands. Hover over toolbar icons for hints. Click the **Transfers** heading and drag the top edge to resize the panel. Collapse the panel to keep transfers running. Closing it disconnects, cancels the current and queued transfers, and keeps the panel hidden across restarts until you choose **View → Transfers**. Connection failures still open a dialog with retry and connection settings.
 
 **Folders.** Right-click a folder and choose **Download**, then pick its parent folder on your PC. The app creates a new folder with the original name and keeps empty subfolders. It stops if the destination already exists. Confirming **Delete** permanently removes the folder and all its contents, including hidden files. Cancelling a batch leaves completed changes in place. Cancelling a save prompt keeps the expanded folders open.
 
@@ -96,7 +96,7 @@ parallel = 3
 3. **Ctrl+S** ile kaydederken hesap ve yolu kontrol edin. Sunucudaki dosya değişmişse kayıt durur. **Sunucuda farklı kaydet** veya **Yerel kopya kaydet** ile çalışmanızı koruyabilirsiniz. Yeni dosya ve klasörleri hesap paneline sürükleyip bırakarak yükleyebilirsiniz.
 4. Normal boyutlu bir dosyanın yüklemesi başarısız olduysa aynı Windows kullanıcısıyla aynı hesap ve dosyayı yeniden açın. Kurtarma kopyası varsa **FTP/SFTP → Gönderilmemiş değişiklikleri kurtar** seçeneği görünür. Değişiklikleri denetleyip yeniden kaydedin.
 
-**Gezgin ve aktarımlar.** Klasörü ağaçta genişletmek için bir kez, içine girmek için iki kez tıklayın. Dosya veya klasör seçiliyken **F2** ile adını değiştirebilir, **Delete** ile silme onayını açabilirsiniz. Bu işlemler salt okunur hesaplarda devre dışıdır. Araç simgelerinin açıklamalarını görmek için üzerlerinde bekleyin. **Aktarımlar** başlığına tıklayarak paneli genişletin ve üst kenarından sürükleyerek boyutunu ayarlayın. Paneli daraltırsanız aktarımlar sürer. Paneli kapatırsanız bağlantı kesilir ve bekleyen işler iptal edilir. **Görünüm → Aktarımlar** seçilene kadar uygulamayı yeniden başlattığınızda da kapalı kalır. Bağlantı hatalarında açılan pencereden yeniden deneyebilir veya bağlantı ayarlarını düzenleyebilirsiniz.
+**Gezgin ve aktarımlar.** Klasörü ağaçta genişletmek için bir kez, içine girmek için iki kez tıklayın. Klasör yüklenirken **Yenile** simgesinin altında ince bir çizgi görünür. Arama kutusu ve dosya listesi yerinde kalır. Dosya veya klasör seçiliyken **F2** ile adını değiştirebilir, **Delete** ile silme onayını açabilirsiniz. Bu işlemler salt okunur hesaplarda devre dışıdır. Araç simgelerinin açıklamalarını görmek için üzerlerinde bekleyin. **Aktarımlar** başlığına tıklayarak paneli genişletin ve üst kenarından sürükleyerek boyutunu ayarlayın. Paneli daraltırsanız aktarımlar sürer. Paneli kapatırsanız bağlantı kesilir ve bekleyen işler iptal edilir. **Görünüm → Aktarımlar** seçilene kadar uygulamayı yeniden başlattığınızda da kapalı kalır. Bağlantı hatalarında açılan pencereden yeniden deneyebilir veya bağlantı ayarlarını düzenleyebilirsiniz.
 
 **Klasörler.** Klasöre sağ tıklayıp **İndir** seçeneğini kullanın. Bilgisayarınızda hedef olarak bir üst klasörü seçin. Uygulama aynı adla yeni bir klasör oluşturur ve boş alt klasörleri de korur. Hedefte aynı adlı bir klasör varsa işlem durur. Silmeyi onaylarsanız gizli dosyalar dahil tüm içerik kalıcı olarak silinir. Toplu işlemi iptal etmek tamamlanan adımları geri almaz. Kaydetme sırasında yükleme onayını iptal ederseniz açık klasörler korunur.
 

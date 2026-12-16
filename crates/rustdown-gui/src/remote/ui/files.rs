@@ -265,7 +265,21 @@ impl Remote {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.;
             let up = icon_button(ui, Icon::Up, tr!("Parent folder", "Üst klasör")).clicked();
-            let refresh = icon_button(ui, Icon::Refresh, tr!("Refresh", "Yenile")).clicked();
+            // Keep the header and the scroll viewport fixed while the server responds.
+            // The existing disconnect button also cancels pending work.
+            let busy = self.busy(id);
+            let refresh = if busy {
+                let pending = icon_button(ui, Icon::Refresh, tr!("Loading…", "Yükleniyor…"));
+                let rect = pending.rect.shrink(3.);
+                ui.painter().hline(
+                    rect.x_range(),
+                    rect.bottom(),
+                    egui::Stroke::new(2., ui.visuals().hyperlink_color),
+                );
+                false
+            } else {
+                icon_button(ui, Icon::Refresh, tr!("Refresh", "Yenile")).clicked()
+            };
             if up || refresh {
                 self.browse(id, if up { parent_dir(dir) } else { dir }.to_owned());
             }
@@ -316,7 +330,13 @@ impl Remote {
                 v.branches.clear();
             }
             ui.add_space((ui.available_width() - 26.).max(0.));
-            if icon_button(ui, Icon::Close, tr!("Disconnect", "Bağlantıyı kes")).clicked() {
+            let close = icon_button(ui, Icon::Close, tr!("Disconnect", "Bağlantıyı kes"));
+            let close = if busy {
+                close.on_hover_text(tr!("Cancel", "İptal"))
+            } else {
+                close
+            };
+            if close.clicked() {
                 self.disconnect(id);
             }
         });
@@ -376,18 +396,6 @@ impl Remote {
             return;
         }
         let busy = self.busy(&id);
-        if busy {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.weak(tr!("Loading…", "Yükleniyor…"));
-                if ui.button(tr!("Cancel", "İptal")).clicked() {
-                    self.disconnect(&id);
-                }
-            });
-        }
-        if self.active.is_none() {
-            return;
-        }
         if let Some(view) = self.views.get_mut(&id) {
             ui.horizontal(|ui| {
                 ui.add_space(4.);
@@ -642,6 +650,66 @@ fn account_row(ui: &mut egui::Ui, text: &str, expanded: bool, listed: bool) -> e
 #[cfg(test)]
 mod toolbar_tests {
     use super::*;
+    #[test]
+    fn folder_requests_never_move_existing_rows() -> Result<(), &'static str> {
+        use crate::test_harness::Harness;
+        let driver = Harness::new();
+        let ctx = &driver.ctx;
+        let mut remote = Remote::default();
+        let mut account = crate::remote::Account::new();
+        account.name = "Example".into();
+        let id = account.id.clone();
+        remote.accounts.push(account);
+        remote.active = Some(id.clone());
+        let mut view = View {
+            dir: "/www".into(),
+            ..Default::default()
+        };
+        view.rows.push(Entry {
+            name: "assets".into(),
+            dir: true,
+            size: 0,
+        });
+        view.rows.push(Entry {
+            name: "index.php".into(),
+            dir: false,
+            size: 100,
+        });
+        remote.views.insert(id.clone(), view);
+        for width in [158., 220., 360.] {
+            let frame = |r: &mut Remote| -> Result<_, &'static str> {
+                let mut raw = crate::diagnostics::diagnostics_raw_input();
+                raw.screen_rect = Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width + 16., 540.),
+                ));
+                let _ = ctx.run(raw, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        r.panel(ui);
+                    });
+                });
+                let row = |path: &str| {
+                    ctx.read_response(egui::Id::new(("ftp_entry", &id, path)))
+                        .map(|response| response.rect)
+                        .ok_or("missing row")
+                };
+                Ok((row("/www/assets")?, row("/www/index.php")?))
+            };
+            let _ = frame(&mut remote)?;
+            let before = frame(&mut remote)?;
+            assert!((before.0.width() - width).abs() < 1.);
+            remote.enqueue(&id, "/www/assets".into(), Action::Expand);
+            assert!(remote.busy(&id));
+            assert_eq!(frame(&mut remote)?, before);
+            remote.queue.clear();
+            assert_eq!(frame(&mut remote)?, before);
+            remote.browse(&id, "/www".into());
+            assert_eq!(frame(&mut remote)?, before);
+            remote.queue.clear();
+            assert_eq!(frame(&mut remote)?, before);
+        }
+        Ok(())
+    }
     #[test]
     fn actions_and_disconnect_fit_one_row() {
         let ctx = egui::Context::default();

@@ -7,9 +7,25 @@ $setup = @(Get-ChildItem -Path dist -Filter 'NotepadDot-*-setup.exe')
 if ($setup.Count -ne 1) { throw 'Expected one setup executable' }
 $dir = Join-Path $env:RUNNER_TEMP 'NotepadDot test install'
 $flags = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
-$install = Start-Process -FilePath $setup[0].FullName -ArgumentList "$flags /TASKS=fileassoc /DIR=""$dir""" -WindowStyle Hidden -Wait -PassThru
+$folders = @([Environment]::GetFolderPath('Programs'), [Environment]::GetFolderPath('Desktop'))
+$shell = New-Object -ComObject WScript.Shell
+foreach ($folder in $folders) {
+    $old = $shell.CreateShortcut((Join-Path $folder 'Notepad. Markdown.lnk'))
+    $old.TargetPath = Join-Path $dir 'NotepadDot.exe'
+    $old.Save()
+}
+$install = Start-Process -FilePath $setup[0].FullName -ArgumentList "$flags /TASKS=fileassoc,desktopicon /DIR=""$dir""" -WindowStyle Hidden -Wait -PassThru
 if ($install.ExitCode) { throw "Setup failed ($($install.ExitCode))" }
 $exe = Join-Path $dir 'NotepadDot.exe'
+foreach ($folder in $folders) {
+    $shortcut = Join-Path $folder 'Notepad..lnk'
+    if (!(Test-Path -LiteralPath $shortcut) -or $shell.CreateShortcut($shortcut).TargetPath -ne $exe) {
+        throw "Invalid Notepad. shortcut in $folder"
+    }
+    if (Test-Path -LiteralPath (Join-Path $folder 'Notepad. Markdown.lnk')) {
+        throw "Leftover Markdown shortcut in $folder"
+    }
+}
 $command = '"{0}" "%1"' -f $exe
 $types = Get-Item -LiteralPath 'HKCU:\Software\notepaddot\Capabilities\FileAssociations'
 foreach ($ext in '.txt','.md','.log','.ini','.env','.cfg','.json') {

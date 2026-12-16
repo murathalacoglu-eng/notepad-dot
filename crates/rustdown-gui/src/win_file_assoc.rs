@@ -27,7 +27,6 @@ pub(crate) const SUPPORTED: bool = cfg!(windows);
 pub(crate) const DEFAULT_APPS_URI: &str =
     concat!("ms-settings:defaultapps?registeredAppUser=", app_id!());
 
-const APP_DESCRIPTION: &str = "Not Defteri tarzında Markdown düzenleyici";
 const DOCUMENT_TYPE_NAME: &str = "Markdown Belgesi";
 const EXTENSIONS: [&str; 2] = [".md", ".markdown"];
 /// Plain text files: their own `ProgID` (type name "Text Document").
@@ -275,7 +274,7 @@ fn register_ops(names: &Names, display_name: &str, exe: &str) -> Vec<RegOp> {
     ops.push(set(
         capabilities,
         "ApplicationDescription",
-        tr!("Notepad-style Markdown editor", APP_DESCRIPTION),
+        crate::app_identity::description(),
     ));
     ops.push(set(capabilities, "ApplicationIcon", &icon));
     for (ext, prog_id) in names.extensions() {
@@ -703,7 +702,7 @@ mod tests {
             sz(
                 &capabilities,
                 "ApplicationDescription",
-                "Not Defteri tarzında Markdown düzenleyici",
+                "Windows için metin, kod ve Markdown düzenleyicisi.",
             ),
             sz(&capabilities, "ApplicationIcon", icon),
             sz(&associations, ".md", &prog_id),

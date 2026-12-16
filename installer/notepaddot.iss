@@ -62,9 +62,15 @@ Source: "{#SourceDir}\notepaddot_preview.dll"; DestDir: "{app}"; Flags: ignoreve
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"
 Source: "..\THIRD-PARTY-NOTICES.md"; DestDir: "{app}"
 
+[InstallDelete]
+; Shortcuts created by earlier versions of this installer.
+Type: files; Name: "{autoprograms}\Notepad. Markdown.lnk"
+Type: files; Name: "{autodesktop}\Notepad. Markdown.lnk"
+
 [Icons]
-Name: "{autoprograms}\Notepad. Markdown"; Filename: "{app}\NotepadDot.exe"
-Name: "{autodesktop}\Notepad. Markdown"; Filename: "{app}\NotepadDot.exe"; Tasks: desktopicon
+; Setup appends .lnk, so the dot in the display name is preserved.
+Name: "{autoprograms}\Notepad."; Filename: "{app}\NotepadDot.exe"
+Name: "{autodesktop}\Notepad."; Filename: "{app}\NotepadDot.exe"; Tasks: desktopicon
 
 [Run]
 ; In this order: unregistering the file types also removes the preview handler.

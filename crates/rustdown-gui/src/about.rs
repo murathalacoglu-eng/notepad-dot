@@ -70,10 +70,7 @@ impl RustdownApp {
                     "Sürüm {}",
                     app_identity::VERSION
                 ));
-                ui.label(tr!(
-                    "A Notepad-style Markdown editor for Windows.",
-                    app_identity::DESCRIPTION
-                ));
+                ui.label(app_identity::description());
                 ui.horizontal_wrapped(|ui| {
                     ui.hyperlink_to(
                         "GitHub · murathalacoglu-eng/notepad-dot",

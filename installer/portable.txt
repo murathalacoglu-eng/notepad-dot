@@ -5,5 +5,5 @@ open tabs and crash log in the "data" folder next to it, and changes nothing
 in your user profile. Delete this file to keep them in your profile instead.
 
 The portable version has no File Explorer preview pane: that needs the
-installer. Settings > "Make Notepad. the default for .md and .txt files"
+installer. Settings > "Make Notepad. the default text editor…"
 still works, and writes to the registry.

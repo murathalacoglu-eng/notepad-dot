@@ -39,7 +39,13 @@ pub(crate) const LEGACY_APP_IDS: &[&str] = &["rustdown"];
 pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub(crate) const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
 pub(crate) const DOWNLOADS: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/releases/latest");
-pub(crate) const DESCRIPTION: &str = "Windows için Not Defteri tarzında bir Markdown düzenleyici.";
+
+pub(crate) fn description() -> &'static str {
+    tr!(
+        "A text, code and Markdown editor for Windows.",
+        "Windows için metin, kod ve Markdown düzenleyicisi."
+    )
+}
 
 /// The license and the third-party notices, shown from the About box.
 pub(crate) const LICENSE_TEXT: &str = include_str!("../../../LICENSE");
