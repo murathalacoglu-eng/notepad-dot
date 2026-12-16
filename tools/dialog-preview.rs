@@ -83,7 +83,7 @@ mod preview {
             ctx.set_theme(theme);
 
             let mut textures=std::collections::HashMap::new();
-            for scene in ["tree","error"] {
+            for scene in ["tree","error","manager","text","delete","preview"] {
                 let mut app = RustdownApp::default();
                 let mut a = Account::new();
                 a.name = "İstanbul".into();
@@ -92,6 +92,10 @@ mod preview {
                 let mut b=Account::new();
                 b.name="Arşiv".into();
                 b.protocol=Protocol::Ftps;
+                a.user="web".into();
+                b.host="archive.example.org".into();
+                b.port=21;
+                b.user="backup".into();
                 app.remote.accounts=vec![a,b];
                 app.remote.active=Some(id.clone());
                 app.show_explorer=true;
@@ -106,6 +110,14 @@ mod preview {
                 app.remote.history.push_back(TransferLog{account:"İstanbul".into(),operation:"Yükle",path:"/www/assets/shop.js".into(),error:None});
                 app.remote.history.push_back(TransferLog{account:"İstanbul".into(),operation:"İndir",path:"/www/assets/main.css".into(),error:None});
                 app.remote.show_queue=true;
+                if scene=="manager"{app.remote.manager=true;}
+                if scene=="text"||scene=="preview"{
+                    app.remote.manager=true;
+                    let mut edit=profiles_text::Edit::new(&app.remote.accounts,false).map_err(std::io::Error::other)?;
+                    if scene=="preview"{edit.preview=Some(app.remote.accounts.clone());}
+                    app.remote.text_edit=Some(edit);
+                }
+                if scene=="delete"{app.remote.confirm=Some(Job{account:id.clone(),path:"/www/assets".into(),action:Action::Delete(true)});}
                 if scene=="error" {
                     app.remote.failed=Some(Job{account:id,path:"/www".into(),action:Action::List});
                     app.remote.failure_notice=Some("Sunucu adını ve internet bağlantınızı kontrol edin.".into());

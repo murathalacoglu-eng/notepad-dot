@@ -4,6 +4,7 @@ use super::{
 use eframe::egui;
 mod dialog;
 mod files;
+mod text;
 mod transfers;
 use dialog::{Mark, actions, badge, caption, card, detail, field, identity, input, primary, sheet};
 fn cancel(ui: &mut egui::Ui) -> bool {
@@ -218,6 +219,14 @@ impl Remote {
                     caption(ui, tr!("Timeout (s)", "Zaman aşımı (sn)"));
                     ui.add(egui::DragValue::new(&mut a.timeout).range(3..=120));
                 });
+                ui.horizontal_wrapped(|ui| {
+                    caption(ui, tr!("Parallel transfers", "Eşzamanlı aktarım"));
+                    ui.add(egui::Slider::new(&mut a.parallel, 1..=super::MAX_PARALLEL));
+                });
+                ui.weak(tr!(
+                    "Fewer connections are used if the server limits them.",
+                    "Sunucu sınır koyarsa daha az bağlantı kullanılır."
+                ));
                 if dialog::switch(
                     ui,
                     &mut a.startup,
@@ -289,6 +298,10 @@ impl Remote {
     fn profiles(&mut self, ui: &mut egui::Ui, open: &[String]) {
         if let Some(error) = &self.store_error {
             ui.label(error);
+            return;
+        }
+        if let Some(edit) = self.text_edit.take() {
+            self.text_page(ui, open, edit);
             return;
         }
         if let Some(id) = self.remove.clone() {
@@ -378,6 +391,12 @@ impl Remote {
             {
                 self.archive = true;
                 self.message.clear();
+            }
+            if ui
+                .button(tr!("Edit as text", "Metin olarak düzenle"))
+                .clicked()
+            {
+                self.open_text();
             }
         });
         if self.accounts.is_empty() {
@@ -689,6 +708,13 @@ impl RustdownApp {
             self.remote.draft = None;
             ui.close();
         }
+        if ui
+            .button(tr!("Edit as text", "Metin olarak düzenle"))
+            .clicked()
+        {
+            self.remote.open_text();
+            ui.close();
+        }
         ui.separator();
         let mut changed = false;
         let mut open = None;
@@ -850,6 +876,12 @@ impl RustdownApp {
                         Mark::Server,
                     )
                 }
+            } else if r.text_edit.is_some() {
+                (
+                    "text_accounts",
+                    tr!("Edit as text", "Metin olarak düzenle"),
+                    Mark::File,
+                )
             } else if r.archive {
                 (
                     "transfer_accounts",
@@ -863,7 +895,8 @@ impl RustdownApp {
                     Mark::Server,
                 )
             };
-            let closed = sheet(ctx, id, title, mark, 550., |ui| {
+            let width = if r.text_edit.is_some() { 690. } else { 550. };
+            let closed = sheet(ctx, id, title, mark, width, |ui| {
                 r.profiles(ui, &open);
                 if !r.message.is_empty() {
                     ui.label(egui::RichText::new(&r.message).strong());
@@ -874,6 +907,7 @@ impl RustdownApp {
                 r.draft = None;
                 r.remove = None;
                 r.archive = false;
+                r.close_text(ctx);
                 r.imports.clear();
                 r.legacy = None;
                 r.legacy_pass = zeroize::Zeroizing::default();
@@ -1122,7 +1156,28 @@ impl RustdownApp {
                     }
                 });
                 let label = match &j.action {
-                    Action::Delete(_) => tr!("Delete", "Sil"),
+                    Action::Delete(true) => {
+                        ui.colored_label(ui.visuals().warn_fg_color,tr!("All files, hidden files and subfolders will be permanently deleted.","Tüm dosyalar, gizli dosyalar ve alt klasörler kalıcı olarak silinecek."));
+                        tr!("Delete folder and contents", "Klasörü ve içeriğini sil")
+                    }
+                    Action::Delete(false) => tr!("Delete", "Sil"),
+                    Action::UploadMany(files) => {
+                        ui.label(format!(
+                            "{} · {}",
+                            tr!("Upload files", "Dosya yükle"),
+                            files.len()
+                        ));
+                        egui::ScrollArea::vertical()
+                            .id_salt("upload_list")
+                            .max_height(145.)
+                            .show(ui, |ui| {
+                                for path in files.iter() {
+                                    ui.label(path.display().to_string());
+                                }
+                            });
+                        ui.small(tr!("Sensitive files excluded", "Hassas dosyalar hariç"));
+                        tr!("Upload", "Yükle")
+                    }
                     Action::Rename(to) => {
                         ui.label(format!("→ {to}"));
                         tr!("Rename", "Yeniden adlandır")
@@ -1172,21 +1227,22 @@ impl RustdownApp {
                     if primary(
                         ui,
                         label,
-                        !blocked && valid_path(&j.path) && !j.path.ends_with('/'),
+                        !blocked
+                            && valid_path(&j.path)
+                            && (!j.path.ends_with('/')
+                                || matches!(j.action, Action::UploadMany(_))),
                         mark == Mark::Remove,
                     ) {
                         r.start(ctx, j.clone());
                         keep = false;
                     }
                     if cancel(ui) {
-                        r.disconnect(&j.account);
                         keep = false;
                     }
                 });
             });
-            if closed {
-                r.disconnect(&j.account);
-            }
+            // No network work has started. Dismissing a confirmation must
+            // leave the connection, folder tree and other accounts intact.
             keep &= !closed;
             if keep {
                 r.confirm = Some(j);

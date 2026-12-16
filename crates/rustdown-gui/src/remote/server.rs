@@ -1,9 +1,9 @@
 //! All network operations run on a worker, never on the egui thread.
+mod batch;
 use super::{Account, Protocol, Result, err, safe_name};
 use base64::{Engine as _, engine::general_purpose::STANDARD_NO_PAD};
 use sha2::{Digest as _, Sha256};
 use std::{
-    fs,
     io::{Read, Write},
     net::{TcpStream, ToSocketAddrs as _},
     path::Path,
@@ -14,8 +14,8 @@ use suppaftp::{NativeTlsConnector, NativeTlsFtpStream as Ftp, native_tls::TlsCon
 pub(super) type Hash = [u8; 32];
 #[derive(Default)]
 struct Sockets {
-    control: Option<TcpStream>,
-    data: Option<TcpStream>,
+    control: std::collections::HashMap<std::thread::ThreadId, TcpStream>,
+    data: std::collections::HashMap<std::thread::ThreadId, TcpStream>,
     stopped: bool,
     replacing: bool,
 }
@@ -29,13 +29,15 @@ impl Sockets {
         } else {
             &mut self.control
         };
-        *slot = Some(stream.try_clone()?);
+        slot.insert(std::thread::current().id(), stream.try_clone()?);
         Ok(())
     }
 }
 #[derive(Default)]
 pub(super) struct Progress {
     pub bytes: AtomicU64,
+    pub completed: std::sync::atomic::AtomicUsize,
+    pub total: std::sync::atomic::AtomicUsize,
     pub cancel: AtomicBool,
     pub paused: AtomicBool,
     sockets: std::sync::Arc<std::sync::Mutex<Sockets>>,
@@ -57,9 +59,12 @@ impl Progress {
                 return false;
             }
             sockets.stopped = true;
-            (sockets.control.take(), sockets.data.take())
+            (
+                std::mem::take(&mut sockets.control),
+                std::mem::take(&mut sockets.data),
+            )
         };
-        for stream in [data, control].into_iter().flatten() {
+        for stream in data.into_values().chain(control.into_values()) {
             let _ = stream.shutdown(std::net::Shutdown::Both);
         }
         true
@@ -75,7 +80,7 @@ impl Progress {
     }
     fn copy(&self, mut src: impl Read, mut dst: impl Write) -> Result<Hash> {
         let mut hash = Sha256::new();
-        let mut buf = vec![0; 65536];
+        let mut buf = vec![0; 256 * 1024];
         loop {
             self.check()?;
             let n = src.read(&mut buf).map_err(err)?;
@@ -274,11 +279,27 @@ pub(super) fn connect_using(
 }
 impl Server {
     pub fn list(&mut self, path: &str) -> Result<Vec<Entry>> {
+        self.entries(path, false)
+    }
+    fn entries(&mut self, path: &str, strict: bool) -> Result<Vec<Entry>> {
+        let unsupported = || {
+            tr!(
+                "Unsupported directory listing",
+                "Desteklenmeyen dizin listesi"
+            )
+            .to_owned()
+        };
         let mut items = Vec::new();
         match self {
             Self::Ssh(s) => {
+                if strict && !s.lstat(Path::new(path)).map_err(err)?.is_dir() {
+                    return Err(unsupported());
+                }
                 for (p, stat) in s.readdir(Path::new(path)).map_err(err)? {
                     if !stat.is_dir() && !stat.is_file() {
+                        if strict {
+                            return Err(unsupported());
+                        }
                         continue;
                     }
                     if let Some(name) = p
@@ -291,14 +312,20 @@ impl Server {
                             dir: stat.is_dir(),
                             size: stat.size.unwrap_or(0),
                         });
+                    } else if strict {
+                        return Err(unsupported());
                     }
                 }
             }
             Self::Ftp(f) => {
-                let lines = f
-                    .mlsd(Some(path))
-                    .or_else(|_| f.list(Some(path)))
-                    .map_err(err)?;
+                let lines = if strict {
+                    f.list(Some(&format!("-a {path}")))
+                        .or_else(|_| f.mlsd(Some(path)))
+                        .or_else(|_| f.list(Some(path)))
+                } else {
+                    f.mlsd(Some(path)).or_else(|_| f.list(Some(path)))
+                }
+                .map_err(err)?;
                 for line in lines {
                     if line.contains(char::REPLACEMENT_CHARACTER) {
                         return Err(tr!(
@@ -320,6 +347,12 @@ impl Server {
                         )
                         .to_owned()
                     })?;
+                    if matches!(item.name(), "." | "..") {
+                        continue;
+                    }
+                    if strict && (item.is_symlink() || !safe_name(item.name())) {
+                        return Err(unsupported());
+                    }
                     if !item.is_symlink() && safe_name(item.name()) {
                         items.push(Entry {
                             name: item.name().to_string(),
@@ -343,7 +376,7 @@ impl Server {
             Self::Ftp(f) => {
                 let mut stream = f.retr_as_stream(path).map_err(err)?;
                 let result = progress.copy(&mut stream, dst);
-                progress.handles().data = None;
+                progress.handles().data.remove(&std::thread::current().id());
                 let hash = result?;
                 stream.finish().map_err(err)?;
                 Ok(hash)
@@ -404,7 +437,7 @@ impl Server {
                 let mut stream = f.put_with_stream(path).map_err(err)?;
                 let result = progress.copy(src, &mut stream);
                 // Closing the last data handle signals EOF to the FTP server.
-                progress.handles().data = None;
+                progress.handles().data.remove(&std::thread::current().id());
                 let hash = result?;
                 stream.finish().map_err(err)?;
                 Ok(hash)
@@ -518,35 +551,6 @@ impl Server {
         }
         result
     }
-    pub fn upload_path(&mut self, path: &str, local: &Path, progress: &Progress) -> Result<()> {
-        progress.check()?;
-        let meta = fs::symlink_metadata(local).map_err(err)?;
-        #[cfg(windows)]
-        let linked = {
-            use std::os::windows::fs::MetadataExt as _;
-            meta.file_attributes()
-                & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT
-                != 0
-        };
-        #[cfg(not(windows))]
-        let linked = meta.is_symlink();
-        if linked {
-            return Err(tr!("Link skipped", "Bağlantı atlandı").to_owned());
-        }
-        if meta.is_dir() {
-            self.mkdir(path)?;
-            for entry in fs::read_dir(local).map_err(err)? {
-                let child = entry.map_err(err)?.path();
-                let name = super::local_name(&child)?;
-                if !super::sensitive(name) {
-                    self.upload_path(&super::join(path, name), &child, progress)?;
-                }
-            }
-        } else if meta.is_file() {
-            self.publish(path, fs::File::open(local).map_err(err)?, None, progress)?;
-        }
-        Ok(())
-    }
 }
 
 #[cfg(test)]
@@ -573,7 +577,7 @@ mod tests {
             let _ = tx.send(connect(&profile, &worker).is_err());
         });
         let start = std::time::Instant::now();
-        while progress.handles().control.is_none() {
+        while progress.handles().control.is_empty() {
             if start.elapsed() > Duration::from_secs(4) {
                 return Err("Missing connection".into());
             }
