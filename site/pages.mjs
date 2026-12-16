@@ -1,0 +1,177 @@
+export const languages=[
+  ['English','en','English','İngilizce'],['Turkish','tr','Türkçe','Türkçe'],
+  ['German','de','Deutsch','Almanca'],['Spanish','es','Español','İspanyolca'],
+  ['French','fr','Français','Fransızca'],['Portuguese','pt','Português','Portekizce'],
+  ['Russian','ru','Русский','Rusça'],['Chinese','zh-Hans','简体中文','Basitleştirilmiş Çince'],
+  ['Japanese','ja','日本語','Japonca'],['Hindi','hi','हिन्दी','Hintçe'],
+  ['Arabic','ar','العربية','Arapça'],['Indonesian','id','Bahasa Indonesia','Endonezce']
+]
+const win='<svg class="ico" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M1 1h8.4v8.4H1zM10.6 1H19v8.4h-8.4zM1 10.6h8.4V19H1zM10.6 10.6H19V19h-8.4z"/></svg>'
+export function faq(t){
+  return [
+    [t('Notepad Dot ücretsiz mi?','Is Notepad Dot free?'),t('Evet. Como Teknoloji’nin Notepad. editörü açık kaynaklıdır. MIT lisansı kapsamında kişisel ve ticari işlerde ücretsiz kullanabilirsiniz.','Yes. Notepad. from Como Teknoloji is open source and free for personal and commercial work under the MIT license.')],
+    [t('Hangi Windows sürümleri destekleniyor?','Which versions of Windows are supported?'),t('Windows 10 ve 11’in 64 bit sürümlerini kullanın. Windows 7, Server 2008 R2, macOS ve Linux için desteklenen bir paket yok.','Use the x64 editions of Windows 10 or 11. Windows 7, Server 2008 R2, macOS and Linux have no supported release.')],
+    [t('1 GB günlük dosyasını düzenleyebilir miyim?','Can I edit a 1 GB log file?'),t('Evet. 8 MiB ve üzerindeki dosyalar 32 KiB bölümlerle açılır. Dosyanın tamamında arama yapabilir ve seçtiğiniz bölümü düzenleyebilirsiniz. Kaydetmek için diskte bir tam kopyalık boş alan bırakın.','Yes. Files of 8 MiB and above open in 32 KiB sections. Search the entire file and edit one section at a time. Leave space for one full copy on disk when saving.')],
+    [t('Türkçe ve İngilizce yazım denetimi birlikte çalışır mı?','Can I check English and Turkish spelling together?'),t('Görünüm → Yazım denetimi dilleri menüsünden iki dili seçin. Türkçe ve İngilizce sözlükleri çevrimdışı çalışır. Yazım denetimi kod dosyalarında ve 512 KiB üzerindeki belgelerde kapanır.','Choose both languages in View → Spelling languages. Both dictionaries work offline. Spell checking is disabled for code and documents over 512 KiB.')],
+    [t('Dosyalarım bir sunucuya gönderiliyor mu?','Where do my files go?'),t('Yerel dosyaları çevrimdışı düzenleyebilirsiniz. FTP, FTPS, SFTP ve SSH bağlantıları seçtiğiniz sunucuyu kullanır. FTP veriyi ve parolayı açık gönderir. Mümkünse SFTP veya FTPS seçin.','You can edit local files offline. FTP, FTPS, SFTP and SSH connect to the server you choose. FTP sends data and passwords in clear text. Prefer SFTP or FTPS when available.')],
+    [t('PDF çıktısı için Edge gerekli mi?','Do I need Edge for PDF export?'),t('Edge veya Chrome kuruluysa normal belgeleri PDF olarak kaydedebilir ve Mermaid diyagramlarını görüntüleyebilirsiniz. Büyük dosya modunda PDF çıktısı kapalıdır.','Either Edge or Chrome can export regular documents to PDF and render Mermaid diagrams. PDF export is disabled in large file mode.')]
+  ]
+}
+function demo(t,icon) {
+  const files=[['app.js','JS','JavaScript'],['README.md','MD','Markdown'],['server.log','LOG','Log']]
+  const content=[
+    [
+      '<em>const</em> <b>editor</b> = {',
+      '  name: <i>"Notepad."</i>,',
+      '  platform: <i>"Windows x64"</i>,',
+      '  languages: <u>12</u>,',
+      '  openSource: <em>true</em>',
+      '};','',
+      '<em>function</em> <strong>greet</strong>(<b>name</b>) {',
+      '  <em>return</em> <i>"'+t('Merhaba','Hello')+', "</i> + name;',
+      '}','',
+      '<b>console</b>.<strong>log</strong>(<strong>greet</strong>(editor.name));'
+    ],
+    ['<strong># Notepad.</strong>','',t('Bugünkü notlar','Notes for today'),'','<strong>## '+t('Yapılacaklar','Tasks')+'</strong>','- [x] '+t('Günlükleri incele','Review logs'),'- [x] '+t('Kodu düzenle','Edit code'),'- [ ] '+t('PDF olarak paylaş','Share as PDF'),'','<strong>## '+t('Kısayol','Shortcut')+'</strong>','<i>Ctrl+Enter</i> · '+t('Görünümü değiştir','Switch view')],
+    ['<i>09:41:00  INFO</i>   server started','<i>09:41:02  INFO</i>   GET /index.html','<u>09:41:04  WARN</u>   cache miss','<i>09:41:05  INFO</i>   GET /style.css','<i>09:41:06  INFO</i>   GET /app.js','<em>09:41:09  ERROR</em>  request timeout','<u>09:41:10  WARN</u>   retry 1/3','<i>09:41:11  INFO</i>   connected','<i>09:41:12  INFO</i>   GET /assets/','<i>09:41:15  INFO</i>   status 200','<i>09:41:18  INFO</i>   sync complete']
+  ]
+  return `<figure><div class="editor">
+    <div class="tabs"><img src="/notepad-dot/icon.png" alt="" width="23" height="23">
+    ${files.map(([name,ext,type],i)=>`<button data-file="${i}" data-type="${type}" aria-pressed="${i===0}"><span>${ext}</span>${name}</button>`).join('')}
+    <span class="controls">${icon('minus')}${icon('square')}${icon('x')}</span></div>
+    <div class="code">${content.map((lines,j)=>`<div id="sample-${j}" ${j?'hidden':''}>${lines.map((line,i)=>{
+      const fold=j===0&&(i===0||i===7)
+      return `<div class="line"><span>${j===2?9382+i:i+1}</span>${fold?`<button aria-label="${t('Kod bloğunu aç veya kapat','Toggle code block')} ${i+1}" aria-expanded="true" data-length="${i?1:4}">${icon('chevron-down')}</button>`:''}<code>${line}</code></div>`
+    }).join('')}</div>`).join('')}</div>
+    <div class="status">${icon('braces')}<span id="syntax">JavaScript</span><span>UTF-8</span><span>CRLF</span><span>100%</span></div>
+  </div><figcaption>${icon('mouse-pointer-click')}${t('Etkileşimli örnek · Sekmeleri ve kod oklarını deneyin.','Interactive sample · Try the tabs and folding arrows.')}</figcaption></figure>`
+}
+function waves(){
+  return `<svg class="waves" viewBox="0 0 1600 660" preserveAspectRatio="none" fill="none" aria-hidden="true">${Array.from({length:44},(_,i)=>`<path d="M-90 ${585+i*3} C 380 ${820-i*5} 535 ${506+i*6} 835 ${478+i*3} S 1310 ${600-i*10} 1700 ${365-i*9}"/>`).join('')}</svg>`
+}
+export function renderHome({t,home,guide,download,repo,v,exe,zip,profiles,icon}){
+  const features=[
+    ['braces','code',t('Kod düzenleme','Code editing'),t('Tab ile öneriyi tamamlayın, F12 ile tanıma gidin. İç içe blokları katlayın, F8 ile sonraki sorunu bulun.','Accept a suggestion with Tab, jump to a definition with F12, fold nested code and find the next issue with F8.')],
+    ['file-search','large',t('Büyük dosyalar','Large files'),t('1 GB günlükte bir hata arayın. Yalnızca ilgili bölümü açıp düzeltin ve Ctrl+S ile dosyaya kaydedin.','Search a 1 GB log for an error. Edit just the section you need and save the file with Ctrl+S.')],
+    ['text-cursor-input','text',t('Çoklu imleç','Multiple cursors'),t('Ctrl+Shift+L ile eşleşmeleri seçin. Tümünü birlikte değiştirin. Geri aldığınızda seçimleriniz de geri gelir.','Press Ctrl+Shift+L to select matches. Replace them together. Undo restores your selections too.')],
+    ['folder-sync','transfer',t('FTP, FTPS ve SFTP','FTP, FTPS and SFTP'),t('Uzak dosyaya çift tıklayıp düzenleyin. Klasörleri indirin, sürükleyerek yükleyin ve eşzamanlı aktarım sayısını ayarlayın.','Double-click to edit remote files, download folders, drop files to upload and choose the number of parallel transfers.')],
+    ['terminal','ssh',t('SSH ve CMD terminali','SSH and CMD terminals'),t('Çalıştığınız klasörde CMD açın. Kayıtlı SSH hesaplarınız arasında geçiş yapın ve uzak kabuğu ayrı oturumlarda kullanın.','Open CMD in your working folder or switch between saved SSH accounts with independent remote shells.')],
+    ['panels-top-left','markdown',t('Markdown ve PDF','Markdown and PDF'),t('Düzenlerken önizlemeyi yan yana görün. Tablolar, görev listeleri ve Mermaid diyagramları ekleyin, PDF olarak paylaşın.','Preview side by side as you write. Add tables, checklists and Mermaid diagrams, then share a PDF.')],
+    ['languages','encoding',t('Karakter kodlamaları','Character encodings'),t('Türkçe karakterleri önizleyin. Windows-1254 ve Latin-5 dahil 46 seçenek arasından dosyayı yeniden açın veya dönüştürün.','Preview characters before converting. Reopen or convert files using 46 encoding choices, including Latin-5 and Windows-1254.')],
+    ['spell-check','text',t('İki dilde yazım denetimi','Bilingual spell check'),t('Türkçe ve İngilizce yazdığınız bir metni iki çevrimdışı sözlükle aynı anda kontrol edin.','Check English and Turkish within the same document using two offline dictionaries.')],
+    ['panels-left-bottom','files',t('Klasörler ve taslaklar','Folders and drafts'),t('Son 50 dosyaya ulaşın, taslaklara isim verin ve Ctrl+Shift+T ile kapattığınız sekmeleri yeniden açın.','Revisit the last 50 files, name your drafts and reopen closed tabs with Ctrl+Shift+T.')]
+  ]
+  return `<section class="hero">${waves()}<div class="wrap intro">
+    <div><a class="version" href="${repo}/releases/tag/v${v}"><span></span>v${v} ${t('yayında','available')} ${icon('chevron-right')}</a>
+    <h1>${t('Kod, metin ve <br>büyük dosyalar.<br><em>Tek editör.</em>','Code, text and <br>large files.<br><em>One editor.</em>')}</h1>
+    <p>${t('Notepad Dot, Como Teknoloji’nin ücretsiz ve açık kaynaklı Windows editörüdür. Kod yazın, günlükleri inceleyin ve sunucunuza aynı pencereden bağlanın.','Notepad Dot is a free, open-source Windows editor from Como Teknoloji. Write code, inspect logs and connect to your server in one window.')}</p>
+    <div class="actions"><a class="btn" href="${exe.url}">${win}${t('Windows için indir','Download for Windows')}</a><a class="btn outline" href="${zip.url}">${icon('file-archive')}${t('Taşınabilir ZIP','Portable ZIP')}</a></div>
+    <div class="meta">Windows 10 / 11 · x64 <span>·</span> <a href="${download}">${t('Kurulum ve doğrulama','Setup and verification')} ${icon('arrow-up-right')}</a></div></div>
+    ${demo(t,icon)}</div></section>
+  <section class="facts"><div class="wrap">${[
+    ['languages',languages.length,t('Arayüz dili','Interface languages')],['code-xml',profiles.length,t('Kod ve yapılandırma profili','Code and config profiles')],['file-text','1 GB',t('Test edilen dosya boyutu','Tested file size')],['binary','46',t('Kodlama seçeneği','Encoding choices')]
+  ].map(([symbol,n,label])=>`<div>${icon(symbol)}<div><b>${n}</b><span>${label}</span></div></div>`).join('')}</div></section>
+  <section class="wrap space" id="features"><small>${t('Özellikler','Features')}</small>
+  <h2>${t('Notepad. ile neler yapabilirsiniz?','What can you do with Notepad Dot?')}</h2>
+  <div class="cards">${features.map(([symbol,id,title,desc])=>`<a href="${guide}#${id}">${icon(symbol)}<h3>${title}${icon('arrow-up-right')}</h3><p>${desc}</p></a>`).join('')}</div></section>
+  <section id="languages" class="tint"><div class="wrap space"><small>${t('Dil desteği','Language support')}</small>
+  <h2>${t('12 dilde kullanın.','Available in 12 languages.')}</h2>
+  <p>${t('Notepad. açılışta Windows dilini izler. Dili kendiniz seçmek için <b>Ayarlar → Dil</b> menüsünü açın.','Notepad. follows your Windows language by default. Choose another language in <b>Settings → Language</b>.')}</p>
+  <div class="langs">${languages.map(([en,tag,native,turkish])=>`<div><b>${tag.split('-')[0].toUpperCase()}</b><span><strong lang="${tag}" dir="auto">${native}</strong>${t(turkish,en)}</span></div>`).join('')}</div>
+  <div class="prof-head"><h3>${profiles.length} ${t('kod ve yapılandırma profili','code and configuration profiles')}</h3><label>${icon('search')}<input id="filter" type="search" aria-label="${t('Dil veya uzantı ara','Find a language or extension')}" placeholder="${t('Dil veya uzantı ara','Language or extension')}"></label></div>
+  <p>${t('Düz metin ve Markdown ayrıca desteklenir. Yerleşik sözdizimi denetimi şu 10 profilde çalışır.','Plain text and Markdown are also supported. Built-in syntax checks cover these 10 profiles.')} <b>PHP, SQL, JavaScript, TypeScript, TSX, Python, HTML, CSS, XML, JSON.</b></p>
+  <div class="profiles">${profiles.map(([n,ext])=>`<span title="${ext}" data-ext="${ext}">${n}</span>`).join('')}</div><p id="none" role="status" hidden>${t('Eşleşen profil bulunamadı.','No matching profile.')}</p></div></section>
+  <section class="wrap space faq" id="faq"><div><small>${t('Yardım','Help')}</small><h2>${t('Sık sorulan sorular','Common questions')}</h2>
+  <a class="link" href="${guide}">${t('Kullanım kılavuzu','Read the guide')} ${icon('arrow-right')}</a></div>
+  <div>${faq(t).map(([q,a])=>`<details><summary>${q}${icon('plus')}</summary><p>${a}</p></details>`).join('')}</div></section>`
+}
+
+export function renderGuide({t,tr,docs,md,download,icon,repo,home}) {
+  const textDocs=docs.editor.split('## Varsayılan kısayollar')
+  const [shortcuts,settings]=textDocs[1].split('## Kendi düzenini kur')
+  const sections=[
+    ['install',t('Kurulum ve ilk adımlar','Installation and first steps'),
+      `<ol><li><a href="${download}">${t('Kurulum paketini veya ZIP dosyasını indirin','Get the installer or portable ZIP')}</a>. ${t('ZIP kullanıyorsanız önce bir klasöre çıkarın, sonra NotepadDot.exe dosyasını açın.','For portable use, extract the ZIP first and run NotepadDot.exe.')}</li>
+      <li>${t('Ayarlar → Dil menüsünde Windows dilini izleyin veya 12 dilden birini seçin.','Use Settings → Language to follow Windows or select one of the 12 languages.')}</li>
+      <li>${t('Ctrl+O ile dosya açın. Ctrl+S ile kaydedin. F1 ile kısayolları ve kısa kılavuzu görüntüleyin.','Open a file with Ctrl+O. Save with Ctrl+S. Press F1 to see the shortcuts and built-in help.')}</li></ol>
+      <a href="${repo}/tree/main/docs/kod-ornekleri/">${t('Örnek projeyi inceleyin','Explore sample files')} ↗</a>`],
+    ['files',t('Dosyalar ve taslaklar','Files and drafts'),md(t(
+      'Klasörleri sol panelden açın ve iğne simgesiyle sabitleyin. **Ctrl+P** ile ad ve yola bakarak dosyayı bulun. Sekmeye veya son dosyaya sağ tıklayarak klasörde gösterin. Son dosyalar listesi 50 dosya tutar.\n\nAdsız sekmenin başlığına çift tıklayın ve bir ad yazın. Taslaklar **%TEMP%\\NotepadDot\\Drafts** konumunda tutulur. Kalıcı kopya için **Ctrl+Shift+S** kullanın. Görünüm menüsünden panelleri açıp kapatabilirsiniz. Resim ve PDF dosyaları Windows görüntüleyicisinde açılır.',
+      docs.everyday))],
+    ['text',t('Metin ve çoklu imleç','Text and multiple cursors'),
+      md(t(textDocs[0].replace('## İki dakikada dene',''),`Select a word and press **Ctrl+Shift+L** or **Ctrl+F2**. Use Shift+Left or Shift+Right to adjust all selections. **Alt+click** adds another caret and **Alt+Shift+I** places one at each selected line end. The status bar shows the count. Type once to replace every match. Undo with **Ctrl+Z** to recover the selections. Use **Ctrl+Y** to redo. **Esc** returns to a single caret.
+
+Use **Tab** or **Shift+Tab** to change the indentation of selected lines. **Ctrl+D** duplicates a selection or the current line. Search with **Ctrl+F**, replace with **Ctrl+H** or use **Ctrl+Alt+F3** for regex searches across a folder. Bulk replacement applies to the current document or selection.
+
+Under **View → Spelling languages**, select English and Turkish to check both offline. Other dictionaries depend on Windows. Spell checking is disabled for code and documents over 512 KiB.`))],
+    ['code',t('Kod düzenleme ve katlama','Code and folding'),
+      md(t(docs.code,docs.coding+`
+Click the arrow in the gutter or press **Ctrl+Alt+B** inside a multiline block. Curly braces, parentheses and square brackets can be folded. **Ctrl+Shift+P → Unfold all** opens all folds. A search result reveals the required lines. Reopening an outer block preserves its inner folds.
+
+Use **F2** to preview a symbol or paired tag rename. Click a CSS color swatch to pick another color. Preview changes in a code draft before applying them. Configure an installed language server or a run command for a trusted project. Inspect the working directory before starting a command.
+
+Above 1 MiB, 100,000 lines or 65,536 bytes on a single line, local analysis is restricted. Folding arrows require full analysis. Inspect partial matches carefully when working with mixed PHP and HTML templates.`))+`<a href="${home}#languages">${t('Dillere ve dosya uzantılarına göz atın','Browse languages and extensions')} →</a>`],
+    ['large',t('Büyük dosyalar','Large files'),md(t(`1. **Ctrl+O** ile günlük dosyasını açın. 8 MiB ve üzerindeki dosyalarda 32 KiB boyutunda bölümler gösterilir.
+2. **Ctrl+F** ile tüm dosyada arama yapın. **F3 / Shift+F3** ile sonuçlar arasında geçin. Kaydırıcıyla veya bölüm numarasıyla doğrudan konuma gidin.
+3. **Bölümü düzenle** ile etkin parçayı değiştirin. Çoklu imleç bu bölümün içinde çalışır. **Ctrl+S** ile kaydedin.
+
+Windows testleri 1 GiB dosyayı açmayı ve düzenlenen bir bölümü kaydetmeyi kapsar. Kaydetme sırasında aynı diskte bir tam kopya için yeterli boş alan gerekir. Kod analizi, tam belge araçları, yazdırma ve PDF çıktısı bu modda kullanılamaz.`,docs.big+'\nUse Ctrl+F to search across all sections. F3 and Shift+F3 move between hits. Multi-cursor editing is scoped to the active editable section.'))],
+    ['transfer',t('FTP, FTPS ve SFTP','FTP, FTPS and SFTP'),md(t(docs.transfer,docs.transferEn))],
+    ['ssh',t('SSH ve CMD','SSH and CMD'),md(t(`**SSH → Yeni bağlantı** ile sunucuyu, bağlantı noktasını ve kullanıcı adını girin. Parola veya özel anahtar seçin. İlk bağlantıda sunucu parmak izini yöneticinizle doğrulayın. Sunucunun etkileşimli kabuk erişimine izin vermesi gerekir.
+
+- Her oturumun kendi çalışma klasörü vardır. **Ctrl+Shift+J** ile paneli gizleyip geri getirin. **×** bağlantıyı keser.
+- **Ctrl+Shift+C** ile seçimi kopyalayın, **Ctrl+Shift+V** ile yapıştırın. **Ctrl+C** çalışan komutu keser.
+- SFTP klasörüne sağ tıklayıp **SSH terminali aç** seçeneğini kullanın. SFTP ve SSH kökleri farklı olabileceğinden yolu kontrol edin.
+- Yerel komut satırını etkin belgenin klasöründe açmak için **Ctrl+"** kullanın. Kurulu Clink otomatik başlatma ayarı desteklenir.`,`Open **SSH → New connection**, enter the host, port and username and select a password or private key. Verify the fingerprint with your administrator before trusting a new host. Interactive shell access is required.
+
+- Each session has a working directory. **Ctrl+Shift+J** hides or restores the panel. **×** disconnects it.
+- Copy with **Ctrl+Shift+C**, paste with **Ctrl+Shift+V**, interrupt a command with **Ctrl+C**.
+- Right-click an SFTP folder and choose **Open SSH terminal**. Verify the path when SFTP and SSH have different roots.
+- Press **Ctrl+"** to open local CMD in the document folder. Existing Clink autorun settings are honored.`))],
+    ['markdown',t('Markdown ve PDF','Markdown and PDF'),md(t('**Ctrl+Enter** ile biçimli düzenleme, ham metin, bölünmüş görünüm ve önizleme arasında geçin. **Ctrl+B** ile kalın, **Ctrl+I** ile italik yazın. Tabloda Tab ve Shift+Tab ile hücre değiştirin. Enter ile satır ekleyin. Görev kutularını işaretleyin veya Mermaid bloğu ekleyin.\n\n**Ctrl+Shift+C** biçimlendirilmiş metni panoya kopyalar. **Dosya → PDF olarak kaydet** ve Mermaid için Edge veya Chrome gerekir. Yazdırma varsayılan tarayıcıda açılır.','Cycle through formatted editing, raw text, split view and preview with **Ctrl+Enter**. Apply bold with **Ctrl+B**, italic with **Ctrl+I**. Use Tab and Shift+Tab to navigate table cells. Press Enter for another row. Add task lists or Mermaid diagrams.\n\n**Ctrl+Shift+C** copies formatted text. **File → Save as PDF** and Mermaid require Edge or Chrome. Printing opens your default browser.'))],
+    ['encoding',t('Karakter kodlamaları','Character encoding'),md(t('Durum çubuğundaki kodlamaya tıklayın. **?** işareti otomatik tahmini gösterir. Örneğin “Ýstanbul” görüyorsanız **Başka kodlamayla yeniden aç → Windows-1254** önizlemesini inceleyin. **Kodlamaya dönüştür → UTF-8** seçeneğiyle dönüştürüp kaydedin. Listede bayt sırası ve BOM seçenekleriyle toplam 46 seçenek bulunur.','Click the encoding in the status bar. A **?** indicates a guess. To fix incorrectly displayed characters, preview **Reopen with encoding**. To save in another encoding, choose **Convert to encoding** and save. The 46 options include byte order and BOM variants.')+'\n\n'+docs.encoding)],
+    ['settings',t('Ayarlar ve arama','Settings and search'),md(t(settings,`Search for a command under **Settings → Keyboard shortcuts** to remap it, then export the TOML file for another PC. The indentation menu sets tabs or spaces and widths from 1 to 16. Toggle guides, line numbers, the minimap and whitespace markers in editor settings. **Alt+Z** toggles word wrap. **F11** enters focus mode.
+
+Use **Ctrl+Shift+P** for natural sorting, duplicate removal, case conversion, JSON/XML formatting, URL escaping, Base64 and HTML tools. Clipboard history is optional and retains up to 20 items in a session. Advanced search shows up to 2,000 results and scans up to 20,000 files in a folder.`))],
+    ['shortcuts',t('Klavye kısayolları','Keyboard shortcuts'),`<p>${t('Uygulamada F1 ile kendi kısayollarınızın tam listesini arayın.','Press F1 in the app for the full, searchable list of your shortcuts.')}</p>`+md(t(shortcuts,docs.shortcuts))+(tr?md(`
+### Dosyalar ve görünüm
+
+| Kısayol | İşlem |
+| --- | --- |
+| Ctrl+N veya Ctrl+T | Yeni sekme aç |
+| Ctrl+O / Ctrl+P | Dosya aç / hızlı aç |
+| Ctrl+S / Ctrl+Shift+S / Ctrl+Alt+S | Kaydet / farklı kaydet / tümünü kaydet |
+| Ctrl+W / Ctrl+Shift+T | Etkin sekmeyi kapat / kapatılanı geri aç |
+| Ctrl+Tab / Ctrl+Shift+Tab | Sonraki / önceki sekme |
+| Ctrl+Shift+E | Klasörler panelini aç veya kapat |
+| Ctrl+F / Ctrl+H / Ctrl+G | Bul / değiştir / satıra git |
+| F3 / Shift+F3 | Sonraki / önceki eşleşme |
+| Alt+Z / F11 | Satır kaydırma / odak modu |
+| Ctrl+Enter | Düzenleme ve önizleme modları arasında geç |
+| Ctrl+B / Ctrl+I / Ctrl+Shift+D | Kalın / italik / üstü çizili |
+| Ctrl+E / Ctrl+K | Satır içi kod / bağlantı |
+| Ctrl+Shift+J / Ctrl+" | SSH / CMD paneli |
+| F1 | Kısayollar ve kısa kılavuz |
+`):'')],
+    ['cli',t('Komut satırı','Command line'),md(tr?docs.cli.replace('open a file (-e, -r, -s or -p: in Edit, Raw, Split or Preview)','Dosyayı aç (-e düzenleme, -r ham, -s bölünmüş, -p önizleme)').replace('open in a new window instead of the running one','Yeni pencerede aç').replace('register supported text file types and script edit commands','Dosya türlerini ve düzenleme komutlarını kaydet').replace("show .md files in Explorer's preview pane (needs the DLL)",'Gezginde .md önizlemesini etkinleştir (DLL gerekir)'):docs.cli)]
+  ]
+  return `<div class="wrap docs"><aside><small>${t('Kılavuz','Documentation')}</small>${sections.map(([id,n])=>`<a href="#${id}">${n}</a>`).join('')}</aside><article>
+  <h1>${t('Kullanım kılavuzu','User guide')}</h1><label>${icon('search')}<input type="search" id="search" aria-label="${t('Kılavuzda ara','Search guide')}" placeholder="${t('Kılavuzda ara','Search guide')}"></label>
+  <p id="none" hidden role="status">${t('Sonuç bulunamadı.','No matches.')}</p>
+  ${sections.map(([id,n,content])=>`<section id="${id}"><h2>${n}</h2>${content}</section>`).join('')}</article></div>`
+}
+
+export function renderDownloads({t,v,repo,guide,exe,zip,icon}){
+  return `<div class="wrap space downloads"><small>Windows 10 / 11 · x64</small>
+  <h1>${t('Notepad. indir','Download Notepad.')}</h1>
+  <p>${t('Ücretsiz ve açık kaynaklı','Free and open source')} · <a href="${repo}/releases/tag/v${v}">v${v} · ${t('Sürüm notları','Release notes')} ↗</a></p>
+  <div class="kits">${[exe,zip].map((file,i)=>`<section>${i?icon('file-archive'):win}
+  <h2>${i?t('Taşınabilir ZIP','Portable ZIP'):t('Windows kurulumu','Windows installer')}</h2>
+  <p>${i?t('Klasöre çıkarın ve NotepadDot.exe dosyasını çalıştırın. Ayarlar yanındaki data klasöründe saklanır.','Extract the archive and launch NotepadDot.exe. Settings stay in the adjacent data folder.'):t('Kurulumu çalıştırın. Başlat menüsü kısayolu, dosya türleri ve Markdown önizlemesi için bu sürümü seçin.','Run the installer for a Start menu shortcut, file type registration and Markdown previews in File Explorer.')}</p>
+  <a class="btn" href="${file.url}">${icon('download')}${i?'ZIP':'EXE'} ${t('indir','download')} · ${file.size}</a>
+  <a href="${file.url}.sha256">SHA-256 ↗</a><code>${file.hash}</code></section>`).join('')}</div>
+  <article><h2>${t('İndirmeyi doğrulayın','Verify your download')}</h2><p>${t('Dosyalar dijital olarak imzalanmamıştır. İndirdiğiniz klasörde PowerShell açın. İlgili komutun sonucunu yukarıdaki SHA-256 değeriyle karşılaştırın. Eşleşmezse dosyayı çalıştırmayın.','The files are unsigned. Open PowerShell in the download folder. Compare the corresponding output with the SHA-256 value above. Do not run the file if the values differ.')}</p><pre><code>Get-FileHash .\${exe.name} -Algorithm SHA256
+Get-FileHash .\${zip.name} -Algorithm SHA256</code></pre>
+  <h2>${t('Varsayılan uygulamayı seçin','Set your default editor')}</h2><p>${t('Kurulumun ardından Windows Ayarları → Uygulamalar → Varsayılan uygulamalar menüsünden Notepad. seçin. TXT, LOG, MD gibi uzantıları onaylayın. BAT, CMD ve REG dosyalarına sağ tıklayıp Notepad. ile düzenle komutunu seçin.','After setup, go to Windows Settings → Apps → Default apps and select Notepad. Choose extensions such as TXT, LOG and MD. Right-click BAT, CMD and REG files and choose Edit with Notepad.')}</p>
+  <a class="link" href="${guide}">${t('Kullanım kılavuzu','User guide')} ${icon('arrow-right')}</a></article></div>`
+}

@@ -2,6 +2,8 @@
 
 # Notepad. · Text and code editor for Windows
 
+[Notepad Dot](https://murathalacoglu-eng.github.io/notepad-dot/en/) · [User guide](https://murathalacoglu-eng.github.io/notepad-dot/en/guide/) · [Türkçe site](https://murathalacoglu-eng.github.io/notepad-dot/) · [Kullanım kılavuzu](https://murathalacoglu-eng.github.io/notepad-dot/kilavuz/) · [Como Teknoloji](https://como.tr/notepad-dot)
+
 **[Download for Windows · Windows için indir](https://github.com/murathalacoglu-eng/notepad-dot/releases/latest)**　 [Türkçe](#türkçe)　 [Keyboard shortcuts](#keyboard-shortcuts)　 [Report a bug](https://github.com/murathalacoglu-eng/notepad-dot/issues)
 
 Edit PHP, JavaScript, Python, SQL and Markdown in one native Windows app. Search a 1 GB log in sections, change a configuration file over SFTP, then open an SSH terminal for the same account. Use **F1** to look up a shortcut or read the quick guide in your language.
