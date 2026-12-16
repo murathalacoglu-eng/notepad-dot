@@ -150,6 +150,31 @@ fn auth_error() -> String {
     )
     .into()
 }
+// On Windows, shutdown on a duplicate socket need not wake a receive
+// already in progress. Wait for a complete FTP greeting line without
+// consuming any bytes or entering the library's blocking read.
+fn await_greeting(stream: &TcpStream, progress: &Progress, timeout: Duration) -> Result<()> {
+    use std::io::ErrorKind;
+    let start = std::time::Instant::now();
+    stream.set_nonblocking(true).map_err(err)?;
+    let mut buf = [0; 4096];
+    loop {
+        progress.check()?;
+        match stream.peek(&mut buf) {
+            Ok(0) => return Err(tr!("Connection failed", "Bağlantı kurulamadı").into()),
+            Ok(n) if n == buf.len() || buf[..n].contains(&b'\n') => break,
+            Ok(_) => {}
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {}
+            Err(e) => return Err(network_error(e.kind()).into()),
+        }
+        if start.elapsed() >= timeout {
+            return Err(network_error(ErrorKind::TimedOut).into());
+        }
+        std::thread::sleep(Duration::from_millis(35));
+    }
+    stream.set_nonblocking(false).map_err(err)?;
+    progress.check()
+}
 pub(super) fn connect(a: &Account, progress: &Progress) -> Result<Connection> {
     connect_using(a, progress, || TlsConnector::new().map_err(err))
 }
@@ -218,6 +243,7 @@ pub(super) fn connect_using(
         .map_err(|_| auth_error())?;
         return Ok(Connection::Ready(Server::Ssh(session.sftp().map_err(err)?)));
     }
+    await_greeting(&stream, progress, timeout)?;
     let peer = stream.peer_addr().map_err(err)?.ip();
     let mut ftp = Ftp::connect_with_stream(stream).map_err(err)?;
     if a.protocol == Protocol::Ftps {

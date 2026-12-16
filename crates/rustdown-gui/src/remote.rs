@@ -210,6 +210,8 @@ struct TransferLog {
     error: Option<String>,
 }
 struct Running {
+    #[cfg(windows)]
+    worker: Option<std::thread::JoinHandle<()>>,
     job: Job,
     rx: mpsc::Receiver<Result<Outcome>>,
     progress: Arc<Progress>,
@@ -335,6 +337,10 @@ impl Remote {
         if !run.progress.stop() {
             self.running = Some(run);
             return false;
+        }
+        #[cfg(windows)]
+        if let Some(worker) = &run.worker {
+            crate::win_ffi::interrupt_transfer(worker);
         }
         let account = self
             .get(&run.job.account)
@@ -494,16 +500,22 @@ impl Remote {
         }
         let (tx, rx) = mpsc::channel();
         let progress = Arc::new(Progress::default());
-        self.running = Some(Running {
-            job: j.clone(),
-            rx,
-            progress: progress.clone(),
-            start: Instant::now(),
-        });
         let repaint = ctx.clone();
-        std::thread::spawn(move || {
-            let _ = tx.send(execute(&a, &j, &progress));
+        let job = j.clone();
+        let worker_progress = progress.clone();
+        let worker = std::thread::spawn(move || {
+            let _ = tx.send(execute(&a, &job, &worker_progress));
             repaint.request_repaint();
+        });
+        #[cfg(not(windows))]
+        drop(worker);
+        self.running = Some(Running {
+            #[cfg(windows)]
+            worker: Some(worker),
+            job: j,
+            rx,
+            progress,
+            start: Instant::now(),
         });
     }
     pub(crate) fn dropped(&mut self, ctx: &egui::Context) -> bool {
@@ -1114,6 +1126,8 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         tx.send(Err("offline".into())).map_err(err)?;
         app.remote.running = Some(Running {
+            #[cfg(windows)]
+            worker: None,
             job,
             rx,
             progress: Arc::default(),
@@ -1281,6 +1295,8 @@ mod tests {
         app.remote.active = Some(a.id.clone());
         app.remote.accounts.push(a);
         app.remote.running = Some(Running {
+            #[cfg(windows)]
+            worker: None,
             job: job.clone(),
             start: Instant::now(),
             progress: progress.clone(),
