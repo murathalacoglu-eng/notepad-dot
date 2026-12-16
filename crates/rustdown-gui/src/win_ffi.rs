@@ -1049,3 +1049,15 @@ pub(crate) fn explorer_operation(
     }
     Ok(())
 }
+
+/// Interrupt synchronous I/O only on the dedicated transfer thread.
+/// The cancellation flag also covers cancellation between system calls.
+#[allow(unsafe_code)]
+pub(crate) fn interrupt_transfer(worker: &std::thread::JoinHandle<()>) {
+    use windows_sys::Win32::System::IO::CancelSynchronousIo;
+    // SAFETY: the borrowed join handle keeps this worker's thread handle
+    // valid for the call. No pending I/O is a normal, harmless outcome.
+    unsafe {
+        let _ = CancelSynchronousIo(worker.as_raw_handle());
+    }
+}
