@@ -343,6 +343,10 @@ impl Remote {
         let path = ui
             .add(egui::Label::new(egui::RichText::new(dir).small().monospace()).truncate())
             .on_hover_text(dir);
+        explorer_ui::folder_widget(
+            &path,
+            explorer_ui::RefreshTarget::Remote(id.to_owned(), dir.to_owned()),
+        );
         menu::context_menu(&path, |ui| {
             #[cfg(windows)]
             if self
@@ -478,6 +482,12 @@ impl Remote {
                             );
                             if response.clicked() || response.secondary_clicked() {
                                 selection = Some(path.clone());
+                            }
+                            if e.dir {
+                                explorer_ui::folder_widget(
+                                    &response,
+                                    explorer_ui::RefreshTarget::Remote(id.clone(), path.clone()),
+                                );
                             }
                             let key = explorer_ui::file_key(&response);
                             if let Some(op) = key

@@ -58,7 +58,6 @@ pub(crate) const TEXT_EXTENSIONS: &[&str] = &[
     ".out",
     ".err",
     ".trace",
-    ".sql",
     ".srt",
     ".vtt",
     ".diff",
@@ -69,6 +68,117 @@ pub(crate) const TEXT_EXTENSIONS: &[&str] = &[
 ];
 /// Edit-only verbs leave Windows' Run / Merge actions intact.
 pub(crate) const EDIT_ONLY: [&str; 3] = [".bat", ".cmd", ".reg"];
+// Keep shell associations explicit: some syntax profiles also match binary
+// or image files. Offer code via Open with and a separate edit verb without
+// replacing an existing browser, interpreter or IDE as the default.
+const CODE_EXTENSIONS: &[&str] = &[
+    ".mdx",
+    ".php",
+    ".php3",
+    ".php4",
+    ".php5",
+    ".php7",
+    ".php8",
+    ".phtml",
+    ".phps",
+    ".inc",
+    ".sql",
+    ".mysql",
+    ".psql",
+    ".ddl",
+    ".js",
+    ".cjs",
+    ".mjs",
+    ".jsx",
+    ".ts",
+    ".cts",
+    ".mts",
+    ".tsx",
+    ".py",
+    ".pyw",
+    ".pyi",
+    ".html",
+    ".htm",
+    ".xhtml",
+    ".css",
+    ".xsl",
+    ".xslt",
+    ".xsd",
+    ".rss",
+    ".csproj",
+    ".ipynb",
+    ".geojson",
+    ".vue",
+    ".svelte",
+    ".scss",
+    ".sass",
+    ".less",
+    ".c",
+    ".h",
+    ".cpp",
+    ".cc",
+    ".cxx",
+    ".hpp",
+    ".hxx",
+    ".hh",
+    ".cs",
+    ".csx",
+    ".java",
+    ".kt",
+    ".kts",
+    ".rs",
+    ".go",
+    ".rb",
+    ".rake",
+    ".swift",
+    ".dart",
+    ".lua",
+    ".r",
+    ".rmd",
+    ".pl",
+    ".pm",
+    ".scala",
+    ".sc",
+    ".sh",
+    ".bash",
+    ".zsh",
+    ".fish",
+    ".bashrc",
+    ".zshrc",
+    ".ps1",
+    ".psm1",
+    ".psd1",
+    ".dockerfile",
+    ".containerfile",
+    ".makefile",
+    ".gnumakefile",
+    ".mk",
+    ".nginx",
+    ".htaccess",
+    ".gql",
+    ".graphql",
+    ".cmake",
+    ".clj",
+    ".cljs",
+    ".ex",
+    ".exs",
+    ".hs",
+    ".jl",
+    ".vb",
+    ".vbs",
+    ".pas",
+    ".pp",
+    ".groovy",
+    ".gradle",
+    ".tex",
+    ".zig",
+    ".k8s",
+];
+
+fn edit_extensions() -> impl Iterator<Item = &'static str> {
+    EDIT_ONLY.into_iter().chain(CODE_EXTENSIONS.iter().copied())
+}
+
 const CLASSES: &str = r"Software\Classes";
 const REGISTERED_APPLICATIONS: &str = r"Software\RegisteredApplications";
 #[cfg(not(windows))]
@@ -199,6 +309,7 @@ impl Names {
             .chain(
                 TEXT_EXTENSIONS
                     .iter()
+                    .chain(CODE_EXTENSIONS)
                     .map(|&ext| (ext, self.text_prog_id.as_str())),
             )
     }
@@ -259,6 +370,9 @@ fn register_ops(names: &Names, display_name: &str, exe: &str) -> Vec<RegOp> {
         ops.push(set(format!(r"{app}\SupportedTypes"), ext, ""));
     }
     for ext in EDIT_ONLY {
+        ops.push(set(format!(r"{app}\SupportedTypes"), ext, ""));
+    }
+    for ext in edit_extensions() {
         let verb = names.edit_key(ext);
         ops.push(set(
             &verb,
@@ -267,7 +381,6 @@ fn register_ops(names: &Names, display_name: &str, exe: &str) -> Vec<RegOp> {
         ));
         ops.push(set(&verb, "Icon", &icon));
         ops.push(set(format!(r"{verb}\command"), "", &command));
-        ops.push(set(format!(r"{app}\SupportedTypes"), ext, ""));
     }
     // Capabilities + RegisteredApplications: listed in Settings → Default apps.
     ops.push(set(capabilities, "ApplicationName", display_name));
@@ -375,7 +488,7 @@ fn unregister_ops(names: &Names, exe: &str) -> Vec<RegOp> {
         ops.push(RegOp::DeleteKeyIfEmpty { key: open_with });
         ops.push(RegOp::DeleteKeyIfEmpty { key: ext_key });
     }
-    for ext in EDIT_ONLY {
+    for ext in edit_extensions() {
         ops.push(RegOp::DeleteTree {
             key: names.edit_key(ext),
         });
@@ -711,7 +824,7 @@ mod tests {
             sz(r"Software\RegisteredApplications", id, &capabilities),
         ];
         let actual = plan(EXE);
-        for &ext in &TEXT_EXTENSIONS[1..] {
+        for &ext in TEXT_EXTENSIONS[1..].iter().chain(CODE_EXTENSIONS) {
             expected.extend([
                 empty(
                     &format!(r"Software\Classes\{ext}\OpenWithProgids"),
@@ -721,14 +834,16 @@ mod tests {
                 sz(&associations, ext, &text_prog_id),
             ]);
         }
-        for ext in [".bat", ".cmd", ".reg"] {
+        for ext in edit_extensions() {
             let verb = format!(r"Software\Classes\SystemFileAssociations\{ext}\shell\{id}.edit");
             expected.extend([
                 sz(&verb, "", "Notepad. ile düzenle"),
                 sz(&verb, "Icon", icon),
                 sz(&format!(r"{verb}\command"), "", command),
-                sz(&format!(r"{app}\SupportedTypes"), ext, ""),
             ]);
+        }
+        for ext in EDIT_ONLY {
+            expected.push(sz(&format!(r"{app}\SupportedTypes"), ext, ""));
             assert!(!actual.contains(&sz(&associations, ext, &text_prog_id)));
         }
         assert_eq!(actual.len(), expected.len());
@@ -737,6 +852,44 @@ mod tests {
         }
         for ext in [".txt", ".log", ".ini", ".env", ".cfg", ".json"] {
             assert!(actual.contains(&sz(&associations, ext, &text_prog_id)));
+        }
+    }
+
+    #[test]
+    fn code_types_offer_open_and_edit_without_changing_existing_defaults() {
+        let names = Names::new(APP_ID);
+        let ops = plan(EXE);
+        let mut unique = std::collections::HashSet::new();
+        for (ext, _) in names.extensions() {
+            assert!(unique.insert(ext), "duplicate {ext}");
+            assert!(!EDIT_ONLY.contains(&ext));
+        }
+        for ext in [
+            ".php", ".php8", ".phtml", ".html", ".js", ".ts", ".css", ".py", ".sql", ".rs",
+        ] {
+            assert!(ops.contains(&empty(
+                &format!(r"{CLASSES}\{ext}\OpenWithProgids"),
+                &names.text_prog_id
+            )));
+            assert!(ops.contains(&sz(
+                &format!(r"{}\command", names.edit_key(ext)),
+                "",
+                &format!(r#""{EXE}" "%1""#)
+            )));
+        }
+        for ext in [
+            ".exe", ".dll", ".bat", ".cmd", ".reg", ".sqlite", ".mp4", ".png",
+        ] {
+            assert!(!unique.contains(ext));
+        }
+        for op in ops {
+            if let RegOp::Set { key, .. } = op {
+                assert!(!key.contains("UserChoice"));
+                assert!(
+                    !key.starts_with(&format!(r"{CLASSES}\."))
+                        || key.ends_with(r"\OpenWithProgids")
+                );
+            }
         }
     }
 

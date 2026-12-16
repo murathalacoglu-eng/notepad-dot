@@ -28,21 +28,34 @@ foreach ($folder in $folders) {
 }
 $command = '"{0}" "%1"' -f $exe
 $types = Get-Item -LiteralPath 'HKCU:\Software\notepaddot\Capabilities\FileAssociations'
-foreach ($ext in '.txt','.md','.log','.ini','.env','.cfg','.json') {
+$codeTypes = @('.php','.php8','.phtml','.js','.ts','.py','.html','.css','.sql','.rs')
+$supported = Get-Item -LiteralPath 'HKCU:\Software\Classes\Applications\NotepadDot.exe\SupportedTypes'
+foreach ($ext in (@('.txt','.md','.log','.ini','.env','.cfg','.json') + $codeTypes)) {
     $id = $types.GetValue($ext)
     if (!$id -or (Get-Item -LiteralPath "HKCU:\Software\Classes\$id\shell\open\command").GetValue('') -ne $command) {
         throw "Incorrect handler for $ext"
     }
 }
-$base = 'HKCU:\Software\Classes\SystemFileAssociations'
-foreach ($ext in '.bat','.cmd','.reg') {
-    $key = Get-Item -LiteralPath "$base\$ext\shell\notepaddot.edit\command"
-    if ($types.GetValue($ext) -or $key.GetValue('') -ne $command) { throw "Incorrect edit verb for $ext" }
+foreach ($ext in $codeTypes) {
+    $openWith = Get-Item -LiteralPath "HKCU:\Software\Classes\$ext\OpenWithProgids"
+    if ($openWith.GetValueNames() -notcontains $types.GetValue($ext) -or $supported.GetValueNames() -notcontains $ext) {
+        throw "Missing Open with registration for $ext"
+    }
 }
-Write-Host "Verified $($types.ValueCount) file associations and 3 edit verbs"
+$base = 'HKCU:\Software\Classes\SystemFileAssociations'
+$editOnly = @('.bat','.cmd','.reg')
+foreach ($ext in ($editOnly + $codeTypes)) {
+    $key = Get-Item -LiteralPath "$base\$ext\shell\notepaddot.edit\command"
+    if (($ext -in $editOnly -and $types.GetValue($ext)) -or $key.GetValue('') -ne $command) { throw "Incorrect edit verb for $ext" }
+}
+Write-Host "Verified $($types.ValueCount) file associations and $(($editOnly + $codeTypes).Count) sampled edit verbs"
 $remove = Start-Process -FilePath (Join-Path $dir 'unins000.exe') -ArgumentList $flags -WindowStyle Hidden -Wait -PassThru
 if ($remove.ExitCode) { throw "Uninstall failed ($($remove.ExitCode))" }
-foreach ($ext in '.bat','.cmd','.reg') {
+foreach ($ext in $codeTypes) {
+    $with = Get-Item -LiteralPath "HKCU:\Software\Classes\$ext\OpenWithProgids" -ErrorAction SilentlyContinue
+    if ($with -and $with.GetValueNames() -contains 'notepaddot.txt') { throw "Leftover Open with registration for $ext" }
+}
+foreach ($ext in ($editOnly + $codeTypes)) {
     if (Test-Path -LiteralPath "$base\$ext\shell\notepaddot.edit") { throw "Leftover edit verb for $ext" }
 }
 if (Test-Path -LiteralPath 'HKCU:\Software\notepaddot\Capabilities') { throw 'Leftover capabilities' }

@@ -44,10 +44,10 @@ Name: "turkish"; MessagesFile: "compiler:Languages\Turkish.isl"
 [CustomMessages]
 english.Integration=Windows integration
 turkish.Integration=Windows ile tümleştirme
-english.Associate=Register text files (.txt, .log, .md, .ini, .env and more) and open Windows Settings to confirm defaults
-turkish.Associate=Metin türlerini (.txt, .log, .md, .ini, .env vb.) kaydet ve varsayılanları seçmek için Windows Ayarları’nı aç
-english.ConfirmDefaults=Choose Notepad. for your file types in Windows Default apps
-turkish.ConfirmDefaults=Windows Varsayılan uygulamalar ekranında dosya türleri için Notepad. seç
+english.Associate=Offer Notepad. for text and code (.txt, .md, .php, .js, .py and more)
+turkish.Associate=Metin ve kod dosyaları (.txt, .md, .php, .js, .py vb.) için Notepad. öner
+english.ConfirmDefaults=Choose which files open in Notepad. by default in Windows Settings
+turkish.ConfirmDefaults=Notepad. ile açılacak dosya türlerini Windows Ayarları’nda seç
 english.Preview=Show formatted Markdown in the File Explorer preview pane
 turkish.Preview=Dosya Gezgini önizleme bölmesinde biçimlendirilmiş Markdown göster
 

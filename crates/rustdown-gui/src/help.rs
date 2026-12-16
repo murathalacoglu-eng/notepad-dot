@@ -4,7 +4,7 @@ use eframe::egui;
 
 const BUTTON_ID: &str = "shortcut_keyboard_button";
 
-pub(crate) fn contextual() -> [(&'static str, &'static str); 7] {
+pub(crate) fn contextual() -> [(&'static str, &'static str); 8] {
     [
         (
             "Tab",
@@ -25,6 +25,7 @@ pub(crate) fn contextual() -> [(&'static str, &'static str); 7] {
             "Delete",
             tr!("Delete file or folder", "Dosya veya klasörü sil"),
         ),
+        ("F5", tr!("Refresh folder", "Klasörü yenile")),
         ("Shift+← / →", tr!("Extend selection", "Seçimi genişlet")),
         ("Ctrl+Shift+Z", shortcuts::name(&AppCommand::Redo)),
         ("Esc", tr!("Cancel", "İptal")),

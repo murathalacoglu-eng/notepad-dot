@@ -18,6 +18,47 @@ use crate::{
     menu::{self, Mark},
 };
 
+// Shortcuts run before the sidebar is painted. Keep the visible folder IDs
+// for egui's next hit test, including the case where the mouse moves with F5.
+#[derive(Clone)]
+pub(crate) enum RefreshTarget {
+    Local(std::path::PathBuf),
+    Remote(String, String),
+}
+type FolderRows = Vec<(egui::Id, RefreshTarget)>;
+
+pub(crate) fn clear_folder_rows(ctx: &egui::Context) {
+    ctx.data_mut(|data| {
+        data.get_temp_mut_or_default::<FolderRows>(egui::Id::NULL)
+            .clear()
+    });
+}
+pub(crate) fn folder_widget(response: &egui::Response, target: RefreshTarget) {
+    response.ctx.data_mut(|data| {
+        data.get_temp_mut_or_default::<FolderRows>(egui::Id::NULL)
+            .push((response.id, target));
+    });
+}
+pub(crate) fn f5_target(ctx: &egui::Context) -> Option<RefreshTarget> {
+    if !ctx.input(|i| i.modifiers.is_none() && i.key_pressed(egui::Key::F5))
+        || egui::Popup::is_any_open(ctx)
+        || ctx.memory(|m| m.top_modal_layer().is_some())
+    {
+        return None;
+    }
+    let focused = ctx.memory(egui::Memory::focused);
+    let hovered = ctx.interaction_snapshot(|i| i.hovered.clone());
+    let target = ctx.data_mut(|data| {
+        let rows = data.get_temp_mut_or_default::<FolderRows>(egui::Id::NULL);
+        rows.iter()
+            .find(|(id, _)| hovered.contains(id))
+            .or_else(|| rows.iter().find(|(id, _)| Some(*id) == focused))
+            .map(|(_, target)| target.clone())
+    })?;
+    ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F5))
+        .then_some(target)
+}
+
 /// Indent per tree level.
 const INDENT: f32 = 14.0;
 /// Inset of row highlights from the panel edges.
@@ -168,6 +209,7 @@ fn header(
                 .truncate()
                 .sense(Sense::click());
                 let response = ui.add(name).on_hover_text(display_path(root));
+                folder_widget(&response, RefreshTarget::Local(root.to_path_buf()));
                 menu::context_menu(&response, |ui| {
                     folder_menu(ui, root, None, true, show_all, out);
                 });
@@ -187,6 +229,7 @@ fn header(
                         .sense(Sense::click()),
                 )
                 .on_hover_text(path);
+            folder_widget(&response, RefreshTarget::Local(root.to_path_buf()));
             menu::context_menu(&response, |ui| {
                 folder_menu(ui, root, None, true, show_all, out);
             });
@@ -292,6 +335,7 @@ fn tree_row(
 
     match &row.kind {
         RowKind::Folder { expanded } => {
+            folder_widget(&response, RefreshTarget::Local(row.path.clone()));
             if response.clicked() {
                 out.push(ExplorerCommand::ToggleExpanded(row.path.clone()));
             }

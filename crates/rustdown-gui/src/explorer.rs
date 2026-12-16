@@ -680,8 +680,35 @@ impl RustdownApp {
         self.save_preferences();
     }
 
+    pub(crate) fn refresh_folder_shortcut(&mut self, ctx: &egui::Context) -> bool {
+        if self.focus_mode || !self.show_explorer || self.explorer.collapsed {
+            return false;
+        }
+        let Some(target) = explorer_ui::f5_target(ctx) else {
+            return false;
+        };
+        match target {
+            explorer_ui::RefreshTarget::Local(path) => {
+                if !self.remote.panel_open()
+                    && self.explorer.page == SidebarPage::Folders
+                    && let Some(tree) = self.explorer.tree.as_mut()
+                    && path.starts_with(tree.root())
+                {
+                    if path == tree.root() && tree.root_missing() {
+                        tree.refresh_all();
+                    } else {
+                        tree.refresh_dir(&path);
+                    }
+                }
+            }
+            explorer_ui::RefreshTarget::Remote(id, path) => self.remote.refresh_folder(&id, path),
+        }
+        true
+    }
+
     /// The narrow tab strip remains available when the pane is closed.
     pub(crate) fn show_explorer_panel(&mut self, ctx: &egui::Context) {
+        explorer_ui::clear_folder_rows(ctx);
         if let Some(id) = self.explorer.revealed
             && (id != self.tab().id
                 || ctx.input(|i| {
@@ -1238,6 +1265,67 @@ mod tests {
         app.tab_mut().doc.dirty = true;
         assert!(app.apply_file_action(&prompt).is_err());
         assert!(renamed.is_file());
+        Ok(())
+    }
+
+    #[test]
+    fn f5_refreshes_the_hovered_folder_without_inserting_the_time() -> std::io::Result<()> {
+        let dir = sample_dir("folder-f5");
+        let docs = dir.join("docs");
+        let mut app = RustdownApp::default();
+        app.explorer.pinned = true;
+        app.open_folder(&dir);
+        run(&mut app, ExplorerCommand::ToggleExpanded(docs.clone()));
+        wait_for_tree(&mut app);
+        let ctx = egui::Context::default();
+        assert!(crate::ui_style::configure_fonts(&ctx).is_ok());
+        let draw = |app: &mut RustdownApp, events| {
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(crate::test_harness::SCREEN),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    app.handle_keyboard_shortcuts(ctx);
+                    app.show_explorer_panel(ctx);
+                    app.show_content_panels(ctx);
+                },
+            );
+        };
+        draw(&mut app, Vec::new());
+        draw(&mut app, Vec::new());
+        let folder = egui::Id::new(("explorer_row", true, &docs));
+        let pos = ctx
+            .read_response(folder)
+            .ok_or_else(|| std::io::Error::other("missing folder"))?
+            .rect
+            .center();
+        let before = app.tab().doc.text.clone();
+        fs::write(docs.join("new.php"), "<?php echo 1;")?;
+        let f5 = egui::Event::Key {
+            key: Key::F5,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        draw(&mut app, vec![egui::Event::PointerMoved(pos), f5.clone()]);
+        wait_for_tree(&mut app);
+        assert!(row_names(&app).iter().any(|name| name == "new.php"));
+        assert_eq!(app.tab().doc.text, before);
+
+        // Moving back to the document restores the editor shortcut.
+        let mut release = f5.clone();
+        if let egui::Event::Key { pressed, .. } = &mut release {
+            *pressed = false;
+        }
+        draw(&mut app, vec![release]);
+        draw(
+            &mut app,
+            vec![egui::Event::PointerMoved(egui::pos2(800., 250.)), f5],
+        );
+        assert_ne!(app.tab().doc.text, before);
         Ok(())
     }
 

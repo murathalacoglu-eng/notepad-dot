@@ -267,7 +267,7 @@ impl Shortcuts {
             rows.push(Row::command(ctx, &cmd, None, Some(key)));
         }
         for (keys, title) in help::contextual() {
-            let group = if matches!(keys, "Delete" | "F2") {
+            let group = if matches!(keys, "Delete" | "F2" | "F5") {
                 Group::Files
             } else {
                 Group::Edit

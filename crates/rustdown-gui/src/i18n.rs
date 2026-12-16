@@ -170,8 +170,8 @@ pub(crate) fn menu_label(label: &str) -> &str {
         "Örnek belge" => "Demo document",
         "Doğrulama belgesi" => "Verification document",
         "Notepad. Hakkında" => "About Notepad.",
-        "Metin dosyaları için Notepad. varsayılan olsun…" => {
-            "Make Notepad. the default text editor…"
+        "Metin ve kod için Notepad. varsayılan olsun…" => {
+            "Make Notepad. the default for text and code…"
         }
         "Metin dosyası ilişkilendirmelerini kaldır" => "Remove text file associations",
         _ => label,

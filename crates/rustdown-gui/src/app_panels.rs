@@ -96,6 +96,9 @@ impl RustdownApp {
             }
             return;
         }
+        if !dialog_open && self.refresh_folder_shortcut(ctx) {
+            return;
+        }
         #[cfg(windows)]
         if !dialog_open && self.terminal_keys(ctx) {
             return;

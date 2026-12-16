@@ -22,7 +22,7 @@ use crate::{
 /// Windows shell integration commands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WindowsCommand {
-    /// Register as a `.md` / `.markdown` handler, then open Settings →
+    /// Register as a handler for text, Markdown and code, then open Settings →
     /// Default apps so the user can confirm the app as the default.
     RegisterFileTypes,
     /// Remove that registration.
@@ -37,7 +37,7 @@ pub(crate) const fn windows_shortcuts() -> Vec<(KeyboardShortcut, AppCommand)> {
 /// The settings-menu items of [`RustdownApp::windows_help_menu_items`].
 pub(crate) const WINDOWS_MENU_ITEMS: [(&str, WindowsCommand); 2] = [
     (
-        concat!("Metin dosyaları için ", app_name!(), " varsayılan olsun…"),
+        concat!("Metin ve kod için ", app_name!(), " varsayılan olsun…"),
         WindowsCommand::RegisterFileTypes,
     ),
     (
@@ -46,18 +46,21 @@ pub(crate) const WINDOWS_MENU_ITEMS: [(&str, WindowsCommand); 2] = [
     ),
 ];
 
-const REGISTERED: &str = concat!(app_name!(), " artık metin dosyalarını açabilir.");
+const REGISTERED: &str = concat!(
+    app_name!(),
+    " artık metin ve kod dosyalarını açabilir (.php, .js, .py vb.)."
+);
 const CONFIRM_IN_SETTINGS: &str = concat!(
     "Windows, uygulamaların kendilerini varsayılan olarak ayarlamasına izin vermez. ",
     "Açılan Ayarlar sayfasında ",
     app_name!(),
-    " uygulamasını metin dosyaları için seçin."
+    " uygulamasını istediğiniz uzantılar için seçin."
 );
 const OPEN_SETTINGS: &str = concat!(
     "Windows, uygulamaların kendilerini varsayılan olarak ayarlamasına izin vermez. ",
     "Ayarlar > Uygulamalar > Varsayılan uygulamalar > ",
     app_name!(),
-    " bölümüne gidip metin dosyaları için bu uygulamayı seçin."
+    " bölümüne gidip istediğiniz uzantıları seçin."
 );
 const UNREGISTERED: &str = concat!(
     app_name!(),
@@ -154,17 +157,22 @@ fn association_notice(settings_opened: bool) -> String {
             OPEN_SETTINGS
         )
     };
-    let registered = tr!("Notepad. can now open supported text files.", REGISTERED);
+    let registered = tr!(
+        "Notepad. can now open text and code files (.php, .js, .py and more).",
+        REGISTERED
+    );
     let mut text = format!("{registered}\n\n{how}");
     if !defaults.is_empty() {
         text.push_str(tr!(
             "\n\nDefault app now:",
             "\n\nGeçerli varsayılan uygulama:"
         ));
-        for entry in defaults
-            .iter()
-            .filter(|e| matches!(e.extension, ".txt" | ".log" | ".md" | ".ini" | ".env"))
-        {
+        for entry in defaults.iter().filter(|e| {
+            matches!(
+                e.extension,
+                ".txt" | ".log" | ".md" | ".ini" | ".env" | ".php" | ".js" | ".py"
+            )
+        }) {
             let app = if entry.ours {
                 APP_NAME
             } else {

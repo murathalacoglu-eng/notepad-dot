@@ -515,6 +515,18 @@ impl Remote {
         }
         true
     }
+    pub(crate) fn refresh_folder(&mut self, id: &str, path: String) {
+        if self.active.as_deref() != Some(id) || self.busy(id) {
+            return;
+        }
+        if self
+            .views
+            .get(id)
+            .is_some_and(|v| v.dir == path || v.contains_directory(&path))
+        {
+            self.enqueue(id, path, Action::Expand);
+        }
+    }
     fn browse(&mut self, id: &str, path: String) {
         self.enqueue(id, path, Action::List);
     }
@@ -857,7 +869,9 @@ impl RustdownApp {
                         Ok(Outcome::Listed(rows)) => {
                             let v = self.remote.views.entry(id.clone()).or_default();
                             if matches!(j.action, Action::Expand) {
-                                if v.contains_directory(path) {
+                                if v.dir == *path {
+                                    v.rows = rows;
+                                } else if v.contains_directory(path) {
                                     v.branches.insert(path.clone(), rows);
                                 }
                             } else {
@@ -1691,6 +1705,37 @@ mod tests {
                     && v.filter == "hello"
                     && v.selected == "/www/src/hello.txt")
         );
+    }
+
+    #[test]
+    fn folder_refresh_is_scoped_to_the_active_account_and_coalesces_repeats() {
+        let mut remote = Remote::default();
+        let account = Account::new();
+        let id = account.id.clone();
+        remote.accounts.push(account);
+        remote.active = Some(id.clone());
+        remote.views.insert(
+            id.clone(),
+            View {
+                dir: "/www".into(),
+                rows: vec![Entry {
+                    name: "src".into(),
+                    dir: true,
+                    size: 0,
+                }],
+                ..Default::default()
+            },
+        );
+        remote.refresh_folder("another-account", "/www".into());
+        remote.refresh_folder(&id, "/not-listed".into());
+        assert!(remote.queue.is_empty());
+        for _ in 0..2 {
+            remote.refresh_folder(&id, "/www/src".into());
+        }
+        assert_eq!(remote.queue.len(), 1);
+        assert!(remote.queue.front().is_some_and(|job| {
+            job.account == id && job.path == "/www/src" && matches!(job.action, Action::Expand)
+        }));
     }
 
     #[test]
