@@ -59,7 +59,7 @@ const docs = {
 const md = s=>marked.parse(s.replace(/^# .*\n/m,'').replace(/^## .*?\n/,'').replaceAll('](docs/',']('+repo+'/tree/main/docs/').replaceAll('](Yazim.txt)',']('+repo+'/blob/main/docs/Yazim.txt)').replaceAll('](kod-ornekleri/)',']('+repo+'/tree/main/docs/kod-ornekleri/)').replaceAll('](editor-kilavuzu.md)','](#text)')).replaceAll('<table>','<div class="table-scroll"><table>').replaceAll('</table>','</table></div>').replaceAll('<h2>','<h3>').replaceAll('</h2>','</h3>')
 const paths={tr:['','kilavuz/','indir/'],en:['en/','en/guide/','en/download/']}
 const urls=[]
-const data={name:'Notepad.',alternateName:'Notepad Dot',publisher:{'@type':'Organization',name:'Como Teknoloji',url:'https://como.tr/'},url:root,softwareVersion:v,operatingSystem:'Windows 10, Windows 11',processorRequirements:'x64',applicationCategory:'DeveloperApplication',isAccessibleForFree:true,license:repo+'/blob/main/LICENSE',downloadUrl:exe.url,installUrl:root+'indir/',image:root+'share.png',inLanguage:languages.map(l=>l[1]),offers:{'@type':'Offer',price:'0',priceCurrency:'USD'},sameAs:[repo,'https://como.tr/notepad-dot'],featureList:['Code folding','Multi-cursor editing','Large file editing','SSH','SFTP','FTPS','FTP','Remote image and PDF previews','Markdown preview','Bilingual spell check','PDF export']}
+const data={name:'Notepad.',alternateName:'Notepad Dot',publisher:{'@type':'Organization',name:'Como Teknoloji',url:'https://como.tr/'},url:root,softwareVersion:v,operatingSystem:'Windows 10, Windows 11',processorRequirements:'x64',applicationCategory:'DeveloperApplication',isAccessibleForFree:true,license:repo+'/blob/main/LICENSE',downloadUrl:exe.url,installUrl:root+'indir/',image:root+'share.png',inLanguage:languages.map(l=>l[1]),offers:{'@type':'Offer',price:'0',priceCurrency:'USD'},sameAs:[repo,'https://como.tr/notepad-dot'],featureList:['Folder search and replace with preview and undo','Direct FTP, FTPS and SFTP saves','Reveal a tab in its folder','Shortcut browser','Multiline CMD paste preview','Audio and video in the Windows player','Code folding','Multi-cursor editing','Large file editing','SSH','SFTP','FTPS','FTP','Remote image and PDF previews','Markdown preview','Bilingual spell check','PDF export']}
 const webLogo=`<img src="/notepad-dot/icon.png" width="36" height="36" alt="">Notepad<span>.</span>`
 for (const lang of ['tr','en']){
   const tr=lang==='tr', t=(a,b)=>tr?a:b, other=t('en','tr')
@@ -70,7 +70,7 @@ for (const lang of ['tr','en']){
   ]
   const titles=[
     t('Notepad. (Notepad Dot) | Windows için ücretsiz kod ve metin editörü','Notepad. (Notepad Dot) | Free Windows text and code editor'),
-    t('Notepad. kullanım kılavuzu | Kod, kısayollar, SSH ve büyük dosyalar','Notepad. user guide | Code, shortcuts, SSH and large files'),
+    t('Notepad. kullanım kılavuzu | Klasörde arama, kod, SSH ve kısayollar','Notepad. user guide | Folder search, code, SSH and shortcuts'),
     t('Notepad. indir | Windows 10 ve 11 için ücretsiz EXE ve ZIP','Download Notepad. | Free Windows 10 and 11 installer and portable ZIP')
   ]
   const descriptions=[
@@ -129,6 +129,7 @@ write('llms.txt',`# Notepad. (Notepad Dot)
 - [Source and license](${repo})
 
 ## Coverage
+Ctrl+Shift+F searches local file names and content. Folder replacement supports file filters, preview and undo. Ctrl+S saves edited FTP, FTPS and SFTP files to their original destinations after a change check. Double-click a saved tab to reveal it in the sidebar. F1 opens the searchable shortcut browser. CMD supports multiline paste with review. Audio and video use the default Windows player.
 ${languages.length} interface languages: ${languages.map(a=>a[0]).join(', ')}.
 ${profiles.length} code and configuration profiles plus text and Markdown. Built-in syntax diagnostics cover PHP, SQL, JavaScript, TypeScript, TSX, Python, HTML, CSS, XML and JSON. Large files use section editing at 8 MiB. Full-file tools are limited in this mode.
 `)

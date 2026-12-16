@@ -13,6 +13,7 @@ export function faq(t){
     [t('Hangi Windows sürümleri destekleniyor?','Which versions of Windows are supported?'),t('Windows 10 ve 11’in 64 bit sürümlerini kullanın. Windows 7, Server 2008 R2, macOS ve Linux için desteklenen bir paket yok.','Use the x64 editions of Windows 10 or 11. Windows 7, Server 2008 R2, macOS and Linux have no supported release.')],
     [t('1 GB günlük dosyasını düzenleyebilir miyim?','Can I edit a 1 GB log file?'),t('Evet. 8 MiB ve üzerindeki dosyalar 32 KiB bölümlerle açılır. Dosyanın tamamında arama yapabilir ve seçtiğiniz bölümü düzenleyebilirsiniz. Kaydetmek için diskte bir tam kopyalık boş alan bırakın.','Yes. Files of 8 MiB and above open in 32 KiB sections. Search the entire file and edit one section at a time. Leave space for one full copy on disk when saving.')],
     [t('Türkçe ve İngilizce yazım denetimi birlikte çalışır mı?','Can I check English and Turkish spelling together?'),t('Görünüm → Yazım denetimi dilleri menüsünden iki dili seçin. Türkçe ve İngilizce sözlükleri çevrimdışı çalışır. Yazım denetimi kod dosyalarında ve 512 KiB üzerindeki belgelerde kapanır.','Choose both languages in View → Spelling languages. Both dictionaries work offline. Spell checking is disabled for code and documents over 512 KiB.')],
+    [t('Birden fazla dosyada nasıl değişiklik yaparım?','How do I replace text across files?'),t('Ctrl+Shift+F ile yerel klasörü arayın. Dosya filtresine örneğin *.php yazın. Değiştir sekmesinde önizlemeyi inceleyin, dosyaları seçin ve işlemi onaylayın.','Press Ctrl+Shift+F to search a local folder. Try *.php in the file filter. In Replace, check the preview, select the files and confirm the changes.')],
     [t('Dosyalarım bir sunucuya gönderiliyor mu?','Where do my files go?'),t('Yerel dosyaları çevrimdışı düzenleyebilirsiniz. FTP, FTPS, SFTP ve SSH bağlantıları seçtiğiniz sunucuyu kullanır. FTP veriyi ve parolayı açık gönderir. Mümkünse SFTP veya FTPS seçin.','You can edit local files offline. FTP, FTPS, SFTP and SSH connect to the server you choose. FTP sends data and passwords in clear text. Prefer SFTP or FTPS when available.')],
     [t('PDF çıktısı için Edge gerekli mi?','Do I need Edge for PDF export?'),t('Edge veya Chrome kuruluysa normal belgeleri PDF olarak kaydedebilir ve Mermaid diyagramlarını görüntüleyebilirsiniz. Büyük dosya modunda PDF çıktısı kapalıdır.','Either Edge or Chrome can export regular documents to PDF and render Mermaid diagrams. PDF export is disabled in large file mode.')]
   ]
@@ -52,14 +53,17 @@ function waves(){
 export function renderHome({t,home,guide,download,repo,v,exe,zip,profiles,icon}){
   const features=[
     ['braces','code',t('Kod düzenleme','Code editing'),t('Tab ile öneriyi tamamlayın, F12 ile tanıma gidin. İç içe blokları katlayın, F8 ile sonraki sorunu bulun.','Accept a suggestion with Tab, jump to a definition with F12, fold nested code and find the next issue with F8.')],
+    ['folder-search','folder-search',t('Klasörde ara ve değiştir','Search and replace in folders'),t('Ctrl+Shift+F ile dosya adlarını ve içeriklerini arayın. Dosyaları seçip değişiklikleri karşılaştırın. Son toplu işlemi geri alın.','Press Ctrl+Shift+F to search file names or text. Pick the files to update, compare edits and undo the last batch.')],
     ['file-search','large',t('Büyük dosyalar','Large files'),t('1 GB günlükte bir hata arayın. Yalnızca ilgili bölümü açıp düzeltin ve Ctrl+S ile dosyaya kaydedin.','Search a 1 GB log for an error. Edit just the section you need and save the file with Ctrl+S.')],
     ['text-cursor-input','text',t('Çoklu imleç','Multiple cursors'),t('Ctrl+Shift+L ile eşleşmeleri seçin. Tümünü birlikte değiştirin. Geri aldığınızda seçimleriniz de geri gelir.','Press Ctrl+Shift+L to select matches. Replace them together. Undo restores your selections too.')],
-    ['folder-sync','transfer',t('FTP, FTPS ve SFTP','FTP, FTPS and SFTP'),t('Çift tıklayarak metinleri düzenleyin, resimleri ve PDF’leri sekmede açın. Klasörleri indirin veya dosyaları sürükleyip yükleyin.','Double-click to edit remote text or preview images and PDFs in a tab. Download folders or drag files to upload them.')],
-    ['terminal','ssh',t('SSH ve CMD terminali','SSH and CMD terminals'),t('Çalıştığınız klasörde CMD açın. Kayıtlı SSH hesaplarınız arasında geçiş yapın ve uzak kabuğu ayrı oturumlarda kullanın.','Open CMD in your working folder or switch between saved SSH accounts with independent remote shells.')],
+    ['folder-sync','transfer',t('FTP, FTPS ve SFTP','FTP, FTPS and SFTP'),t('Uzak dosyayı açıp düzenleyin. Ctrl+S ile aynı sunucuya doğrudan kaydedin. Sunucudaki kopya değiştiyse kayıt durur.','Edit a remote file and press Ctrl+S to save directly to its original server. Saving stops if the server copy changed.')],
+    ['terminal','ssh',t('SSH ve CMD terminali','SSH and CMD terminals'),t('SSH oturumları arasında geçiş yapın. CMD’ye sağ tıkla birden fazla komut yapıştırın ve çalıştırmadan önce satırları inceleyin.','Switch between SSH sessions. Right-click to paste several commands into CMD and review the lines before running them.')],
     ['panels-top-left','markdown',t('Markdown ve PDF','Markdown and PDF'),t('Düzenlerken önizlemeyi yan yana görün. Tablolar, görev listeleri ve Mermaid diyagramları ekleyin, PDF olarak paylaşın.','Preview side by side as you write. Add tables, checklists and Mermaid diagrams, then share a PDF.')],
     ['languages','encoding',t('Karakter kodlamaları','Character encodings'),t('Türkçe karakterleri önizleyin. Windows-1254 ve Latin-5 dahil 46 seçenek arasından dosyayı yeniden açın veya dönüştürün.','Preview characters before converting. Reopen or convert files using 46 encoding choices, including Latin-5 and Windows-1254.')],
     ['spell-check','text',t('İki dilde yazım denetimi','Bilingual spell check'),t('Türkçe ve İngilizce yazdığınız bir metni iki çevrimdışı sözlükle aynı anda kontrol edin.','Check English and Turkish within the same document using two offline dictionaries.')],
-    ['panels-left-bottom','files',t('Klasörler ve taslaklar','Folders and drafts'),t('Son 50 dosyaya ulaşın, taslaklara isim verin ve Ctrl+Shift+T ile kapattığınız sekmeleri yeniden açın.','Revisit the last 50 files, name your drafts and reopen closed tabs with Ctrl+Shift+T.')]
+    ['panels-left-bottom','files',t('Klasörler ve taslaklar','Folders and drafts'),t('Sekmeye çift tıklayarak dosyayı sol panelde bulun. Taslaklara ad verin, Ctrl+Shift+T ile kapattığınız sekmeyi açın.','Double-click a tab to locate its file in the sidebar. Name drafts and reopen a closed tab with Ctrl+Shift+T.')],
+    ['keyboard','shortcuts',t('Kısayol rehberi','Shortcut browser'),t('F1 ile tuşa veya komut adına göre arayın. Değiştirdiğiniz kısayolları görün ve tuş atanmamış komutlara kısayol ekleyin.','Press F1 to search by key or command. Review your changes and assign keys to commands that have no shortcut.')],
+    ['play','media',t('Ses ve video','Audio and video'),t('Yerel veya uzak MP3 ve MP4 dosyalarını Windows’ta seçtiğiniz oynatıcıyla açın. Uzak resimleri ve PDF’leri sekmede inceleyin.','Play local or remote MP3 and MP4 files in your default Windows player. Preview remote images and PDFs in tabs.')]
   ]
   return `<section class="hero">${waves()}<div class="wrap intro">
     <div><a class="version" href="${repo}/releases/tag/v${v}"><span></span>v${v} ${t('yayında','available')} ${icon('chevron-right')}</a>
@@ -89,6 +93,7 @@ export function renderHome({t,home,guide,download,repo,v,exe,zip,profiles,icon})
 export function renderGuide({t,tr,docs,md,download,icon,repo,home}) {
   const textDocs=docs.editor.split('## Varsayılan kısayollar')
   const [shortcuts,settings]=textDocs[1].split('## Kendi düzenini kur')
+  const part=(title,next)=>docs.editor.split('## '+title+'\n')[1].split('## '+next+'\n')[0].trim()
   const sections=[
     ['install',t('Kurulum ve ilk adımlar','Installation and first steps'),
       `<ol><li><a href="${download}">${t('Kurulum paketini veya ZIP dosyasını indirin','Get the installer or portable ZIP')}</a>. ${t('ZIP kullanıyorsanız önce bir klasöre çıkarın, sonra NotepadDot.exe dosyasını açın.','For portable use, extract the ZIP first and run NotepadDot.exe.')}</li>
@@ -96,14 +101,23 @@ export function renderGuide({t,tr,docs,md,download,icon,repo,home}) {
       <li>${t('Ctrl+O ile dosya açın. Ctrl+S ile kaydedin. F1 ile kısayolları ve kısa kılavuzu görüntüleyin.','Open a file with Ctrl+O. Save with Ctrl+S. Press F1 to see the shortcuts and built-in help.')}</li></ol>
       <a href="${repo}/tree/main/docs/kod-ornekleri/">${t('Örnek projeyi inceleyin','Explore sample files')} ↗</a>`],
     ['files',t('Dosyalar ve taslaklar','Files and drafts'),md(t(
-      'Klasörleri sol panelden açın ve iğne simgesiyle sabitleyin. **Ctrl+P** ile ad ve yola bakarak dosyayı bulun. Sekmeye veya son dosyaya sağ tıklayarak klasörde gösterin. Son dosyalar listesi 50 dosya tutar.\n\nAdsız sekmenin başlığına çift tıklayın ve bir ad yazın. Taslaklar **%TEMP%\\NotepadDot\\Drafts** konumunda tutulur. Kalıcı kopya için **Ctrl+Shift+S** kullanın. Görünüm menüsünden panelleri açıp kapatabilirsiniz. Resim ve PDF dosyaları Windows görüntüleyicisinde açılır.',
-      docs.everyday))],
+      'Klasörleri sol panelden açın ve iğne simgesiyle sabitleyin. **Ctrl+P** ile ad ve yola bakarak dosyayı bulun. Kayıtlı sekmeye çift tıklayın veya sağ tıklayıp **Klasörde göster** seçin. Sol panel yerel ya da uzak dosyayı bulup seçer. Son dosyalar listesi 50 dosya tutar.\n\nAdsız sekmenin başlığına çift tıklayın ve bir ad yazın. Taslaklar **%TEMP%\\NotepadDot\\Drafts** konumunda tutulur. Kalıcı kopya için **Ctrl+Shift+S** kullanın. Görünüm menüsünden panelleri açıp kapatabilirsiniz. Resim ve PDF dosyaları Windows görüntüleyicisinde açılır.',
+      docs.everyday+'\n\nDouble-click a saved tab or choose **Show in folder** from its context menu to select the local or remote file in the sidebar.'))],
     ['text',t('Metin ve çoklu imleç','Text and multiple cursors'),
       md(t(textDocs[0].replace('## İki dakikada dene',''),`Select a word and press **Ctrl+Shift+L** or **Ctrl+F2**. Use Shift+Left or Shift+Right to adjust all selections. **Alt+click** adds another caret and **Alt+Shift+I** places one at each selected line end. The status bar shows the count. Type once to replace every match. Undo with **Ctrl+Z** to recover the selections. Use **Ctrl+Y** to redo. **Esc** returns to a single caret.
 
-Use **Tab** or **Shift+Tab** to change the indentation of selected lines. **Ctrl+D** duplicates a selection or the current line. Search with **Ctrl+F**, replace with **Ctrl+H** or use **Ctrl+Alt+F3** for regex searches across a folder. Bulk replacement applies to the current document or selection.
+Use **Tab** or **Shift+Tab** to change the indentation of selected lines. **Ctrl+D** duplicates a selection or the current line. Search with **Ctrl+F**, replace with **Ctrl+H** or use **Ctrl+Alt+F3** for regex searches across a folder. Use **Ctrl+Shift+F** to replace across local files.
 
 Under **View → Spelling languages**, select English and Turkish to check both offline. Other dictionaries depend on Windows. Spell checking is disabled for code and documents over 512 KiB.`))],
+    ['folder-search',t('Klasörde ara ve değiştir','Folder search and replace'),md(t(part('Klasörde ara ve değiştir','Büyük dosyalar'),`1. Open a local folder and press **Ctrl+Shift+F**. To limit the search, right-click a subfolder and choose **Search in folder**. A short, single-line selection fills the search field.
+2. Search by **Name** or **Text**. Try **oldField** with the file filter <code>*.php, *.js</code>. Match case, whole words or regular expressions. Click a result to jump to its line.
+3. In **Replace**, enter the replacement text. Use $1 for a captured group. Compare the preview, clear the checkboxes for files to exclude, then select **Apply** and confirm with **Replace**.
+4. **Undo** restores the last batch within this session. **Stop** leaves completed edits in place. Unsaved files and files changed since preview are skipped.
+
+Content search covers local text files below 8 MiB. The panel shows up to 2,000 results and limits replacement previews to 64 MiB. Narrow the search if a file exceeds the remaining preview budget. Links, dot directories and build folders are skipped.`))],
+    ['media',t('Ses ve video','Audio and video'),md(t(part('Ses ve video oynatma','Klasörde ara ve değiştir'),`Click a local audio or video file such as MP3 or MP4, or double-click a file on FTP, FTPS or SFTP. Windows opens the default player for that format. Playback depends on the installed player and codecs.
+
+A remote file downloads to a temporary folder first. Keep the tab open while playing. Choose **Play in Windows** to play it again or **Save local copy** to keep the file.`))],
     ['code',t('Kod düzenleme ve katlama','Code and folding'),
       md(t(docs.code,docs.coding+`
 Click the arrow in the gutter or press **Ctrl+Alt+B** inside a multiline block. Curly braces, parentheses and square brackets can be folded. **Ctrl+Shift+P → Unfold all** opens all folds. A search result reveals the required lines. Reopening an outer block preserves its inner folds.
@@ -122,18 +136,26 @@ Windows testleri 1 GiB dosyayı açmayı ve düzenlenen bir bölümü kaydetmeyi
 - Her oturumun kendi çalışma klasörü vardır. **Ctrl+Shift+J** ile paneli gizleyip geri getirin. **×** bağlantıyı keser.
 - **Ctrl+Shift+C** ile seçimi kopyalayın, **Ctrl+Shift+V** ile yapıştırın. **Ctrl+C** çalışan komutu keser.
 - SFTP klasörüne sağ tıklayıp **SSH terminali aç** seçeneğini kullanın. SFTP ve SSH kökleri farklı olabileceğinden yolu kontrol edin.
-- Yerel komut satırını etkin belgenin klasöründe açmak için **Ctrl+"** kullanın. Kurulu Clink otomatik başlatma ayarı desteklenir.`,`Open **SSH → New connection**, enter the host, port and username and select a password or private key. Verify the fingerprint with your administrator before trusting a new host. Interactive shell access is required.
+- Yerel komut satırını etkin belgenin klasöründe açmak için **Ctrl+"** kullanın. Kurulu Clink otomatik başlatma ayarı desteklenir.
+
+### CMD’ye komut yapıştırma
+
+${part('CMD’ye komut yapıştırma','Ses ve video oynatma')}`,`Open **SSH → New connection**, enter the host, port and username and select a password or private key. Verify the fingerprint with your administrator before trusting a new host. Interactive shell access is required.
 
 - Each session has a working directory. **Ctrl+Shift+J** hides or restores the panel. **×** disconnects it.
 - Copy with **Ctrl+Shift+C**, paste with **Ctrl+Shift+V**, interrupt a command with **Ctrl+C**.
 - Right-click an SFTP folder and choose **Open SSH terminal**. Verify the path when SFTP and SSH have different roots.
-- Press **Ctrl+"** to open local CMD in the document folder. Existing Clink autorun settings are honored.`))],
+- Press **Ctrl+"** to open local CMD in the document folder. Existing Clink autorun settings are honored.
+
+### Paste into CMD
+
+Right-click the terminal or press **Ctrl+V**, **Ctrl+Shift+V** or **Shift+Insert**. A single line waits for Enter. Multiple lines or a trailing newline open a preview. Edit the commands, cancel with **Esc** or choose **Run** to send them in order. Later lines may still run if one command fails.`))],
     ['markdown',t('Markdown ve PDF','Markdown and PDF'),md(t('**Ctrl+Enter** ile biçimli düzenleme, ham metin, bölünmüş görünüm ve önizleme arasında geçin. **Ctrl+B** ile kalın, **Ctrl+I** ile italik yazın. Tabloda Tab ve Shift+Tab ile hücre değiştirin. Enter ile satır ekleyin. Görev kutularını işaretleyin veya Mermaid bloğu ekleyin.\n\n**Ctrl+Shift+C** biçimlendirilmiş metni panoya kopyalar. **Dosya → PDF olarak kaydet** ve Mermaid için Edge veya Chrome gerekir. Yazdırma varsayılan tarayıcıda açılır.','Cycle through formatted editing, raw text, split view and preview with **Ctrl+Enter**. Apply bold with **Ctrl+B**, italic with **Ctrl+I**. Use Tab and Shift+Tab to navigate table cells. Press Enter for another row. Add task lists or Mermaid diagrams.\n\n**Ctrl+Shift+C** copies formatted text. **File → Save as PDF** and Mermaid require Edge or Chrome. Printing opens your default browser.'))],
     ['encoding',t('Karakter kodlamaları','Character encoding'),md(t('Durum çubuğundaki kodlamaya tıklayın. **?** işareti otomatik tahmini gösterir. Örneğin “Ýstanbul” görüyorsanız **Başka kodlamayla yeniden aç → Windows-1254** önizlemesini inceleyin. **Kodlamaya dönüştür → UTF-8** seçeneğiyle dönüştürüp kaydedin. Listede bayt sırası ve BOM seçenekleriyle toplam 46 seçenek bulunur.','Click the encoding in the status bar. A **?** indicates a guess. To fix incorrectly displayed characters, preview **Reopen with encoding**. To save in another encoding, choose **Convert to encoding** and save. The 46 options include byte order and BOM variants.')+'\n\n'+docs.encoding)],
-    ['settings',t('Ayarlar ve arama','Settings and search'),md(t(settings,`Search for a command under **Settings → Keyboard shortcuts** to remap it, then export the TOML file for another PC. The indentation menu sets tabs or spaces and widths from 1 to 16. Toggle guides, line numbers, the minimap and whitespace markers in editor settings. **Alt+Z** toggles word wrap. **F11** enters focus mode.
+    ['settings',t('Ayarlar ve arama','Settings and search'),md(t(settings.split('## CMD’ye komut yapıştırma')[0],`Search for a command under **Settings → Keyboard shortcuts** to remap it, then export the TOML file for another PC. The indentation menu sets tabs or spaces and widths from 1 to 16. Toggle guides, line numbers, the minimap and whitespace markers in editor settings. **Alt+Z** toggles word wrap. **F11** enters focus mode.
 
 Use **Ctrl+Shift+P** for natural sorting, duplicate removal, case conversion, JSON/XML formatting, URL escaping, Base64 and HTML tools. Clipboard history is optional and retains up to 20 items in a session. Advanced search shows up to 2,000 results and scans up to 20,000 files in a folder.`))],
-    ['shortcuts',t('Klavye kısayolları','Keyboard shortcuts'),`<p>${t('Uygulamada F1 ile kendi kısayollarınızın tam listesini arayın.','Press F1 in the app for the full, searchable list of your shortcuts.')}</p>`+md(t(shortcuts,docs.shortcuts))+(tr?md(`
+    ['shortcuts',t('Klavye kısayolları','Keyboard shortcuts'),`<p>${t('F1 ile komuta veya tuşa göre arayın. Değiştirdiklerim ve Atanmamış filtreleriyle listeyi daraltın. Tuş atamak için bir komuta tıklayın.','Press F1 to search by command or keys. Filter modified or unassigned commands, click a row to remap it or press Esc to cancel.')}</p>`+md(t(shortcuts,docs.shortcuts))+(tr?md(`
 ### Dosyalar ve görünüm
 
 | Kısayol | İşlem |

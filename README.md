@@ -12,14 +12,22 @@ Edit PHP, JavaScript, Python, SQL and Markdown in one native Windows app. Search
 
 **Windows 10 / 11 x64** · **12 languages** · **Portable ZIP or installer** · **MIT**
 
-| Download 1.4.6 | Choose this if you want to… |
+| Download 1.5.0 | Choose this if you want to… |
 | --- | --- |
-| **[Windows installer · Kurulum EXE](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.4.6/NotepadDot-1.4.6-setup.exe)** | Add a Start menu entry, register file types or enable Markdown preview in File Explorer. |
-| **[Portable edition · Taşınabilir ZIP](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.4.6/NotepadDot-1.4.6-portable.zip)** | Extract the ZIP and run `NotepadDot.exe`. Settings stay in the adjacent `data` folder. |
+| **[Windows installer · Kurulum EXE](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.5.0/NotepadDot-1.5.0-setup.exe)** | Add a Start menu entry, register file types or enable Markdown preview in File Explorer. |
+| **[Portable edition · Taşınabilir ZIP](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.5.0/NotepadDot-1.5.0-portable.zip)** | Extract the ZIP and run `NotepadDot.exe`. Settings stay in the adjacent `data` folder. |
 
-The binaries are unsigned. Compare the SHA-256 hash with the matching checksum on the [release page](https://github.com/murathalacoglu-eng/notepad-dot/releases/tag/v1.4.6) before running them.
+The binaries are unsigned. Compare the SHA-256 hash with the matching checksum on the [release page](https://github.com/murathalacoglu-eng/notepad-dot/releases/tag/v1.5.0) before running them.
 
-**[What’s new in 1.4.6 · Yenilikler](docs/releases/1.4.6.md)** · [Code](#code-editor) · [Large files](#large-file-editor-for-windows) · [File transfers](#ftp-ftps-and-sftp-editor-for-windows) · [SSH](#ssh-terminal--ssh-terminali) · [Markdown](#markdown-logs-and-everyday-text) · [Build](#build-from-source)
+**[What’s new in 1.5.0 · Yenilikler](docs/releases/1.5.0.md)** · [Code](#code-editor) · [Large files](#large-file-editor-for-windows) · [File transfers](#ftp-ftps-and-sftp-editor-for-windows) · [SSH](#ssh-terminal--ssh-terminali) · [Markdown](#markdown-logs-and-everyday-text) · [Build](#build-from-source)
+
+## New in 1.5.0 · Yenilikler
+
+- **Search and replace across local files.** Press **Ctrl+Shift+F**, enter a name or text, then narrow the scope with a filter such as `*.php, *.js`. Preview the changes and select the files to update. Undo the last batch in the same session. Files with unsaved edits or changes since the preview are skipped.
+- **Save to the original server.** **Ctrl+S** sends edits directly to the FTP, FTPS or SFTP file you opened, even after switching accounts. If the server copy has changed, Notepad. stops the save. Double-click a tab to reveal its file in the sidebar.
+- **Paste multiple commands into CMD.** Right-click or press **Ctrl+V**. Review and edit the lines before running them. **F1** opens a searchable shortcut browser and quick guide. Audio and video open in your default Windows player.
+
+**Türkçe** · **Ctrl+Shift+F** ile yerel klasörde dosya adı veya içerik arayın, seçtiğiniz dosyalarda değişiklikleri önizleyip topluca uygulayın. **Ctrl+S** açık sunucu dosyasını doğrudan kaydeder. Sekmeye çift tıklayarak dosyayı sol panelde bulun. [Adım adım kılavuz](docs/editor-kilavuzu.md)
 
 ## Code editor
 
@@ -32,16 +40,18 @@ The binaries are unsigned. Compare the SHA-256 hash with the matching checksum o
 | Fold code | Click the arrow beside a multi-line `{ }`, `[ ]` or `( )` block, or press **Ctrl+Alt+B**. Choose **Unfold all** in the command palette to expand the whole file. |
 | Make an edit | **Ctrl+Space** opens suggestions. Select with the arrows and accept with **Tab**. Indent selected lines with **Tab** and outdent with **Shift+Tab**. |
 | Review a change | Compare against the saved version. Use a code draft to try a change separately, then review the preview before applying it. |
-| Search a project | **Ctrl+Alt+F3** searches a selection, document, open tabs or folder with optional regex. Review replacements in the active document. |
+| Search a project | **Ctrl+Shift+F** searches and replaces across a folder. **Ctrl+Alt+F3** also searches selections and open tabs. |
 | Find a tool | **Ctrl+Shift+P** opens the command palette. Try sorting, removing duplicate lines, JSON formatting, XML formatting or case conversion. |
 
 Notepad. has **54 code and configuration profiles** plus plain text and Markdown. Built-in Tree-sitter syntax checks cover PHP, SQL, JavaScript, TypeScript, TSX, Python, HTML, CSS, XML and JSON. Other profiles offer highlighting and word suggestions. Local analysis has limits on files over 1 MiB and very long lines. For type-aware features, configure a trusted local language server. The editor does not install one automatically.
 
+**Find the active file.** Double-click a saved tab or right-click it and choose **Show in folder**. The sidebar expands the path and selects the file. Files outside the current workspace open their containing folder. FTP/SFTP tabs reveal the file on the server.
+
 **Reopen a closed tab.** Press **Ctrl+Shift+T** or right-click a tab or empty space on the tab bar and select **Reopen closed tab**. Repeat to restore earlier tabs. The history stays in this window for up to 20 tabs. Saved files reopen from disk. Untitled text is kept in memory only, with a 16 MiB total limit. Closing the window clears the history.
 
-**Files and folders.** The folder tree and **Ctrl+O** show all file types by default. Click an image or PDF to use the Windows viewer. Drop a file onto code to insert its full path, onto the tab area to open it, or onto an FTP/SFTP destination to prepare an upload. **View → Line numbers** remembers separate choices for code and text.
+**Files and folders.** The folder tree and **Ctrl+O** show all file types by default. Click a local image or PDF to use the Windows viewer. Click local audio or video to open your default player. Drop a file onto code to insert its full path, onto the tab area to open it, or onto an FTP/SFTP destination to prepare an upload. **View → Line numbers** remembers separate choices for code and text.
 
-**Spelling and help.** Under **View → Spelling languages**, select one or two dictionaries. Turkish and English are bundled for offline use. Other choices need the corresponding Windows dictionary. When both dictionaries are available, a word accepted by either passes. Right-click a marked word for suggestions. The checker skips code files and documents over 512 KiB. **F1** or **?** beside Settings shows your active shortcuts first, followed by the quick guide.
+**Spelling and help.** Under **View → Spelling languages**, select one or two dictionaries. Turkish and English are bundled for offline use. Other choices need the corresponding Windows dictionary. When both dictionaries are available, a word accepted by either passes. Right-click a marked word for suggestions. The checker skips code files and documents over 512 KiB. **F1** or the keyboard icon beside Settings opens the shortcut list and quick guide. Search by key or command, filter by category and click a row to assign a new shortcut.
 
 **Compatibility.** The x64 builds target Windows 10 and 11. Windows 7 and Windows Server 2008 R2 are unsupported.
 
@@ -56,9 +66,9 @@ Working with a big log file? Open it with **Ctrl+O**. At 8 MiB, Notepad. switche
 ## FTP, FTPS and SFTP editor for Windows
 
 1. Choose **FTP/SFTP → New connection**. Enter the host, username and remote folder. For SFTP, enter a password or choose a private key. Check the SHA-256 fingerprint with the server administrator before trusting it. Choose **Save and connect**.
-2. Open the **FTP/SFTP** tab in the left sidebar. Pick a profile from **Accounts** or click its row to connect. Click the active row again to disconnect. Double-click a text file to edit it. Double-click a PDF or raster image to preview it in a read-only tab with zoom, fit to window and PDF page navigation. Use **Save local copy** for the original bytes. **Ctrl+P** can search open files and the last directory listing for each account without connecting again.
+2. Open the **FTP/SFTP** tab in the left sidebar. Pick a profile from **Accounts** or click its row to connect. Click the active row again to disconnect. Double-click a text file to edit it. Double-click audio or video to download a temporary copy and open it in your default Windows player. Keep the tab open during playback. Double-click a PDF or raster image to preview it in a read-only tab with zoom, fit to window and PDF page navigation. Use **Save local copy** for the original bytes. **Ctrl+P** can search open files and the last directory listing for each account without connecting again.
 3. For older FTP and FTPS servers, set **File name encoding** independently of file contents. Check the document encoding at the bottom. A **?** marks a guess. **Reopen with encoding** interprets the existing bytes again. **Convert to encoding** changes how the next save writes the text. Unrepresentable characters block the save.
-4. Press **Ctrl+S**, check the account and path, then confirm. The app verifies the upload and checks the server copy against the opening hash. If it changed, save a separate copy and compare. To upload new files or folders, drop them onto the account panel. Change the target name in the confirmation dialog if needed.
+4. Press **Ctrl+S** to save directly to the original account and path without an extra upload prompt. The app verifies the upload and checks the server copy against the opening hash. If it changed, save a separate copy and compare. To upload new files or folders, drop them onto the account panel. Change the target name in the confirmation dialog if needed.
 
 | Connection | Authentication and transport |
 | --- | --- |
@@ -68,7 +78,7 @@ Working with a big log file? Open it with **Ctrl+O**. At 8 MiB, Notepad. switche
 
 **Explorer and transfers.** Click a folder to expand it in the tree. Double-click to enter it. A thin line under **Refresh** shows that a request is in progress. The search box and file list stay in place while the folder loads. With a file or folder focused, use **F2** to rename it or **Delete** to review a deletion. Read-only accounts disable both commands. Hover over toolbar icons for hints. Click the **Transfers** heading and drag the top edge to resize the panel. Collapse the panel to keep transfers running. Closing it disconnects, cancels the current and queued transfers, and keeps the panel hidden across restarts until you choose **View → Transfers**. Connection failures still open a dialog with retry and connection settings.
 
-**Folders.** Right-click a folder and choose **Download**, then pick its parent folder on your PC. The app creates a new folder with the original name and keeps empty subfolders. It stops if the destination already exists. Confirming **Delete** permanently removes the folder and all its contents, including hidden files. Cancelling a batch leaves completed changes in place. Cancelling a save prompt keeps the expanded folders open.
+**Folders.** Right-click a folder and choose **Download**, then pick its parent folder on your PC. The app creates a new folder with the original name and keeps empty subfolders. It stops if the destination already exists. Confirming **Delete** permanently removes the folder and all its contents, including hidden files. Cancelling a batch leaves completed changes in place. Cancelling a new upload keeps the expanded folders open.
 
 **Transfer speed.** In the account’s **Advanced settings → Parallel transfers**, choose 1–8 simultaneous connections for multi-file operations (default 3). If the server refuses extra connections, the remaining ones continue. This setting does not split individual files or guarantee a particular speed.
 
@@ -97,13 +107,13 @@ parallel = 3
 ## FTP/SFTP ile uzak dosya düzenleme
 
 1. **FTP/SFTP → Yeni bağlantı** menüsünde sunucuyu, kullanıcı adını ve uzak klasörü girin. SFTP için parola veya özel anahtar kullanabilirsiniz. **Kaydet ve bağlan** seçeneğine tıklayın. İlk bağlantıda SSH parmak izini sunucu yöneticinizle doğrulayın.
-2. Soldaki **FTP/SFTP** sekmesini açın. Üstteki **Hesaplar** listesinden seçim yapın veya hesabın satırına tıklayın. Metin dosyasını düzenlemek için çift tıklayın. PDF ve resim dosyalarına çift tıklayınca salt okunur bir önizleme sekmesi açılır. Yakınlaştırabilir, pencereye sığdırabilir ve PDF sayfaları arasında geçebilirsiniz. **Yerel kopya kaydet** özgün dosyayı korur. Bağlantıyı kesmek için açık hesaba tekrar tıklayın. **Ctrl+P** açık dosyaları ve hesapların son listelenen klasörlerindeki dosyaları arar.
-3. **Ctrl+S** ile kaydederken hesap ve yolu kontrol edin. Sunucudaki dosya değişmişse kayıt durur. **Sunucuda farklı kaydet** veya **Yerel kopya kaydet** ile çalışmanızı koruyabilirsiniz. Yeni dosya ve klasörleri hesap paneline sürükleyip bırakarak yükleyebilirsiniz.
+2. Soldaki **FTP/SFTP** sekmesini açın. Üstteki **Hesaplar** listesinden seçim yapın veya hesabın satırına tıklayın. Metin dosyasını düzenlemek için çift tıklayın. Ses veya video dosyasına çift tıklayınca dosya geçici klasöre indirilir ve Windows’un varsayılan oynatıcısında açılır. Oynatma sırasında sekmeyi açık tutun. PDF ve resim dosyalarına çift tıklayınca salt okunur bir önizleme sekmesi açılır. Yakınlaştırabilir, pencereye sığdırabilir ve PDF sayfaları arasında geçebilirsiniz. **Yerel kopya kaydet** özgün dosyayı korur. Bağlantıyı kesmek için açık hesaba tekrar tıklayın. **Ctrl+P** açık dosyaları ve hesapların son listelenen klasörlerindeki dosyaları arar.
+3. **Ctrl+S** ile değişiklikler ikinci bir yükleme onayı olmadan dosyayı açtığınız hesaba ve konuma kaydedilir. Sunucudaki dosya değişmişse kayıt durur. **Sunucuda farklı kaydet** veya **Yerel kopya kaydet** ile çalışmanızı koruyabilirsiniz. Yeni dosya ve klasörleri hesap paneline sürükleyip bırakarak yükleyebilirsiniz.
 4. Normal boyutlu bir dosyanın yüklemesi başarısız olduysa aynı Windows kullanıcısıyla aynı hesap ve dosyayı yeniden açın. Kurtarma kopyası varsa **FTP/SFTP → Gönderilmemiş değişiklikleri kurtar** seçeneği görünür. Değişiklikleri denetleyip yeniden kaydedin.
 
 **Gezgin ve aktarımlar.** Klasörü ağaçta genişletmek için bir kez, içine girmek için iki kez tıklayın. Klasör yüklenirken **Yenile** simgesinin altında ince bir çizgi görünür. Arama kutusu ve dosya listesi yerinde kalır. Dosya veya klasör seçiliyken **F2** ile adını değiştirebilir, **Delete** ile silme onayını açabilirsiniz. Bu işlemler salt okunur hesaplarda devre dışıdır. Araç simgelerinin açıklamalarını görmek için üzerlerinde bekleyin. **Aktarımlar** başlığına tıklayarak paneli genişletin ve üst kenarından sürükleyerek boyutunu ayarlayın. Paneli daraltırsanız aktarımlar sürer. Paneli kapatırsanız bağlantı kesilir ve bekleyen işler iptal edilir. **Görünüm → Aktarımlar** seçilene kadar uygulamayı yeniden başlattığınızda da kapalı kalır. Bağlantı hatalarında açılan pencereden yeniden deneyebilir veya bağlantı ayarlarını düzenleyebilirsiniz.
 
-**Klasörler.** Klasöre sağ tıklayıp **İndir** seçeneğini kullanın. Bilgisayarınızda hedef olarak bir üst klasörü seçin. Uygulama aynı adla yeni bir klasör oluşturur ve boş alt klasörleri de korur. Hedefte aynı adlı bir klasör varsa işlem durur. Silmeyi onaylarsanız gizli dosyalar dahil tüm içerik kalıcı olarak silinir. Toplu işlemi iptal etmek tamamlanan adımları geri almaz. Kaydetme sırasında yükleme onayını iptal ederseniz açık klasörler korunur.
+**Klasörler.** Klasöre sağ tıklayıp **İndir** seçeneğini kullanın. Bilgisayarınızda hedef olarak bir üst klasörü seçin. Uygulama aynı adla yeni bir klasör oluşturur ve boş alt klasörleri de korur. Hedefte aynı adlı bir klasör varsa işlem durur. Silmeyi onaylarsanız gizli dosyalar dahil tüm içerik kalıcı olarak silinir. Toplu işlemi iptal etmek tamamlanan adımları geri almaz. Yeni bir yüklemeyi iptal ederseniz açık klasörler korunur.
 
 **Önizleme sınırları.** Uzak dosya önce geçici klasöre indirilir. PDF için üst sınır 128 MiB, PNG, JPEG, WebP, GIF, BMP, ICO ve TIFF için 48 megapiksel ve çözülen veride 256 MiB’dir. Yalnızca ilk kare gösterilir. SVG dosyaları kaynak metin olarak açılır.
 
@@ -199,22 +209,27 @@ Dosyanın tamamında arama yapın, ardından değiştirmek istediğiniz bölümd
 | Find a file | Press **Ctrl+P** to compare matching names and paths. Right-click a tab or recent file to reveal it in Explorer. |
 | Organize work | Click the vertical **Folders**, **Recent files** and **Drafts** tabs. Pin a panel, hide it in View or reopen one of the last 50 files. |
 | Keep a draft | Double-click an untitled tab’s name. Named drafts live under `%TEMP%\NotepadDot\Drafts`. Use **Save as** for permanent copies. |
-| Work in a terminal | **Ctrl+"** toggles CMD in the document folder. An existing Clink autorun configuration is honored. Hiding the panel keeps the session running. |
+| Work in a terminal | **Ctrl+"** toggles CMD in the document folder. An existing Clink autorun configuration is honored. Paste with **Ctrl+V** or right-click. Review and edit multiple lines before choosing **Run**. Hiding the panel keeps the session running. |
 | Edit Windows files | Register text formats during setup, then confirm defaults in Windows Settings. Right-click BAT, CMD or REG files and choose **Edit with Notepad.** |
 | Customize the editor | Remap shortcuts, switch themes, toggle word wrap with **Alt+Z** or enter focus mode with **F11**. |
 
 ## Türkçe
 
+- **Klasörde ara ve değiştir** · **Ctrl+Shift+F** ile dosya adlarını veya metinleri arayın. Dosya maskesiyle kapsamı daraltın, değişiklikleri önizleyin ve seçtiğiniz dosyalara uygulayın. Aynı oturumdaki son toplu işlemi geri alabilirsiniz.
+- **Komut satırı** · CMD’ye sağ tıkla veya **Ctrl+V** ile çok satırlı komut yapıştırın. Satırları önizlemede düzenleyip **Çalıştır** ile gönderin.
+- **Ses ve video** · MP3 veya MP4 dosyasına yerel klasörde tek, uzak klasörde çift tıklayın. Windows’un varsayılan oynatıcısı açılır. Uzaktaki dosya önce geçici olarak indirilir.
+
 **Notepad.**, Windows 10 ve 11 x64 için ücretsiz ve açık kaynaklı bir kod, metin, Markdown ve büyük dosya düzenleyicisidir. Windows 7 ve Windows Server 2008 R2 desteklenmiyor. [Kurulum dosyasını veya taşınabilir ZIP paketini indirin](https://github.com/murathalacoglu-eng/notepad-dot/releases/latest). ZIP kullanıyorsanız klasöre çıkarıp `NotepadDot.exe` dosyasını açın.
 
 [Kod editörü kılavuzu](docs/kod-editoru.md) · [Metin düzenleme araçları](docs/editor-kilavuzu.md) · [Örnek proje](docs/kod-ornekleri/) · [Yazım örneği](docs/Yazim.txt) · [Uzak dosyalar](#ftpsftp-ile-uzak-dosya-düzenleme) · [SSH terminali](#ssh-terminal--ssh-terminali)
 
+- **Klasörde göster** · Kayıtlı dosyanın sekmesine çift tıklayın veya sağ tıklayıp **Klasörde göster** seçeneğini kullanın. Soldaki panel dosyanın bulunduğu klasörü açıp dosyayı seçer. FTP/SFTP dosyaları ilgili sunucuda gösterilir.
 - **Kapatılan sekmeyi geri açma** · **Ctrl+Shift+T** tuşlarına basın veya sekmeye ya da sekme çubuğundaki boş alana sağ tıklayıp **Kapatılan sekmeyi geri aç** seçeneğini kullanın. Tekrar bastığınızda bir önceki sekmeye dönersiniz. Son 20 sekmenin geçmişi pencere kapanınca temizlenir. Kayıtlı dosyalar diskten okunur. Adsız metinler yalnızca bellekte, toplam 16 MiB sınırıyla tutulur.
 - **Kod katlama** · Birden çok satıra yayılan `{ }`, `[ ]` ve `( )` bloklarını soldaki okla veya **Ctrl+Alt+B** ile açıp kapatın. **Ctrl+Shift+P** ile komut paletini açıp **Tümünü genişlet** komutunu seçebilirsiniz.
 - **Kod düzenleme** · 54 kod ve yapılandırma profili arasından dosya türü otomatik seçilir. **Ctrl+Boşluk** ile önerileri açın, **Tab** ile ilk öneriyi kabul edin. **F12** tanımı arar, **F8** sonraki soruna gider. **Ctrl+Shift+P** komut paletini açar. Sözdizimi denetimi ve dil sunucusu desteği dile göre değişir.
-- **Dosya açma** · **Ctrl+O** ve klasör panelinde tüm dosya türleri görünür. Resim ve PDF dosyaları Windows’un görüntüleyicisinde açılır. Bir dosyayı kodun üzerine bırakırsanız tam yolu eklenir. Dosyayı açmak için sekme alanına bırakın.
+- **Dosya açma** · **Ctrl+O** ve klasör panelinde tüm dosya türleri görünür. Resim ve PDF dosyaları Windows’un görüntüleyicisinde açılır. MP3, WAV, FLAC, MP4, MKV ve WebM gibi dosyalara tek tıklayarak Windows’un varsayılan oynatıcısında açabilirsiniz. Bir dosyayı kodun üzerine bırakırsanız tam yolu eklenir. Dosyayı açmak için sekme alanına bırakın.
 - **Toplu düzenleme** · **Ctrl+Shift+L** veya **Ctrl+F2** tüm eşleşmeleri seçer. Alt çubukta seçim sayısını görürsünüz. **Ctrl+Z** ile kayıtlı içeriğe dönünce değişiklik işareti söner. **Görünüm → Satır numaraları** kod ve metin tercihlerini ayrı hatırlar.
-- **Yazım ve yardım** · **Görünüm → Yazım denetimi dilleri** ile iki sözlük seçin. Türkçe ve İngilizce çevrimdışı çalışır. Diğer diller Windows sözlüklerini kullanır. **F1** veya ayarların yanındaki **?** düğmesi kişisel kısayollarınızı ve kısa kılavuzu açar.
+- **Yazım ve yardım** · **Görünüm → Yazım denetimi dilleri** ile iki sözlük seçin. Türkçe ve İngilizce çevrimdışı çalışır. Diğer diller Windows sözlüklerini kullanır. **F1** veya Ayarlar yanındaki klavye simgesiyle kısayolları ve kısa kılavuzu açın. Komut adına veya tuşlara göre arayın. Bir satıra tıklayıp yeni tuşlara basarak kısayolu değiştirin.
 - **Sunucular** · Tek FTP/SFTP panelinden hesap seçin, klasörleri indirin ve aktarım sayısını ayarlayın. **Ctrl+Shift+J** ile SSH terminaline geçin. Hesapları metin olarak yedeklerken parolaları eklediğinizde dosyayı okuyabilen herkes parolaları da görebilir.
 - **Büyük log dosyaları** · 8 MiB ve üzerindeki dosyalar 32 KiB’lık bölümler hâlinde açılır. Kaydırıcıyla istediğiniz yere gidin, **Bölümü düzenle**’yi seçin ve **Ctrl+S** ile kaydedin. Kayıt sırasında aynı klasörde dosyanın tamamı kadar boş yer gerekir. Bu modda yazdırma ve PDF dışa aktarma kapalıdır.
 - **Notlar ve Markdown** · **Ctrl+Enter** ile düzenleme, ham metin, bölünmüş görünüm ve önizleme arasında geçin. Tablo, görev listesi ve Mermaid diyagramları ekleyin. PDF ve diyagramlar Edge veya Chrome kullanır.
@@ -244,6 +259,7 @@ Choose Light, Dark, Paper or Neon, or follow Windows. Use **Settings → Keyboar
 | Ctrl+Space | Suggestions | F12 | Go to definition |
 | F8, Shift+F8 | Next or previous problem | Ctrl+Alt+F3 | Advanced search |
 | Ctrl+O | Open | Ctrl+H | Replace |
+| Ctrl+Shift+F | Search and replace in a folder | Shift+Insert | Paste into CMD |
 | Alt+Z | Toggle word wrap | Ctrl+" | Toggle CMD |
 | Ctrl+P | Quick open | F3, Shift+F3 | Find next, previous |
 | Ctrl+S | Save | Ctrl+G | Go to line |
