@@ -1272,8 +1272,10 @@ mod tests {
     fn f5_refreshes_the_hovered_folder_without_inserting_the_time() -> std::io::Result<()> {
         let dir = sample_dir("folder-f5");
         let docs = dir.join("docs");
-        let mut app = RustdownApp::default();
-        app.mode = crate::Mode::Raw;
+        let mut app = RustdownApp {
+            mode: crate::Mode::Raw,
+            ..Default::default()
+        };
         app.explorer.pinned = true;
         app.open_folder(&dir);
         run(&mut app, ExplorerCommand::ToggleExpanded(docs.clone()));
