@@ -1175,7 +1175,10 @@ impl RustdownApp {
                                     ui.label(path.display().to_string());
                                 }
                             });
-                        ui.small(tr!("Sensitive files excluded", "Hassas dosyalar hariç"));
+                        ui.small(tr!(
+                            "Sensitive files inside folders are excluded.",
+                            "Klasörlerin içindeki hassas dosyalar hariç tutulur."
+                        ));
                         tr!("Upload", "Yükle")
                     }
                     Action::Rename(to) => {

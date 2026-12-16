@@ -151,7 +151,7 @@ impl Remote {
                 ) {
                     match self.text_changes(&edit.text) {
                         Ok(rows) if rows.is_empty() => {
-                            tr!("No changes", "Değişiklik yok").clone_into(&mut self.message)
+                            tr!("No changes", "Değişiklik yok").clone_into(&mut self.message);
                         }
                         Ok(rows) => {
                             self.message.clear();

@@ -1504,6 +1504,13 @@ mod tests {
             if protocol == Protocol::Ftps {
                 a.parallel = 1;
             }
+            let paths =
+                ["alpha.txt", "beta.txt", "type=cdir;.txt"].map(|name| folder.path().join(name));
+            for path in &paths {
+                fs::write(path, b"batch").map_err(err)?;
+            }
+            client.upload_many(&a, &nested, &paths, &progress)?;
+            assert_eq!(client.list(&nested)?.len(), 4);
             let sub = join(&nested, "child");
             client.mkdir(&sub)?;
             client.mkdir(&join(&sub, "empty"))?;
@@ -1512,6 +1519,12 @@ mod tests {
             let dest = tempfile::tempdir().map_err(err)?;
             client.download_tree(&a, &nested, dest.path(), &progress)?;
             assert!(dest.path().join("upload/child/empty").is_dir());
+            for name in ["alpha.txt", "beta.txt", "type=cdir;.txt"] {
+                assert_eq!(
+                    fs::read(dest.path().join("upload").join(name)).map_err(err)?,
+                    b"batch"
+                );
+            }
             assert_eq!(
                 fs::read(dest.path().join("upload/note.txt")).map_err(err)?,
                 bytes.as_ref()

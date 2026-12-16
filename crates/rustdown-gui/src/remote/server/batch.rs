@@ -54,6 +54,12 @@ fn transfer<T: Sync>(
                 {
                     run(&mut client);
                 }
+                // The cancellation handles also keep sockets alive. Release the
+                // server's login slot as soon as this worker exits.
+                let id = std::thread::current().id();
+                let mut sockets = progress.handles();
+                sockets.data.remove(&id);
+                sockets.control.remove(&id);
             });
         }
         run(server);
