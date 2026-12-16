@@ -30,7 +30,7 @@ type FolderRows = Vec<(egui::Id, RefreshTarget)>;
 pub(crate) fn clear_folder_rows(ctx: &egui::Context) {
     ctx.data_mut(|data| {
         data.get_temp_mut_or_default::<FolderRows>(egui::Id::NULL)
-            .clear()
+            .clear();
     });
 }
 pub(crate) fn folder_widget(response: &egui::Response, target: RefreshTarget) {

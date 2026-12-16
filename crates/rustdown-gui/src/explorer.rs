@@ -1273,6 +1273,7 @@ mod tests {
         let dir = sample_dir("folder-f5");
         let docs = dir.join("docs");
         let mut app = RustdownApp::default();
+        app.mode = crate::Mode::Raw;
         app.explorer.pinned = true;
         app.open_folder(&dir);
         run(&mut app, ExplorerCommand::ToggleExpanded(docs.clone()));
@@ -1294,6 +1295,7 @@ mod tests {
             );
         };
         draw(&mut app, Vec::new());
+        ctx.memory_mut(|m| m.request_focus(app.tab().editor_id()));
         draw(&mut app, Vec::new());
         let folder = egui::Id::new(("explorer_row", true, &docs));
         let pos = ctx
@@ -1320,11 +1322,14 @@ mod tests {
         if let egui::Event::Key { pressed, .. } = &mut release {
             *pressed = false;
         }
-        draw(&mut app, vec![release]);
         draw(
             &mut app,
-            vec![egui::Event::PointerMoved(egui::pos2(800., 250.)), f5],
+            vec![release, egui::Event::PointerMoved(egui::pos2(800., 250.))],
         );
+        ctx.memory_mut(|m| m.request_focus(app.tab().editor_id()));
+        draw(&mut app, vec![f5]);
+        // Menu commands inject their event once the editor has focus.
+        draw(&mut app, Vec::new());
         assert_ne!(app.tab().doc.text, before);
         Ok(())
     }
