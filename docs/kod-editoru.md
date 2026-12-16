@@ -5,7 +5,7 @@
 ## İlk beş dakika
 
 1. **Ctrl+O** ile `index.php` ve `fiyatlar.js` dosyalarını birlikte aç. Açma penceresi tüm dosyalarla başlar. PHP dosyasındaki HTML, CSS ve JavaScript parçalarının renklerini incele.
-2. PHP dosyasında `$tutar` adına bir kez tıkla. Dolar işaretiyle birlikte seçilir. Aynı ada tekrar tıklayınca imleç o noktaya yerleşir. `toplam` çağrısına Ctrl ile tıkla veya F12 kullan. Alt+Sol ile önceki konuma dön.
+2. Tüm dillerde değişken veya fonksiyon adına bir kez tıklayınca imleç yerleşir. Çift tıklayınca adın tamamı seçilir. PHP’de `$tutar` için dolar işareti de seçime dahildir. `toplam` çağrısına Ctrl ile tıkla veya F12 kullan. Alt+Sol ile önceki konuma dön.
 3. Üstteki **ƒ** düğmesiyle sembolleri aç. **Ctrl+P** kutusuna `@toplam` yaz. Açık proje klasöründe tanım aramak için `#toplam` kullan. Proje araması yerel klasörü tarar.
 4. `hata.py` dosyasında bir kapanış parantezi bilerek eksik bırakıldı. Alttaki sorun sayısına tıkla. F8 ile hataya git. `oran` sonrasına `)` ekle ve çizginin kalktığını kontrol et. Ctrl+. yalnızca düzenleyicinin veya dil sunucusunun önerebildiği düzeltmeleri sunar.
 5. Python dosyasında boş satıra `de` yaz. İlk öneri olan `def` şablonunu Tab ile kabul et. İsim ve parametre alanları arasında Tab ve Shift+Tab ile dolaş. Öneri listesi kapalıyken Tab girinti uygular.
@@ -27,7 +27,7 @@
 | ± | Kaydedilmiş sürümle farkları göster. Kenar çizgisinden tek bir değişikliği geri al. |
 | Alt çubuktaki dil adı | Bu sekmenin dilini seç, uzantı için hatırla veya otomatik algılamaya dön. |
 
-Alt çubuktaki dil menüsünde **Normal tıklama** seçeneği tek tıkla kelime seçimini kapatır. Aynı menüden otomatik önerileri, satır numaralarını ve üst konum çubuğunu yönetebilirsin.
+Alt çubuktaki dil menüsünden otomatik önerileri, satır numaralarını ve üst konum çubuğunu yönetebilirsin.
 
 ## Dil destek tablosu
 

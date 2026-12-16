@@ -119,29 +119,48 @@ fn key(k: Key) -> Event {
     }
 }
 #[test]
-fn click_selects_php_variable_then_places_caret() {
-    let (mut app, ctx) = editor("PHP", "<?php $price = 1;");
-    let pos = egui::pos2(8.0f32.mul_add(8., 62.), 16.);
-    for round in 0..2 {
-        for pressed in [true, false] {
-            frame(
-                &mut app,
-                &ctx,
-                vec![
-                    Event::PointerMoved(pos),
-                    Event::PointerButton {
-                        pos,
-                        button: egui::PointerButton::Primary,
-                        pressed,
-                        modifiers: M::NONE,
-                    },
-                ],
-            );
-        }
-        if round == 0 {
-            assert_eq!(app.editor_selection(&ctx), 6..12);
-        } else {
-            assert!(app.editor_selection(&ctx).is_empty());
+fn click_places_caret_and_double_click_selects_code_token() {
+    for (lang, text, token) in [
+        ("PHP", "<?php $price = 1;", "$price"),
+        ("JavaScript", "const total_cost = 1;", "total_cost"),
+        ("Python", "def hesapla(x):", "hesapla"),
+        ("SQL", "SELECT user_id FROM users", "user_id"),
+        ("CSS", "p { background-color: red; }", "background-color"),
+        ("Python", "def değişken(x):", "değişken"),
+        ("JavaScript", "let a=price-tax;", "price"),
+        ("HTML", "<div data-name=\"abc\">", "data-name"),
+    ] {
+        let (mut app, ctx) = editor(lang, text);
+        let start = text
+            .split_once(token)
+            .map_or(0, |(prefix, _)| prefix.chars().count());
+        let end = start + token.chars().count();
+        let pos = egui::pos2(8.0f32.mul_add(8., 62.), 16.);
+        for count in 1..=3 {
+            for pressed in [true, false] {
+                frame(
+                    &mut app,
+                    &ctx,
+                    vec![
+                        Event::PointerMoved(pos),
+                        Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: M::NONE,
+                        },
+                    ],
+                );
+            }
+            let selection = app.editor_selection(&ctx);
+            match count {
+                1 => assert!(
+                    selection.is_empty() && (start..end).contains(&selection.start),
+                    "{lang} {selection:?}"
+                ),
+                2 => assert_eq!(selection, start..end, "{lang}"),
+                _ => assert_eq!(selection, 0..text.chars().count(), "{lang}"),
+            }
         }
     }
 }

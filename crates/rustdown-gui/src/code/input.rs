@@ -17,8 +17,6 @@ pub(crate) fn paint(
     ui: &egui::Ui,
     edit: &mut egui::text_edit::TextEditOutput,
     report: &Report,
-    local: &mut Local,
-    click: bool,
     extra: &[scan::Problem],
 ) -> Option<(usize, bool)> {
     let s = &report.source;
@@ -134,6 +132,7 @@ pub(crate) fn paint(
         && matches!(
             t.kind,
             Kind::Variable
+                | Kind::Key
                 | Kind::Function
                 | Kind::Name
                 | Kind::Property
@@ -147,7 +146,6 @@ pub(crate) fn paint(
             if (pointer.y <= begin.bottom() && pointer.x < begin.left())
                 || (pointer.y >= end.top() && pointer.x > end.right())
             {
-                local.selected = None;
                 return None;
             }
         }
@@ -160,30 +158,28 @@ pub(crate) fn paint(
         let mods = ui.input(|i| i.modifiers);
         if edit.response.clicked() && !mods.shift && !mods.alt {
             if mods.command {
-                return Some((t.r.start, true));
+                return (t.kind != Kind::Key).then_some((t.r.start, true));
             }
-            if click && local.selected.as_ref() != Some(&t.r) && name.starts_with(scan::ident) {
-                let sel = select(s, &t.r);
-                edit.state.cursor.set_char_range(Some(sel));
-                edit.state.clone().store(ui.ctx(), edit.response.id);
-                local.selected = Some(t.r.clone());
-                ui.ctx().request_repaint();
-            } else {
-                if click
-                    && local.selected.as_ref() == Some(&t.r)
-                    && let Some(n) = pos
+            // TextEdit handles caret placement, dragging and triple clicks.
+            // Only extend a double-click to the full token (e.g. PHP's $price).
+            if edit.response.double_clicked() && name.starts_with(scan::ident) {
+                // The lexer splits hyphens to distinguish subtraction in code.
+                // Join them only inside markup names and stylesheet identifiers.
+                let span = if matches!(t.kind, Kind::Tag | Kind::Attribute)
+                    || matches!(report.mode(t.r.start), "CSS" | "SCSS" | "Less")
                 {
-                    edit.state
-                        .cursor
-                        .set_char_range(Some(CCursorRange::one(CCursor::new(byte_to_char(s, n)))));
-                    edit.state.clone().store(ui.ctx(), edit.response.id);
-                    ui.ctx().request_repaint();
-                }
-                local.selected = None;
+                    let part = |c| scan::ident(c) || c == '-';
+                    let left = s[..t.r.start].trim_end_matches(part).len();
+                    let right = s.len() - s[t.r.end..].trim_start_matches(part).len();
+                    left..right
+                } else {
+                    t.r.clone()
+                };
+                edit.state.cursor.set_char_range(Some(select(s, &span)));
+                edit.state.clone().store(ui.ctx(), edit.response.id);
+                ui.ctx().request_repaint();
             }
         }
-    } else if edit.response.clicked() {
-        local.selected = None;
     }
     if let Some(tip) = hover {
         edit.response.clone().on_hover_text(tip);
@@ -580,7 +576,6 @@ impl RustdownApp {
             self.tab_mut().code.fields.clear();
         }
         if changed {
-            self.tab_mut().code.selected = None;
             if !self.code.settings.disable_auto&&ctx.input(|i|i.events.iter().any(|e|matches!(e,Event::Text(t) if t.ends_with(scan::ident)||t.ends_with(['.','>',':'])))){self.suggest(ctx,false);}else{self.code.completion=None;}
         }
         let Some(anchor) = anchor.filter(|_| response.has_focus() && !self.dialog_open()) else {

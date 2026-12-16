@@ -577,7 +577,6 @@ impl RustdownApp {
         }
         let mut pointer = None;
         let mut anchor = None;
-        let auto_click = !self.code.settings.disable_click;
         let report = self
             .tab()
             .code
@@ -705,14 +704,7 @@ impl RustdownApp {
                     if let Some(r) = &report
                         && std::sync::Arc::ptr_eq(&r.source, buffer.text)
                     {
-                        pointer = crate::code::input::paint(
-                            ui,
-                            &mut edit,
-                            r,
-                            &mut tab.code,
-                            auto_click,
-                            &service_errors,
-                        );
+                        pointer = crate::code::input::paint(ui, &mut edit, r, &service_errors);
                     }
                     if let Some(cursor) = edit.state.cursor.char_range() {
                         anchor = Some(

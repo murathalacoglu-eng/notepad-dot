@@ -495,7 +495,6 @@ pub(super) static MESSAGES: &[(&str,[&str;10])] = &[
     ("Split", ["Geteilt", "Dividir", "Scinder", "Dividir", "Разделить", "分屏", "分割", "विभाजित", "ﻢﻴﺴﻘﺗ", "Terbagi"]),
     ("Split at delimiter", ["Am Trennzeichen teilen", "Dividir por delimitador", "Scinder au séparateur", "Dividir pelo delimitador", "Разбить по разделителю", "按分隔符拆分", "区切り文字で分割", "विभाजक पर बाँटें", "ﻞﺻﺎﻔﻟﺍ ﺪﻨﻋ ﻢﻴﺴﻘﺗ", "Pisahkan di pembatas"]),
     ("Split: raw text and preview side by side", ["Quelltext + Vorschau", "Código + Vista previa", "Source + Aperçu", "Fonte + Prévia", "Исходник + Просмотр", "源码 + 预览", "ソース + プレビュー", "स्रोत + पूर्वावलोकन", "ﺔﻨﻳﺎﻌﻣ + ﺭﺪﺼﻤﻟﺍ", "Sumber + Pratinjau"]),
-    ("Standard click", ["Standardklick", "Clic normal", "Clic standard", "Clique padrão", "Обычный щелчок", "普通单击", "通常のクリック", "सामान्य क्लिक", "ﺔﻳﺩﺎﻋ ﺓﺮﻘﻧ", "Klik biasa"]),
     ("Status bar", ["Statusleiste", "Barra de estado", "Barre d’état", "Barra de status", "Строка состояния", "状态栏", "ステータスバー", "स्थिति पट्टी", "ﺔﻟﺎﺤﻟﺍ ﻂﻳﺮﺷ", "Bilah status"]),
     ("Stop", ["Anhalten", "Detener", "Arrêter", "Parar", "Остановить", "停止", "停止", "रोकें", "ﻑﺎﻘﻳﺇ", "Hentikan"]),
     ("Strikethrough", ["Durchgestrichen", "Tachado", "Barré", "Tachado", "Зачёркнутый", "删除线", "取り消し線", "स्ट्राइकथ्रू", "ﻂﺧ ﻪﻄﺳﻮﺘﻳ", "Coret"]),

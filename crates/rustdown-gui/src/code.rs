@@ -27,10 +27,8 @@ type Span = std::ops::Range<usize>;
 
 #[derive(Default, Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
-#[allow(clippy::struct_excessive_bools)]
 pub(crate) struct Settings {
     pub associations: BTreeMap<String, String>,
-    pub disable_click: bool,
     pub hide_numbers: bool,
     pub disable_auto: bool,
     pub hide_path: bool,
@@ -40,7 +38,6 @@ pub(crate) struct Settings {
 pub(crate) struct Local {
     lang: Option<&'static str>,
     pub(crate) report: Option<Arc<Report>>,
-    selected: Option<Span>,
     fields: Vec<Span>,
     field: usize,
     draft: Option<(u64, Arc<String>, Span)>,

@@ -12,14 +12,14 @@ Edit PHP, JavaScript, Python, SQL and Markdown in one native Windows app. Search
 
 **Windows 10 / 11 x64** · **12 languages** · **Portable ZIP or installer** · **MIT**
 
-| Download 1.4.5 | Choose this if you want to… |
+| Download 1.4.6 | Choose this if you want to… |
 | --- | --- |
-| **[Windows installer · Kurulum EXE](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.4.5/NotepadDot-1.4.5-setup.exe)** | Add a Start menu entry, register file types or enable Markdown preview in File Explorer. |
-| **[Portable edition · Taşınabilir ZIP](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.4.5/NotepadDot-1.4.5-portable.zip)** | Extract the ZIP and run `NotepadDot.exe`. Settings stay in the adjacent `data` folder. |
+| **[Windows installer · Kurulum EXE](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.4.6/NotepadDot-1.4.6-setup.exe)** | Add a Start menu entry, register file types or enable Markdown preview in File Explorer. |
+| **[Portable edition · Taşınabilir ZIP](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.4.6/NotepadDot-1.4.6-portable.zip)** | Extract the ZIP and run `NotepadDot.exe`. Settings stay in the adjacent `data` folder. |
 
-The binaries are unsigned. Compare the SHA-256 hash with the matching checksum on the [release page](https://github.com/murathalacoglu-eng/notepad-dot/releases/tag/v1.4.5) before running them.
+The binaries are unsigned. Compare the SHA-256 hash with the matching checksum on the [release page](https://github.com/murathalacoglu-eng/notepad-dot/releases/tag/v1.4.6) before running them.
 
-**[What’s new in 1.4.5 · Yenilikler](docs/releases/1.4.5.md)** · [Code](#code-editor) · [Large files](#large-file-editor-for-windows) · [File transfers](#ftp-ftps-and-sftp-editor-for-windows) · [SSH](#ssh-terminal--ssh-terminali) · [Markdown](#markdown-logs-and-everyday-text) · [Build](#build-from-source)
+**[What’s new in 1.4.6 · Yenilikler](docs/releases/1.4.6.md)** · [Code](#code-editor) · [Large files](#large-file-editor-for-windows) · [File transfers](#ftp-ftps-and-sftp-editor-for-windows) · [SSH](#ssh-terminal--ssh-terminali) · [Markdown](#markdown-logs-and-everyday-text) · [Build](#build-from-source)
 
 ## Code editor
 
@@ -28,7 +28,7 @@ The binaries are unsigned. Compare the SHA-256 hash with the matching checksum o
 | Task | How to do it |
 | --- | --- |
 | Choose a language | The file name selects the mode. Use the status bar to override it or remember a choice for an extension. |
-| Move through code | Click a name to select it. Use **F12** or **Ctrl+click** to look for its definition. **Alt+Left** takes you back. |
+| Move through code | Click to place the caret. Double-click to select a variable, function or other name. Use **F12** or **Ctrl+click** to look for its definition. **Alt+Left** takes you back. |
 | Fold code | Click the arrow beside a multi-line `{ }`, `[ ]` or `( )` block, or press **Ctrl+Alt+B**. Choose **Unfold all** in the command palette to expand the whole file. |
 | Make an edit | **Ctrl+Space** opens suggestions. Select with the arrows and accept with **Tab**. Indent selected lines with **Tab** and outdent with **Shift+Tab**. |
 | Review a change | Compare against the saved version. Use a code draft to try a change separately, then review the preview before applying it. |

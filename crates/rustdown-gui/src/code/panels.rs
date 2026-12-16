@@ -80,12 +80,6 @@ impl RustdownApp {
                 let mut update = false;
                 update |= ui
                     .checkbox(
-                        &mut self.code.settings.disable_click,
-                        tr!("Standard click", "Normal tıklama"),
-                    )
-                    .changed();
-                update |= ui
-                    .checkbox(
                         &mut self.code.settings.disable_auto,
                         tr!("Manual suggestions", "Elle öneri"),
                     )
