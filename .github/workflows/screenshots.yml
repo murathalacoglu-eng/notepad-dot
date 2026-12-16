@@ -37,7 +37,8 @@ jobs:
           toolchain: "1.94.1"
 
       - name: Install static OpenSSL for SSH and SFTP
-        run: vcpkg install openssl:x64-windows-static-md
+        shell: pwsh
+        run: ./installer/install-openssl.ps1
 
       - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
 
