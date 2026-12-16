@@ -2,11 +2,17 @@
 
 ## İki dakikada dene
 
-1. Windows Gezgini’nden bir veya birkaç metin dosyasını editöre bırak. Açık dosyayı tekrar bıraktığında mevcut sekmeye geçilir. Klasörü bıraktığında sol panelde açılır. Bağlı FTP paneli dosya yüklemek içindir.
+1. Windows Gezgini’nden bir veya birkaç metin dosyasını sekme alanına bırak. Kodun üzerine bırakırsan dosyanın tam yolu eklenir. Açık dosyayı tekrar bıraktığında mevcut sekmeye geçilir. Klasörü bıraktığında sol panelde açılır. Bağlı FTP paneli dosya yüklemek içindir.
 2. Birkaç satırı seç. Tab ile içeri al, Shift+Tab ile geri çıkar. Seçimin bittiği satırın ilk karakterinden önce durursan son satır aynı kalır. Ctrl+Z ve Ctrl+Y ile geri alıp yinele.
 3. Aynı kelimeyi birkaç yerde yaz. Birini seçip Ctrl+F2 veya Ctrl+Shift+L kullan. Shift ile sağa veya sola ilerle. Her imlecin seçimi birlikte değişir. İmleç sayısı kadar satır yapıştırırsan her biri farklı satırı alır.
 4. Ctrl+Shift+P ile komut paletini aç. “Doğal sıralama” veya “JSON” ara. Oklarla seçip Enter ile çalıştır. Metin işlemleri seçim varsa seçime, yoksa belgenin tamamına uygulanır.
 5. Ctrl+Alt+F3 ile gelişmiş aramayı aç. Örneğin Regex seçiliyken `ürün-(\d+)` ara ve değiştirme alanına `stok-$1` yaz. Aramayı çalıştır. Önizlemeyi kontrol ettikten sonra Tümünü değiştir’i kullan.
+
+## Yazım, yardım ve görünüm
+
+**F1** ile kişisel kısayollarını ara. **Kısa kılavuz** sekmesinde kullanım ipuçlarını oku. **Görünüm → Yazım denetimi dilleri** ile Türkçe ve İngilizceyi birlikte seçebilir veya ikinci dili kapatabilirsin. [Örnek metin](Yazim.txt) ile iki dilde hatalı sözcükleri dene. Yazım denetimi kod dosyalarında ve 512 KiB üzerindeki belgelerde kapalıdır.
+
+**Görünüm → Satır numaraları** ayarı kod ve düz metin için ayrı tutulur. Çoklu seçimde seçim sayısı alt çubukta görünür. Kaydettiğin metne ve kodlamaya geri dönersen sekmedeki değişiklik işareti söner.
 
 ## Varsayılan kısayollar
 

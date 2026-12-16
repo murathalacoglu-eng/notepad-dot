@@ -1,19 +1,44 @@
 <img src="assets/icon.png" width="64" align="right" alt="Notepad.">
 
-# Notepad. · Windows text editor
+# Notepad. · Text and code editor for Windows
 
 **[Download for Windows · Windows için indir](https://github.com/murathalacoglu-eng/notepad-dot/releases/latest)**　 [Türkçe](#türkçe)　 [Keyboard shortcuts](#keyboard-shortcuts)　 [Report a bug](https://github.com/murathalacoglu-eng/notepad-dot/issues)
 
-Open a 1 GB log, edit a section and save it without loading the whole file into memory. Edit remote files over SFTP, FTPS or FTP. Convert Windows-1254 and other encodings to UTF-8. Write Markdown with a live preview, edit configuration files and run CMD in the folder you’re working in.
+Edit PHP, JavaScript, Python, SQL and Markdown in one native Windows app. Search a 1 GB log in sections, change a configuration file over SFTP, then open an SSH terminal for the same account. Use **F1** to look up a shortcut or read the quick guide in your language.
+
+**Türkçe** · Kod yazın, büyük günlük dosyalarında arama yapın ve sunucunuzdaki dosyaları düzenleyin. Kurulum gerektirmeyen sürüm için aşağıdaki ZIP paketini seçin.
 
 **Windows 10 / 11 x64** · **12 languages** · **Portable ZIP or installer** · **MIT**
 
-| Download 1.3.0 | Choose this if you want to… |
+| Download 1.4.0 | Choose this if you want to… |
 | --- | --- |
-| **[Windows installer · Kurulum EXE](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.3.0/NotepadDot-1.3.0-setup.exe)** | Add a Start menu entry, register file types or enable Markdown preview in File Explorer. |
-| **[Portable edition · Taşınabilir ZIP](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.3.0/NotepadDot-1.3.0-portable.zip)** | Extract the ZIP and run `NotepadDot.exe`. Settings stay in the adjacent `data` folder. |
+| **[Windows installer · Kurulum EXE](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.4.0/NotepadDot-1.4.0-setup.exe)** | Add a Start menu entry, register file types or enable Markdown preview in File Explorer. |
+| **[Portable edition · Taşınabilir ZIP](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.4.0/NotepadDot-1.4.0-portable.zip)** | Extract the ZIP and run `NotepadDot.exe`. Settings stay in the adjacent `data` folder. |
 
-The binaries are unsigned. Compare the SHA-256 hash with the matching checksum on the [release page](https://github.com/murathalacoglu-eng/notepad-dot/releases/tag/v1.3.0) before running them.
+The binaries are unsigned. Compare the SHA-256 hash with the matching checksum on the [release page](https://github.com/murathalacoglu-eng/notepad-dot/releases/tag/v1.4.0) before running them.
+
+**[What’s new in 1.4.0 · Yenilikler](docs/releases/1.4.0.md)** · [Code](#code-editor) · [Large files](#large-file-editor-for-windows) · [File transfers](#ftp-ftps-and-sftp-editor-for-windows) · [SSH](#ssh-terminal--ssh-terminali) · [Markdown](#markdown-logs-and-everyday-text) · [Build](#build-from-source)
+
+## Code editor
+
+**Try a project in five minutes.** Open the [sample files](docs/kod-ornekleri/) in a folder. Press **Ctrl+P** and type `@toplam` in `index.php` to find a symbol in the file, or `#toplam` to search the project. In `hesap.py`, type `de` on a new line and press **Tab** to accept the first suggestion. The missing parenthesis in `hata.py` is intentional. Press **F8** to find it.
+
+| Task | How to do it |
+| --- | --- |
+| Choose a language | The file name selects the mode. Use the status bar to override it or remember a choice for an extension. |
+| Move through code | Click a name to select it. Use **F12** or **Ctrl+click** to look for its definition. **Alt+Left** takes you back. |
+| Make an edit | **Ctrl+Space** opens suggestions. Select with the arrows and accept with **Tab**. Indent selected lines with **Tab** and outdent with **Shift+Tab**. |
+| Review a change | Compare against the saved version. Use a code draft to try a change separately, then review the preview before applying it. |
+| Search a project | **Ctrl+Alt+F3** searches a selection, document, open tabs or folder with optional regex. Review replacements in the active document. |
+| Find a tool | **Ctrl+Shift+P** opens the command palette. Try sorting, removing duplicate lines, JSON formatting, XML formatting or case conversion. |
+
+Notepad. has **54 code and configuration profiles** plus plain text and Markdown. Built-in Tree-sitter syntax checks cover PHP, SQL, JavaScript, TypeScript, TSX, Python, HTML, CSS, XML and JSON. Other profiles offer highlighting and word suggestions. Local analysis has limits on files over 1 MiB and very long lines. For type-aware features, configure a trusted local language server. The editor does not install one automatically.
+
+**Files and folders.** The folder tree and **Ctrl+O** show all file types by default. Click an image or PDF to use the Windows viewer. Drop a file onto code to insert its full path, onto the tab area to open it, or onto an FTP/SFTP destination to prepare an upload. **View → Line numbers** remembers separate choices for code and text.
+
+**Spelling and help.** Under **View → Spelling languages**, select one or two dictionaries. Turkish and English are bundled for offline use. Other choices need the corresponding Windows dictionary. When both dictionaries are available, a word accepted by either passes. Right-click a marked word for suggestions. The checker skips code files and documents over 512 KiB. **F1** or **?** beside Settings shows your active shortcuts first, followed by the quick guide.
+
+**Compatibility.** The x64 builds target Windows 10 and 11. Windows 7 and Windows Server 2008 R2 are unsupported.
 
 ## Large file editor for Windows
 
@@ -44,7 +69,9 @@ Working with a big log file? Open it with **Ctrl+O**. At 8 MiB, Notepad. switche
 
 **Opening accounts.** Both the installed and portable apps protect saved accounts with your Windows sign-in. No master password is required. New profiles have **Remember password** on by default. Click an account in the FTP/SFTP tab to connect. To connect when the app starts, turn on **Advanced settings → Connect at startup** and keep the account visible in the sidebar. Drag a dialog by its title or double-click the title to center it.
 
-**FTP/SFTP → Edit as text.** Paste one TOML block per account, or replace the editor contents with a current plain-text `.npvault` export. Preview the changes before saving. Matching names update existing accounts. Omitted accounts remain saved. Passwords are hidden by default. Including passwords or adding a `password` field makes them readable in copied text.
+**FTP/SFTP → Edit as text** lists all saved FTP, FTPS, SFTP and SSH accounts, including hidden ones. **Copy backup** copies the saved profiles as TOML. Unsaved edits, private keys, key passphrases, server fingerprints and machine-specific settings stay out of the backup. **Open account file…** lets you view another copy’s Windows-protected account file or a current export in read-only mode.
+
+To restore a backup, select all the text, paste the backup, preview the changes and save. Paste one TOML block per account, or replace the editor contents with a current plain-text `.npvault` export. Preview the changes before saving. Matching names update existing accounts. Omitted accounts remain saved. Passwords are hidden by default. Including passwords or adding a `password` field makes them readable in copied text.
 
 ```toml
 [[accounts]]
@@ -75,7 +102,9 @@ parallel = 3
 
 **Bağlantıyı açma.** Kurulu ve taşınabilir sürümlerde kayıtlı hesaplar Windows oturumunuzla korunur. Ana parola gerekmez. Yeni bağlantılarda **Parolayı hatırla** varsayılan olarak açıktır. Bağlanmak için FTP/SFTP sekmesinde hesabınıza tıklayın. Uygulama açıldığında otomatik bağlanmak için **Gelişmiş ayarlar → Başlangıçta bağlan** seçeneğini açın ve hesabı sol panelde görünür tutun. Pencereleri başlıklarından sürükleyebilir, başlığa çift tıklayarak ortalayabilirsiniz. Düz FTP parolayı ve içeriği açık gönderir. Mümkünse SFTP veya FTPS seçin.
 
-**FTP/SFTP → Metin olarak düzenle.** Her hesap için aşağıdaki gibi bir TOML bloğu yapıştırın. Güncel bir düz metin `.npvault` dışa aktarma dosyasının tüm içeriğini de düzenleyicideki metnin yerine yapıştırabilirsiniz. Kaydetmeden önce değişiklikleri önizleyin. Aynı adlı hesaplar güncellenir, metinde bulunmayan hesaplar korunur. Parolalar varsayılan olarak gizlidir. Parolaları dahil ederseniz veya `password` alanı eklerseniz kopyalanan metinde açıkça görünürler.
+**FTP/SFTP → Metin olarak düzenle** penceresinde gizli olanlar dahil tüm kayıtlı FTP, FTPS, SFTP ve SSH hesapları listelenir. **Yedeği kopyala** kayıtlı hesapları TOML biçiminde panoya alır. Kaydedilmemiş değişiklikler, özel anahtarlar, anahtar parolaları, sunucu parmak izleri ve bilgisayara özgü ayarlar yedeğe girmez. **Hesap dosyası aç…** ile başka bir kopyanın Windows korumalı hesap dosyasını veya güncel bir dışa aktarma dosyasını salt okunur açabilirsiniz.
+
+Yedeği geri yüklemek için metnin tamamını seçin, yedeği yapıştırın, değişiklikleri önizleyin ve kaydedin. Her hesap için aşağıdaki gibi bir TOML bloğu yapıştırın. Güncel bir düz metin `.npvault` dışa aktarma dosyasının tüm içeriğini de düzenleyicideki metnin yerine yapıştırabilirsiniz. Kaydetmeden önce değişiklikleri önizleyin. Aynı adlı hesaplar güncellenir, metinde bulunmayan hesaplar korunur. Parolalar varsayılan olarak gizlidir. Parolaları dahil ederseniz veya `password` alanı eklerseniz kopyalanan metinde açıkça görünürler.
 
 ```toml
 [[accounts]]
@@ -90,6 +119,33 @@ parallel = 3
 **Hesapları taşıma.** Bilgisayar veya Windows kullanıcısı değiştirmeden önce **FTP/SFTP → İçe aktar / Dışa aktar** menüsünü kullanın. Yeni `.npvault` dosyaları şifresizdir. Sunucu ve kullanıcı adları görünür. Parolalar varsayılan olarak dışarı aktarılmaz. **Kayıtlı parolaları dahil et** seçeneğini açarsanız dosyayı alan herkes parolaları okuyabilir. Özel anahtarlar ve anahtar parolaları dosyaya eklenmez. Eski taşınabilir sürümdeki `data/accounts.npvault` dosyası korunur. Bu dosyayı içe aktarmak için eski ana parolayı girin. Hatırlamıyorsanız sunucu bilgilerinizle yeni bir bağlantı oluşturun.
 
 **Sınırlar.** Uzak dosya önce geçici bir klasöre tamamen indirilir. Büyük dosyaları daha sonra bölüm bölüm düzenleyebilirsiniz. Kesilen aktarım baştan başlar. Doğrudan değiştirmeyi desteklemeyen sunucularda uygulama eski dosyayı geçici olarak yeniden adlandırır ve hata durumunda geri yüklemeyi dener. Bu sırada bağlantı koparsa sunucuda geçici bir yedek kalabilir.
+
+## SSH terminal · SSH terminali
+
+**EN**  Open **SSH → New connection**, enter the host and user, and select password or private key authentication. Check the first server fingerprint with the administrator before trusting it. Saved writable SFTP accounts also appear in the SSH sidebar. The server must allow interactive shells.
+
+- Double-click an account to open or resume a terminal. Use **+** for a separate shell with its own working directory. **Ctrl+Shift+J** hides or restores the terminal. **×** disconnects it. Reconnecting starts a fresh shell.
+- Drag the panel edge or use **□** to expand. Select output with the mouse, copy with **Ctrl+Shift+C**, paste with **Ctrl+Shift+V** and interrupt a command with **Ctrl+C**. Check the destination and contents of a multiline paste before confirming.
+- Right-click an SFTP folder or remote editor tab and select **Open SSH terminal**. For a POSIX shell, **Insert command** prepares a quoted directory change. Check it before pressing Enter. SFTP and SSH may use different root paths. The **SFTP** button returns to the account’s file browser.
+
+**TR**  **SSH → Yeni bağlantı** menüsünde sunucu ve kullanıcı adını yazın. Parola veya özel anahtar seçin. İlk bağlantıda sunucu parmak izini yöneticiyle doğrulayın. Yazma izni açık SFTP hesapları da SSH panelinde görünür. Sunucunun etkileşimli kabuk erişimine izin vermesi gerekir.
+
+- Hesaba çift tıklayarak terminali açın veya mevcut oturuma dönün. **+** ile aynı sunucuda bağımsız bir kabuk açabilirsiniz. **Ctrl+Shift+J** terminali gizler ya da geri getirir. **×** bağlantıyı kapatır. Yeniden bağlanmak yeni bir oturum açar.
+- Panelin kenarını sürükleyin veya **□** ile büyütün. Çıktıyı fareyle seçip **Ctrl+Shift+C** ile kopyalayın. **Ctrl+Shift+V** yapıştırır, **Ctrl+C** çalışan komutu keser. Birden fazla satır yapıştırırken hedefi ve metni kontrol edin.
+- Bir SFTP klasörüne veya uzak dosya sekmesine sağ tıklayıp **SSH terminali aç** seçeneğini kullanın. POSIX uyumlu kabuklar için **Komutu ekle** klasör değiştirme komutunu hazırlar. SFTP ve SSH kök dizinleri farklı olabileceğinden Enter’a basmadan önce yolu kontrol edin. **SFTP** düğmesi aynı hesabın dosya gezginini açar.
+
+**SSH → Edit as text / Metin olarak düzenle**
+
+```toml
+[[accounts]]
+name = "Demo"
+protocol = "SSH"
+host = "server.example.org"
+user = "editor"
+port = 22
+environment = "Test"
+remember = false
+```
 
 ## Character encoding · Karakter kodlaması
 
@@ -123,7 +179,7 @@ Dosyanın tamamında arama yapın, ardından değiştirmek istediğiniz bölümd
 | Alt+click, Esc | Add or remove a caret, return to one caret | İmleç ekle veya kaldır, tek imlece dön |
 | Alt+Shift+I | Place a caret at each selected line end | Seçilen satırların sonuna imleç ekle |
 | Alt+Shift+L | Toggle a task list | Görev listesine dönüştür |
-| Ctrl+W | Close the active tab and exit on the last tab after any save prompt | Etkin sekmeyi kapat, son sekmede kaydetme sorusundan sonra çık |
+| Ctrl+W | Close the active document. The last document leaves the window open during FTP, SFTP or SSH work. Otherwise it exits after any save prompt. | Etkin belgeyi kapat. FTP, SFTP veya SSH kullanırken son belge kapansa da pencere açık kalır. Diğer durumlarda son sekmede kaydetme sorusundan sonra çıkılır. |
 
 ## Markdown, logs and everyday text
 
@@ -140,8 +196,15 @@ Dosyanın tamamında arama yapın, ardından değiştirmek istediğiniz bölümd
 
 ## Türkçe
 
-**Notepad.**, Windows 10 ve 11 için ücretsiz ve açık kaynaklı bir metin, Markdown ve büyük dosya düzenleyicisidir. [Kurulum dosyasını veya taşınabilir ZIP paketini indirin](https://github.com/murathalacoglu-eng/notepad-dot/releases/latest). ZIP kullanıyorsanız klasöre çıkarıp `NotepadDot.exe` dosyasını açın.
+**Notepad.**, Windows 10 ve 11 x64 için ücretsiz ve açık kaynaklı bir kod, metin, Markdown ve büyük dosya düzenleyicisidir. Windows 7 ve Windows Server 2008 R2 desteklenmiyor. [Kurulum dosyasını veya taşınabilir ZIP paketini indirin](https://github.com/murathalacoglu-eng/notepad-dot/releases/latest). ZIP kullanıyorsanız klasöre çıkarıp `NotepadDot.exe` dosyasını açın.
 
+[Kod editörü kılavuzu](docs/kod-editoru.md) · [Metin düzenleme araçları](docs/editor-kilavuzu.md) · [Örnek proje](docs/kod-ornekleri/) · [Yazım örneği](docs/Yazim.txt) · [Uzak dosyalar](#ftpsftp-ile-uzak-dosya-düzenleme) · [SSH terminali](#ssh-terminal--ssh-terminali)
+
+- **Kod düzenleme** · 54 kod ve yapılandırma profili arasından dosya türü otomatik seçilir. **Ctrl+Boşluk** ile önerileri açın, **Tab** ile ilk öneriyi kabul edin. **F12** tanımı arar, **F8** sonraki soruna gider. **Ctrl+Shift+P** komut paletini açar. Sözdizimi denetimi ve dil sunucusu desteği dile göre değişir.
+- **Dosya açma** · **Ctrl+O** ve klasör panelinde tüm dosya türleri görünür. Resim ve PDF dosyaları Windows’un görüntüleyicisinde açılır. Bir dosyayı kodun üzerine bırakırsanız tam yolu eklenir. Dosyayı açmak için sekme alanına bırakın.
+- **Toplu düzenleme** · **Ctrl+Shift+L** veya **Ctrl+F2** tüm eşleşmeleri seçer. Alt çubukta seçim sayısını görürsünüz. **Ctrl+Z** ile kayıtlı içeriğe dönünce değişiklik işareti söner. **Görünüm → Satır numaraları** kod ve metin tercihlerini ayrı hatırlar.
+- **Yazım ve yardım** · **Görünüm → Yazım denetimi dilleri** ile iki sözlük seçin. Türkçe ve İngilizce çevrimdışı çalışır. Diğer diller Windows sözlüklerini kullanır. **F1** veya ayarların yanındaki **?** düğmesi kişisel kısayollarınızı ve kısa kılavuzu açar.
+- **Sunucular** · Tek FTP/SFTP panelinden hesap seçin, klasörleri indirin ve aktarım sayısını ayarlayın. **Ctrl+Shift+J** ile SSH terminaline geçin. Hesapları metin olarak yedeklerken parolaları eklediğinizde dosyayı okuyabilen herkes parolaları da görebilir.
 - **Büyük log dosyaları** · 8 MiB ve üzerindeki dosyalar 32 KiB’lık bölümler hâlinde açılır. Kaydırıcıyla istediğiniz yere gidin, **Bölümü düzenle**’yi seçin ve **Ctrl+S** ile kaydedin. Kayıt sırasında aynı klasörde dosyanın tamamı kadar boş yer gerekir. Bu modda yazdırma ve PDF dışa aktarma kapalıdır.
 - **Notlar ve Markdown** · **Ctrl+Enter** ile düzenleme, ham metin, bölünmüş görünüm ve önizleme arasında geçin. Tablo, görev listesi ve Mermaid diyagramları ekleyin. PDF ve diyagramlar Edge veya Chrome kullanır.
 - **Dosyalar ve taslaklar** · **Ctrl+P** ile dosya adına göre arayın ve yolunu görün. Soldaki panellerden klasörlere, son 50 dosyaya ve taslaklara ulaşın. Adsız sekmenin adına çift tıklayarak taslağı adlandırın. Geçici dosyalar silinebildiğinden kalıcı belgeleri **Farklı kaydet** ile saklayın.
@@ -156,7 +219,7 @@ Türkçe · English · Deutsch · Español · Français · Português · Рус�
 
 ## Editing details
 
-Windows spell check provides suggestions, dictionary additions and ignore actions. Lists continue on Enter. Pasted images are saved and linked. Format document respects `.editorconfig`. The editor preserves CRLF or LF, reloads external changes and asks before replacing unsaved edits. Tabs can be restored on the next launch.
+Lists continue on Enter. Pasted images are saved and linked. Format document respects `.editorconfig`. The editor preserves CRLF or LF, reloads external changes and asks before replacing unsaved edits. Tabs can be restored on the next launch.
 
 Choose Light, Dark, Paper or Neon, or follow Windows. Use **Settings → Keyboard shortcuts** to search for a command, assign a different key or restore its default. **Ctrl+B** toggles bold in the editor.
 
@@ -165,6 +228,10 @@ Choose Light, Dark, Paper or Neon, or follow Windows. Use **Settings → Keyboar
 | Shortcut | Action | Shortcut | Action |
 |-|-|-|-|
 | Ctrl+N, Ctrl+T | New tab | Ctrl+F | Find |
+| F1 | Shortcuts and quick guide | Ctrl+Shift+P | Command palette |
+| Ctrl+F2, Ctrl+Shift+L | Select all matches | Ctrl+Shift+J | Toggle SSH terminal |
+| Ctrl+Space | Suggestions | F12 | Go to definition |
+| F8, Shift+F8 | Next or previous problem | Ctrl+Alt+F3 | Advanced search |
 | Ctrl+O | Open | Ctrl+H | Replace |
 | Alt+Z | Toggle word wrap | Ctrl+" | Toggle CMD |
 | Ctrl+P | Quick open | F3, Shift+F3 | Find next, previous |
@@ -193,10 +260,12 @@ NotepadDot.exe --version
 ## Build from source
 
 On Windows, with [Rust](https://rustup.rs) (the version in `rust-toolchain.toml` is installed
-automatically):
+automatically), install static OpenSSL for the MSVC toolchain with vcpkg.
+Set `VCPKG_ROOT` to your vcpkg installation directory.
 
 ```text
-cargo build --release -p rustdown-app
+vcpkg install openssl:x64-windows-static-md
+cargo build --locked --release -p rustdown-app
 ```
 
 This makes `target\release\NotepadDot.exe` and `notepaddot_preview.dll`.
