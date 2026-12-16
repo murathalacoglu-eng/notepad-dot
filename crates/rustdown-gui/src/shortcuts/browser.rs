@@ -51,7 +51,7 @@ impl Group {
         }
     }
 
-    fn of(command: &C) -> Self {
+    const fn of(command: &C) -> Self {
         use Tool as T;
         match command {
             C::NewTab

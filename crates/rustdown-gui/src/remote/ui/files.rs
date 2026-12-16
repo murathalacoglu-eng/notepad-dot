@@ -435,7 +435,8 @@ impl Remote {
                         && view.selected.rsplit('/').next() == Some(entry.name.as_str())
                 })
             {
-                let offset = index as f32 * height - (ui.available_height() - height).max(0.) / 2.;
+                let offset =
+                    (index as f32).mul_add(height, -(ui.available_height() - height).max(0.) / 2.);
                 area = area.vertical_scroll_offset(offset.max(0.));
             }
             area.id_salt((&id, &dir))

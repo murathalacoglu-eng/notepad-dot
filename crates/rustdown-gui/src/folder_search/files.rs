@@ -199,8 +199,7 @@ impl Report {
         if hits.is_empty() {
             return Ok(());
         }
-        let mut edit = None;
-        if replacing {
+        let edit = if replacing {
             updated.push_str(&text[last..]);
             if updated == text {
                 return Ok(());
@@ -221,13 +220,15 @@ impl Report {
                 self.skipped += 1;
                 return Ok(());
             }
-            edit = Some(Edit {
+            Some(Edit {
                 path: path.to_owned(),
                 canonical: path.canonicalize()?,
                 expected: Sha256::digest(&raw).into(),
                 bytes,
-            });
-        }
+            })
+        } else {
+            None
+        };
         self.count += hits.len();
         self.groups.push(Group {
             path: path.to_owned(),

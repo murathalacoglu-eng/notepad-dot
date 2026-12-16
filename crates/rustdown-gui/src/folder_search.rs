@@ -132,7 +132,7 @@ impl Search {
         match rx.try_recv() {
             Err(mpsc::TryRecvError::Empty) => return,
             Err(mpsc::TryRecvError::Disconnected) => {
-                self.error = tr!("Operation failed", "İşlem başarısız").to_owned()
+                tr!("Operation failed", "İşlem başarısız").clone_into(&mut self.error);
             }
             Ok(Reply::Results(Ok(report))) => self.report = Some(report),
             Ok(Reply::Results(Err(error))) => self.error = error,
@@ -201,11 +201,16 @@ impl Search {
         let focused = input_focused(&ctx);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 3.;
-            let input = ui.add(
+            // Reserve the button and gap from the outer width. TextEdit's
+            // desired_width excludes its margins, which can grow the sidebar
+            // every frame and invalidate the editor's cached wrap width.
+            ui.spacing_mut().button_padding.x = 3.;
+            let input = ui.add_sized(
+                [(ui.available_width() - 27.).max(40.), 24.],
                 egui::TextEdit::singleline(&mut self.query.text)
                     .id(egui::Id::new("folder_search_text"))
                     .hint_text(tr!("Search in folder", "Klasörde ara"))
-                    .desired_width((ui.available_width() - 32.).max(64.)),
+                    .desired_width(f32::INFINITY),
             );
             if std::mem::take(&mut self.focus) {
                 input.request_focus();

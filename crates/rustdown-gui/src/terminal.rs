@@ -202,7 +202,7 @@ impl Session {
                         modifiers,
                         ..
                     } if (modifiers.command || modifiers.ctrl) && !modifiers.alt => {
-                        request_paste = true
+                        request_paste = true;
                     }
                     Event::Key {
                         key: Key::Insert,
@@ -210,7 +210,7 @@ impl Session {
                         modifiers,
                         ..
                     } if modifiers.shift && !modifiers.alt && !modifiers.command => {
-                        request_paste = true
+                        request_paste = true;
                     }
                     Event::Paste(value) => {
                         pasted = true;
