@@ -1,13 +1,13 @@
 {
-    "version": "1.3.0",
-    "description": "Windows text and Markdown editor with SFTP, FTPS, FTP, large file editing and encoding conversion.",
+    "version": "1.4.1",
+    "description": "Windows text, code and Markdown editor with SSH, SFTP, FTPS, FTP, bilingual spell checking and large file editing.",
     "homepage": "https://github.com/murathalacoglu-eng/notepad-dot",
     "license": "MIT",
     "notes": "Settings are kept in Scoop's persist folder. To register text files and Edit commands, use Settings > Make Notepad. the default text editor, then confirm your choices in Windows Default apps. The Explorer preview pane needs the installer version.",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.3.0/NotepadDot-1.3.0-portable.zip",
-            "hash": "047dd0ec15d7bd55968617855fdba6517ce3092a6acd19f700f7ae857b85c00c"
+            "url": "https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.4.1/NotepadDot-1.4.1-portable.zip",
+            "hash": "80cb047297485604a2cac939bc0fd480e86552ed5cad53e1e98f16444af1abce"
         }
     },
     "bin": "NotepadDot.exe",
