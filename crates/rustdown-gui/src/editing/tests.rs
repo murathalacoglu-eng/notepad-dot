@@ -216,3 +216,125 @@ fn remove_most_recent_caret_above() {
     frame(&mut app, &ctx, vec![Event::Text("!".into())]);
     assert_eq!(app.tab().doc.text.as_str(), "a\nb!\nc!");
 }
+
+fn fold_fixture(source: &str) -> (RustdownApp, egui::Context) {
+    let (mut app, ctx) = editor(source, 0..0);
+    let tab = app.tab_mut();
+    tab.doc.path = Some("test.js".into());
+    let text = tab.doc.text.clone();
+    tab.code.report = Some(Arc::new(crate::code::scan::Report::build(
+        text.clone(),
+        text,
+        "JavaScript",
+        None,
+    )));
+    tab.doc.editor_galley_cache = None;
+    frame(&mut app, &ctx, vec![]);
+    (app, ctx)
+}
+fn click_fold(app: &mut RustdownApp, ctx: &egui::Context, line: usize) -> Result<(), &'static str> {
+    frame(app, ctx, vec![]);
+    let id = app.tab().editor_id().with(("fold", line));
+    let pos = ctx.read_response(id).ok_or("missing arrow")?.rect.center();
+    frame(app, ctx, vec![Event::PointerMoved(pos)]);
+    for pressed in [true, false] {
+        frame(
+            app,
+            ctx,
+            vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: M::NONE,
+                },
+            ],
+        );
+    }
+    frame(app, ctx, vec![]);
+    Ok(())
+}
+#[test]
+fn folding_arrows_keep_nested_state_and_saved_bytes() -> Result<(), Box<dyn std::error::Error>> {
+    let src =
+        "function test() {\r\n  const list = [\r\n    \"} şğİ ]\", // }\r\n    2\r\n  ];\r\n}\r\n";
+    let (mut app, ctx) = fold_fixture(src);
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("test.js");
+    app.tab_mut().doc.path = Some(path.clone());
+    let height = |app: &RustdownApp| {
+        app.tab()
+            .doc
+            .editor_galley_cache
+            .as_ref()
+            .map_or(0., |c| c.galley.size().y)
+    };
+    let full = height(&app);
+    click_fold(&mut app, &ctx, 2)?;
+    assert_eq!(app.tab().local.folds.len(), 1);
+    let inner = height(&app);
+    assert!(inner + 10. < full, "{inner} {full}");
+    click_fold(&mut app, &ctx, 1)?;
+    assert_eq!(app.tab().local.folds.len(), 2);
+    assert!(height(&app) + 10. < inner);
+    assert_eq!(app.tab().history.available(), (false, false));
+    assert!(!app.tab().doc.dirty);
+    assert!(app.tab_mut().save_doc(false));
+    assert_eq!(std::fs::read_to_string(path)?, src);
+    click_fold(&mut app, &ctx, 1)?;
+    assert_eq!(app.tab().local.folds.len(), 1);
+    assert!((height(&app) - inner).abs() < 0.5);
+    app.code.settings.hide_numbers = true;
+    app.word_wrap = !app.word_wrap;
+    frame(&mut app, &ctx, vec![]);
+    click_fold(&mut app, &ctx, 2)?;
+    assert!(
+        app.tab().local.folds.is_empty(),
+        "{:?}",
+        app.tab().local.folds
+    );
+    Ok(())
+}
+#[test]
+fn folding_keyboard_reveals_search_and_skips_non_code() -> Result<(), &'static str> {
+    let src =
+        "const text = '{'; // (\n/* [ \n test \n ] */\ncall(\n  'şehir',\n  2\n);\n{ }\n[\n}\n";
+    let (mut app, ctx) = fold_fixture(src);
+    let report = app.tab().analysis().ok_or("report")?;
+    assert_eq!(report.blocks.len(), 1);
+    assert_eq!(report.blocks[0].0, 5);
+    let i = src.find("şehir").ok_or("word")?;
+    app.select_span(&ctx, i..i, false);
+    key(&mut app, &ctx, Key::B, M::COMMAND | M::CTRL | M::ALT);
+    frame(&mut app, &ctx, vec![]);
+    assert_eq!(app.tab().local.folds.len(), 1);
+    assert_eq!(
+        cursor(&ctx, app.tab()).primary.index,
+        src.find("call(").ok_or("call")? + 5
+    );
+    app.search.visible = true;
+    app.search.query = "şehir".into();
+    app.select_span(&ctx, i..i + "şehir".len(), false);
+    frame(&mut app, &ctx, vec![]);
+    assert!(app.tab().local.folds.is_empty());
+    assert_eq!(app.tab().doc.text.as_str(), src);
+    Ok(())
+}
+
+#[test]
+fn folding_shifts_on_unrelated_utf8_edits_and_undo_is_safe() -> Result<(), &'static str> {
+    let src = "// test\nfunction f() {\n  alert('ş');\n}\n";
+    let (mut app, ctx) = fold_fixture(src);
+    click_fold(&mut app, &ctx, 2)?;
+    let prefix = "öğ";
+    app.select_span(&ctx, 0..0, false);
+    frame(&mut app, &ctx, vec![Event::Text(prefix.into())]);
+    assert_eq!(app.tab().local.folds.len(), 1);
+    let range = app.tab().local.folds[0].clone();
+    assert_eq!(&app.tab().doc.text[range], "  alert('ş');\n");
+    key(&mut app, &ctx, Key::Z, M::COMMAND | M::CTRL);
+    assert_eq!(app.tab().doc.text.as_str(), src);
+    assert!(app.tab().local.folds.is_empty());
+    Ok(())
+}

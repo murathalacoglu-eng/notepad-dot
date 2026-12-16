@@ -218,7 +218,9 @@ impl Tab {
         self.side_by_side_scroll_target = None;
     }
 
-    pub(crate) const fn bump_edit_seq(&mut self) {
+    pub(crate) fn bump_edit_seq(&mut self) {
+        // Programmatic replacements (including undo/redo) may change any range.
+        self.local.folds.clear();
         self.doc.bump_edit_seq();
     }
 

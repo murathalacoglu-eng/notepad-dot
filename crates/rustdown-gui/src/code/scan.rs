@@ -59,6 +59,8 @@ pub(crate) struct Report {
     pub lang: &'static str,
     pub tree: Option<Tree>,
     pub tokens: Vec<Token>,
+    /// One-based header line and the byte range hidden by its gutter arrow.
+    pub blocks: Vec<(usize, Span)>,
     pub colors: Vec<(Span, egui::Color32)>,
     pub symbols: Vec<Symbol>,
     pub names: BTreeSet<String>,
@@ -312,6 +314,9 @@ impl Report {
         }
         s.tree = tree;
         s.scan(&source);
+        if !s.reduced {
+            s.blocks = s.fold_blocks();
+        }
         if matches!(
             lang,
             "CSS" | "Less" | "SCSS" | "HTML" | "PHP" | "Vue" | "Svelte" | "XML"
@@ -374,6 +379,59 @@ fn comment(lang: &str, t: &str) -> bool {
     }
 }
 impl Report {
+    // Run once on the analysis worker. Tokens are ordered by source offset.
+    // A header with several openers gets one arrow for its outermost block.
+    fn fold_blocks(&self) -> Vec<(usize, Span)> {
+        let mut stack = Vec::new();
+        let mut blocks = Vec::new();
+        let mut skip = self
+            .tokens
+            .iter()
+            .filter(|t| matches!(t.kind, Kind::Comment | Kind::String))
+            .peekable();
+        let mut line = 0;
+        for (i, ch) in self.source.bytes().enumerate() {
+            if ch == b'\n' {
+                line += 1;
+                continue;
+            }
+            if !b"{}[]()".contains(&ch) {
+                continue;
+            }
+            while skip.peek().is_some_and(|t| t.r.end <= i) {
+                skip.next();
+            }
+            if skip.peek().is_some_and(|t| t.r.start <= i) {
+                continue;
+            }
+            match ch {
+                b'{' => stack.push((b'}', line)),
+                b'[' => stack.push((b']', line)),
+                b'(' => stack.push((b')', line)),
+                _ => {
+                    let Some((expected, header)) = stack.pop() else {
+                        continue;
+                    };
+                    if expected != ch {
+                        stack.clear();
+                    } else if line > header + 1 {
+                        blocks.push((header + 1, self.lines[header + 1]..self.lines[line]));
+                    }
+                }
+            }
+        }
+        blocks.sort_unstable_by_key(|(line, body)| (*line, std::cmp::Reverse(body.end)));
+        blocks.dedup_by_key(|(line, _)| *line);
+        blocks
+    }
+    pub(crate) fn block_on_line(&self, line: usize) -> Option<&Span> {
+        let i = self
+            .blocks
+            .binary_search_by_key(&line, |(number, _)| *number)
+            .ok()?;
+        Some(&self.blocks[i].1)
+    }
+
     fn scan(&mut self, text: &str) {
         let markup = matches!(self.lang, "PHP" | "HTML" | "Vue" | "Svelte");
         if markup {

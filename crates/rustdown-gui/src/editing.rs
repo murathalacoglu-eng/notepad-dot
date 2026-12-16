@@ -24,6 +24,7 @@ pub(crate) use catalog::{Tool, bindings};
 pub(crate) use lines::{Indent, leading};
 use lines::{block, end, start};
 type Span = Range<usize>;
+pub(crate) const FOLD_WIDTH: f32 = 16.;
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -184,7 +185,6 @@ impl RustdownApp {
                 .record(before, Snapshot::new(&tab.doc.text, next), None);
             tab.local.last_edit = Some(next.primary.index);
             tab.local.stack.clear();
-            tab.local.folds.clear();
             tab.bump_edit_seq();
             tab.note_text_changed(true);
             self.set_cursor(ctx, next);

@@ -23,7 +23,7 @@
 | Ctrl+. | Uygun öneri varsa hızlı düzeltmeyi önizle. |
 | F8 / Shift+F8 | Sonraki / önceki soruna geç. |
 | Ctrl+F2 / Ctrl+Shift+L | Tüm metin eşleşmelerini birlikte düzenle. Kapsam ayrımı yapmaz. |
-| Ctrl+Alt+B | Bulunulan bloğu katla veya aç. |
+| Ctrl+Alt+B | İmlecin bulunduğu bloğu katla veya aç. Soldaki ok aynı işi yapar. |
 | ± | Kaydedilmiş sürümle farkları göster. Kenar çizgisinden tek bir değişikliği geri al. |
 | Alt çubuktaki dil adı | Bu sekmenin dilini seç, uzantı için hatırla veya otomatik algılamaya dön. |
 
@@ -59,3 +59,11 @@ Karma PHP belgelerinde HTML ve gömülü script/style sınırları yaklaşık al
 ## Boyut ve hız sınırları
 
 1 MiB üzerindeki belgelerde, 65.536 bayttan uzun satırlarda veya 100.000 satır aşıldığında yerleşik kod analizi kısıtlanır. İlk 65.536 renk aralığı işlenir. 8 MiB ve üzerindeki dosyalar mevcut parçalı büyük dosya düzenleyicisinde açılır. Proje sembol araması .gitignore kurallarını dikkate alır ve klasör başına en fazla 20.000 giriş, toplam 64 MiB içerik ve 12.000 sembol tarar. Bu sınırlar arayüzün yanıt vermesini korumak içindir.
+
+## Kod katlama
+
+Kod analizi tamamlandığında birden çok satıra yayılan `{ }`, `[ ]` ve `( )` bloklarının solunda bir ok görünür. Satır numaraları kapalıyken de oka tıklayabilirsiniz. Aşağı bakan ok bloğu kapatır, sağa bakan ok yeniden açar. Bir işlevin içindeki diziyi katlayıp sonra işlevi kapatırsanız işlevi yeniden açtığınızda dizi katlı kalır.
+
+**Ctrl+Alt+B** imlecin bulunduğu bloğu açıp kapatır. **Ctrl+Shift+P → Tümünü genişlet** etkin sekmedeki tüm blokları açar. Arama sonucuna gittiğinizde o satırı gizleyen bloklar açılır. Katlama metni değiştirmez. Kaydettiğinizde görünmeyen satırlar da dosyaya yazılır.
+
+Büyük dosya modunda ve kod analizi sınırını aşan belgelerde katlama okları gösterilmez. Geri alma, yineleme ve toplu değiştirme işlemleri blokların konumlarını değiştirebildiğinden katlamalar açılır.

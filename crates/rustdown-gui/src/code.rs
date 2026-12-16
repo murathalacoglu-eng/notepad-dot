@@ -154,6 +154,10 @@ impl RustdownApp {
                         && Arc::ptr_eq(&result.base, &self.tab().doc.base_text)
                     {
                         let tab = self.tab_mut();
+                        tab.local.folds.retain(|body| {
+                            let line = result.lines.partition_point(|&n| n < body.start);
+                            result.block_on_line(line) == Some(body)
+                        });
                         tab.code.report = Some(Arc::new(result));
                         tab.doc.editor_galley_cache = None;
                     }
@@ -194,6 +198,7 @@ impl RustdownApp {
     }
     fn choose_language(&mut self, lang: Option<&'static str>) {
         let tab = self.tab_mut();
+        tab.local.folds.clear();
         tab.code.lang = lang;
         tab.code.report = None;
         tab.doc.clear_editor_caches();

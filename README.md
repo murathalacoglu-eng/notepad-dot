@@ -10,14 +10,14 @@ Edit PHP, JavaScript, Python, SQL and Markdown in one native Windows app. Search
 
 **Windows 10 / 11 x64** · **12 languages** · **Portable ZIP or installer** · **MIT**
 
-| Download 1.4.3 | Choose this if you want to… |
+| Download 1.4.4 | Choose this if you want to… |
 | --- | --- |
-| **[Windows installer · Kurulum EXE](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.4.3/NotepadDot-1.4.3-setup.exe)** | Add a Start menu entry, register file types or enable Markdown preview in File Explorer. |
-| **[Portable edition · Taşınabilir ZIP](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.4.3/NotepadDot-1.4.3-portable.zip)** | Extract the ZIP and run `NotepadDot.exe`. Settings stay in the adjacent `data` folder. |
+| **[Windows installer · Kurulum EXE](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.4.4/NotepadDot-1.4.4-setup.exe)** | Add a Start menu entry, register file types or enable Markdown preview in File Explorer. |
+| **[Portable edition · Taşınabilir ZIP](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.4.4/NotepadDot-1.4.4-portable.zip)** | Extract the ZIP and run `NotepadDot.exe`. Settings stay in the adjacent `data` folder. |
 
-The binaries are unsigned. Compare the SHA-256 hash with the matching checksum on the [release page](https://github.com/murathalacoglu-eng/notepad-dot/releases/tag/v1.4.3) before running them.
+The binaries are unsigned. Compare the SHA-256 hash with the matching checksum on the [release page](https://github.com/murathalacoglu-eng/notepad-dot/releases/tag/v1.4.4) before running them.
 
-**[What’s new in 1.4.3 · Yenilikler](docs/releases/1.4.3.md)** · [Code](#code-editor) · [Large files](#large-file-editor-for-windows) · [File transfers](#ftp-ftps-and-sftp-editor-for-windows) · [SSH](#ssh-terminal--ssh-terminali) · [Markdown](#markdown-logs-and-everyday-text) · [Build](#build-from-source)
+**[What’s new in 1.4.4 · Yenilikler](docs/releases/1.4.4.md)** · [Code](#code-editor) · [Large files](#large-file-editor-for-windows) · [File transfers](#ftp-ftps-and-sftp-editor-for-windows) · [SSH](#ssh-terminal--ssh-terminali) · [Markdown](#markdown-logs-and-everyday-text) · [Build](#build-from-source)
 
 ## Code editor
 
@@ -27,6 +27,7 @@ The binaries are unsigned. Compare the SHA-256 hash with the matching checksum o
 | --- | --- |
 | Choose a language | The file name selects the mode. Use the status bar to override it or remember a choice for an extension. |
 | Move through code | Click a name to select it. Use **F12** or **Ctrl+click** to look for its definition. **Alt+Left** takes you back. |
+| Fold code | Click the arrow beside a multi-line `{ }`, `[ ]` or `( )` block, or press **Ctrl+Alt+B**. Choose **Unfold all** in the command palette to expand the whole file. |
 | Make an edit | **Ctrl+Space** opens suggestions. Select with the arrows and accept with **Tab**. Indent selected lines with **Tab** and outdent with **Shift+Tab**. |
 | Review a change | Compare against the saved version. Use a code draft to try a change separately, then review the preview before applying it. |
 | Search a project | **Ctrl+Alt+F3** searches a selection, document, open tabs or folder with optional regex. Review replacements in the active document. |
@@ -203,6 +204,7 @@ Dosyanın tamamında arama yapın, ardından değiştirmek istediğiniz bölümd
 [Kod editörü kılavuzu](docs/kod-editoru.md) · [Metin düzenleme araçları](docs/editor-kilavuzu.md) · [Örnek proje](docs/kod-ornekleri/) · [Yazım örneği](docs/Yazim.txt) · [Uzak dosyalar](#ftpsftp-ile-uzak-dosya-düzenleme) · [SSH terminali](#ssh-terminal--ssh-terminali)
 
 - **Kapatılan sekmeyi geri açma** · **Ctrl+Shift+T** tuşlarına basın veya sekmeye ya da sekme çubuğundaki boş alana sağ tıklayıp **Kapatılan sekmeyi geri aç** seçeneğini kullanın. Tekrar bastığınızda bir önceki sekmeye dönersiniz. Son 20 sekmenin geçmişi pencere kapanınca temizlenir. Kayıtlı dosyalar diskten okunur. Adsız metinler yalnızca bellekte, toplam 16 MiB sınırıyla tutulur.
+- **Kod katlama** · Birden çok satıra yayılan `{ }`, `[ ]` ve `( )` bloklarını soldaki okla veya **Ctrl+Alt+B** ile açıp kapatın. **Ctrl+Shift+P** ile komut paletini açıp **Tümünü genişlet** komutunu seçebilirsiniz.
 - **Kod düzenleme** · 54 kod ve yapılandırma profili arasından dosya türü otomatik seçilir. **Ctrl+Boşluk** ile önerileri açın, **Tab** ile ilk öneriyi kabul edin. **F12** tanımı arar, **F8** sonraki soruna gider. **Ctrl+Shift+P** komut paletini açar. Sözdizimi denetimi ve dil sunucusu desteği dile göre değişir.
 - **Dosya açma** · **Ctrl+O** ve klasör panelinde tüm dosya türleri görünür. Resim ve PDF dosyaları Windows’un görüntüleyicisinde açılır. Bir dosyayı kodun üzerine bırakırsanız tam yolu eklenir. Dosyayı açmak için sekme alanına bırakın.
 - **Toplu düzenleme** · **Ctrl+Shift+L** veya **Ctrl+F2** tüm eşleşmeleri seçer. Alt çubukta seçim sayısını görürsünüz. **Ctrl+Z** ile kayıtlı içeriğe dönünce değişiklik işareti söner. **Görünüm → Satır numaraları** kod ve metin tercihlerini ayrı hatırlar.

@@ -559,6 +559,7 @@ impl RustdownApp {
         let cursor_before = egui::TextEdit::load_state(ui.ctx(), editor_id)
             .and_then(|state| state.cursor.char_range());
         let focus_editor = std::mem::take(&mut self.focus_editor) || focus_editor;
+        let mut fold_click = None;
         let mut decorations = self.desk.prefs;
         if coding {
             decorations.numbers = !self.code.settings.hide_numbers;
@@ -607,13 +608,16 @@ impl RustdownApp {
                 line_ending: *line_ending,
             };
 
-            let gutter = if decorations.numbers {
+            let mut gutter = if decorations.numbers {
                 let digits = (stats.lines.max(1).ilog10() + 1).max(2);
                 let cell = ui.fonts_mut(|f| f.glyph_width(&egui::FontId::monospace(11.), '0'));
                 (digits as f32).mul_add(cell, 21.).ceil()
             } else {
                 0.
             };
+            if coding {
+                gutter += crate::editing::FOLD_WIDTH + if decorations.numbers { 0. } else { 8. };
+            }
             let right = if decorations.minimap { 46. } else { 0. };
             let mut editor_size = ui.available_size();
             editor_size.x = (editor_size.x - gutter - right).max(1.);
@@ -709,7 +713,17 @@ impl RustdownApp {
                     }
                 }
                 tab.multi.paint(ui, &edit, buffer.text, cursor_before);
-                tab.local.paint(ui, &edit, buffer.text, decorations, gutter);
+                fold_click = tab.local.paint(
+                    ui,
+                    &edit,
+                    buffer.text,
+                    decorations,
+                    gutter,
+                    report
+                        .as_deref()
+                        .filter(|r| Arc::ptr_eq(&r.source, buffer.text)),
+                    coding,
+                );
                 // Diagram pictures (Mermaid blocks off the caret).
                 if let Some(cache) = editor_galley_cache.as_ref() {
                     for (rect, uri) in &cache.pictures {
@@ -852,6 +866,9 @@ impl RustdownApp {
 
         tab.doc.edit_seq = next_seq;
         if changed {
+            if !tab.local.folds.is_empty() {
+                tab.doc.editor_galley_cache = None;
+            }
             tab.code.track_fields(&before_text, &tab.doc.text);
             tab.local
                 .after_input(&before_text, &tab.doc.text, cursor_after);
@@ -863,6 +880,9 @@ impl RustdownApp {
                 cursor_after,
             );
             tab.note_text_changed(true);
+        }
+        if !changed && let Some(header) = fold_click {
+            self.toggle_fold(ui.ctx(), header, false);
         }
         if discarded && scroll_to_cursor {
             // The scroll request of the discarded pass is lost.

@@ -49,6 +49,9 @@ pub(crate) fn paint(
             continue;
         }
         let p = point(byte_to_char(s, r.start));
+        if p.height() < 2. {
+            continue;
+        }
         let bar =
             egui::Rect::from_min_size(p.left_bottom() - egui::vec2(0., 2.), egui::vec2(25., 3.));
         ui.painter().rect_filled(bar, 1., *color);
@@ -68,6 +71,9 @@ pub(crate) fn paint(
             } else {
                 r.end += 1;
             }
+        }
+        if point(r.start).height() < 2. {
+            continue;
         }
         let color = match issue.severity {
             1 => Color32::from_rgb(238, 73, 76),
@@ -100,6 +106,9 @@ pub(crate) fn paint(
             s.floor_char_boundary(h.new.end.saturating_sub(1).max(h.new.start)),
         ))
         .bottom();
+        if b - y < 2. {
+            continue;
+        }
         let rect = egui::Rect::from_min_max(
             egui::pos2(origin.x - 7., y),
             egui::pos2(origin.x - 2., b.max(y + 6.)),
