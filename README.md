@@ -12,16 +12,31 @@ Edit PHP, JavaScript, Python, SQL and Markdown in one native Windows app. Search
 
 **Windows 10 / 11 x64** · **12 languages** · **Portable ZIP or installer** · **MIT**
 
-| Download 1.5.0 | Choose this if you want to… |
+| Download 1.5.1 | Choose this if you want to… |
 | --- | --- |
-| **[Windows installer · Kurulum EXE](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.5.0/NotepadDot-1.5.0-setup.exe)** | Add a Start menu entry, register file types or enable Markdown preview in File Explorer. |
-| **[Portable edition · Taşınabilir ZIP](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.5.0/NotepadDot-1.5.0-portable.zip)** | Extract the ZIP and run `NotepadDot.exe`. Settings stay in the adjacent `data` folder. |
+| **[Windows installer · Kurulum EXE](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.5.1/NotepadDot-1.5.1-setup.exe)** | Add a Start menu entry, register file types or enable Markdown preview in File Explorer. |
+| **[Portable edition · Taşınabilir ZIP](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.5.1/NotepadDot-1.5.1-portable.zip)** | Extract the ZIP and run `NotepadDot.exe`. Settings stay in the adjacent `data` folder. |
 
-The binaries are unsigned. Compare the SHA-256 hash with the matching checksum on the [release page](https://github.com/murathalacoglu-eng/notepad-dot/releases/tag/v1.5.0) before running them.
+**Verify your download · İndirmeyi doğrulayın** — [GitHub Artifact Attestations](https://github.com/murathalacoglu-eng/notepad-dot/attestations) link the packages to the release workflow and source revision. Windows Authenticode signatures are not included. Run the matching [GitHub CLI](https://cli.github.com/) command in your download folder.
 
-**[What’s new in 1.5.0 · Yenilikler](docs/releases/1.5.0.md)** · [Code](#code-editor) · [Large files](#large-file-editor-for-windows) · [File transfers](#ftp-ftps-and-sftp-editor-for-windows) · [SSH](#ssh-terminal--ssh-terminali) · [Markdown](#markdown-logs-and-everyday-text) · [Build](#build-from-source)
+```powershell
+gh attestation verify .\NotepadDot-1.5.1-setup.exe --repo murathalacoglu-eng/notepad-dot --source-ref refs/tags/v1.5.1 --signer-workflow murathalacoglu-eng/notepad-dot/.github/workflows/release.yml
+gh attestation verify .\NotepadDot-1.5.1-portable.zip --repo murathalacoglu-eng/notepad-dot --source-ref refs/tags/v1.5.1 --signer-workflow murathalacoglu-eng/notepad-dot/.github/workflows/release.yml
+```
 
-## New in 1.5.0 · Yenilikler
+İndirdiğiniz dosyaya uygun komutu PowerShell’de çalıştırın. GitHub kaydı dosyanın hangi kaynak koddan ve iş akışından üretildiğini doğrular. Windows yayıncı imzası (Authenticode) bulunmadığı için Windows yayıncı uyarısı gösterebilir. [Sürüm sayfasında](https://github.com/murathalacoglu-eng/notepad-dot/releases/tag/v1.5.1) SHA-256 dosyaları da bulunur.
+
+**[What’s new in 1.5.1 · Yenilikler](docs/releases/1.5.1.md)** · [Code](#code-editor) · [Large files](#large-file-editor-for-windows) · [File transfers](#ftp-ftps-and-sftp-editor-for-windows) · [SSH](#ssh-terminal--ssh-terminali) · [Markdown](#markdown-logs-and-everyday-text) · [Build](#build-from-source)
+
+## New in 1.5.1 · Yenilikler
+
+- **Windows integration** · Choose Notepad. for PHP, JavaScript, Python and other code files in Windows Default apps, or use **Edit with Notepad.** for a single file.
+- **F5** · Refresh the hovered or focused folder in the local, FTP or SFTP tree. In the editor, F5 still inserts the time and date.
+- **GitHub Artifact Attestations** · The release job verifies the installer, portable ZIP and checksum files before publishing. The application EXE and preview DLL are covered by the same signed provenance record.
+
+**Türkçe** · Windows’ta .php ve diğer kod dosyalarını Notepad. ile açın. Yerel veya uzak klasörü yenilemek için **F5** kullanın. GitHub üzerinden indirdiğiniz paketin kaynağını yukarıdaki komutla doğrulayabilirsiniz.
+
+### 1.5.0
 
 - **Search and replace across local files.** Press **Ctrl+Shift+F**, enter a name or text, then narrow the scope with a filter such as `*.php, *.js`. Preview the changes and select the files to update. Undo the last batch in the same session. Files with unsaved edits or changes since the preview are skipped.
 - **Save to the original server.** **Ctrl+S** sends edits directly to the FTP, FTPS or SFTP file you opened, even after switching accounts. If the server copy has changed, Notepad. stops the save. Double-click a tab to reveal its file in the sidebar.
@@ -49,7 +64,9 @@ Notepad. has **54 code and configuration profiles** plus plain text and Markdown
 
 **Reopen a closed tab.** Press **Ctrl+Shift+T** or right-click a tab or empty space on the tab bar and select **Reopen closed tab**. Repeat to restore earlier tabs. The history stays in this window for up to 20 tabs. Saved files reopen from disk. Untitled text is kept in memory only, with a 16 MiB total limit. Closing the window clears the history.
 
-**Files and folders.** The folder tree and **Ctrl+O** show all file types by default. Click a local image or PDF to use the Windows viewer. Click local audio or video to open your default player. Drop a file onto code to insert its full path, onto the tab area to open it, or onto an FTP/SFTP destination to prepare an upload. **View → Line numbers** remembers separate choices for code and text.
+**Windows file associations.** To open PHP, JavaScript, Python, HTML, CSS and other source files in Notepad., enable text and code integration during setup or choose **Settings → Make Notepad. the default for text and code…** Select the extensions in Windows Default apps. To open one file without changing its default, right-click it in Explorer and choose **Edit with Notepad.**
+
+**Files and folders.** Hover over a local or remote folder and press **F5** to refresh it. The folder tree and **Ctrl+O** show all file types by default. Click a local image or PDF to use the Windows viewer. Click local audio or video to open your default player. Drop a file onto code to insert its full path, onto the tab area to open it, or onto an FTP/SFTP destination to prepare an upload. **View → Line numbers** remembers separate choices for code and text.
 
 **Spelling and help.** Under **View → Spelling languages**, select one or two dictionaries. Turkish and English are bundled for offline use. Other choices need the corresponding Windows dictionary. When both dictionaries are available, a word accepted by either passes. Right-click a marked word for suggestions. The checker skips code files and documents over 512 KiB. **F1** or the keyboard icon beside Settings opens the shortcut list and quick guide. Search by key or command, filter by category and click a row to assign a new shortcut.
 
@@ -223,7 +240,7 @@ Dosyanın tamamında arama yapın, ardından değiştirmek istediğiniz bölümd
 
 [Kod editörü kılavuzu](docs/kod-editoru.md) · [Metin düzenleme araçları](docs/editor-kilavuzu.md) · [Örnek proje](docs/kod-ornekleri/) · [Yazım örneği](docs/Yazim.txt) · [Uzak dosyalar](#ftpsftp-ile-uzak-dosya-düzenleme) · [SSH terminali](#ssh-terminal--ssh-terminali)
 
-- **Klasörde göster** · Kayıtlı dosyanın sekmesine çift tıklayın veya sağ tıklayıp **Klasörde göster** seçeneğini kullanın. Soldaki panel dosyanın bulunduğu klasörü açıp dosyayı seçer. FTP/SFTP dosyaları ilgili sunucuda gösterilir.
+- **Klasörde göster** · Yerel veya uzak klasörün üzerindeyken **F5** ile o klasörü yenileyin. Kayıtlı dosyanın sekmesine çift tıklayın veya sağ tıklayıp **Klasörde göster** seçeneğini kullanın. Soldaki panel dosyanın bulunduğu klasörü açıp dosyayı seçer. FTP/SFTP dosyaları ilgili sunucuda gösterilir.
 - **Kapatılan sekmeyi geri açma** · **Ctrl+Shift+T** tuşlarına basın veya sekmeye ya da sekme çubuğundaki boş alana sağ tıklayıp **Kapatılan sekmeyi geri aç** seçeneğini kullanın. Tekrar bastığınızda bir önceki sekmeye dönersiniz. Son 20 sekmenin geçmişi pencere kapanınca temizlenir. Kayıtlı dosyalar diskten okunur. Adsız metinler yalnızca bellekte, toplam 16 MiB sınırıyla tutulur.
 - **Kod katlama** · Birden çok satıra yayılan `{ }`, `[ ]` ve `( )` bloklarını soldaki okla veya **Ctrl+Alt+B** ile açıp kapatın. **Ctrl+Shift+P** ile komut paletini açıp **Tümünü genişlet** komutunu seçebilirsiniz.
 - **Kod düzenleme** · 54 kod ve yapılandırma profili arasından dosya türü otomatik seçilir. **Ctrl+Boşluk** ile önerileri açın, **Tab** ile ilk öneriyi kabul edin. **F12** tanımı arar, **F8** sonraki soruna gider. **Ctrl+Shift+P** komut paletini açar. Sözdizimi denetimi ve dil sunucusu desteği dile göre değişir.
@@ -234,7 +251,7 @@ Dosyanın tamamında arama yapın, ardından değiştirmek istediğiniz bölümd
 - **Büyük log dosyaları** · 8 MiB ve üzerindeki dosyalar 32 KiB’lık bölümler hâlinde açılır. Kaydırıcıyla istediğiniz yere gidin, **Bölümü düzenle**’yi seçin ve **Ctrl+S** ile kaydedin. Kayıt sırasında aynı klasörde dosyanın tamamı kadar boş yer gerekir. Bu modda yazdırma ve PDF dışa aktarma kapalıdır.
 - **Notlar ve Markdown** · **Ctrl+Enter** ile düzenleme, ham metin, bölünmüş görünüm ve önizleme arasında geçin. Tablo, görev listesi ve Mermaid diyagramları ekleyin. PDF ve diyagramlar Edge veya Chrome kullanır.
 - **Dosyalar ve taslaklar** · **Ctrl+P** ile dosya adına göre arayın ve yolunu görün. Soldaki panellerden klasörlere, son 50 dosyaya ve taslaklara ulaşın. Adsız sekmenin adına çift tıklayarak taslağı adlandırın. Geçici dosyalar silinebildiğinden kalıcı belgeleri **Farklı kaydet** ile saklayın.
-- **Windows ile kullanım** · Kurulumdan sonra Windows’un **Varsayılan uygulamalar** ekranında istediğiniz uzantıları seçin. BAT, CMD ve REG dosyalarında sağ tık menüsündeki düzenleme komutunu kullanın. **Ctrl+"** etkin klasörde CMD’yi açıp gizler.
+- **Windows ile kullanım** · Kurulumda metin ve kod dosyalarını etkinleştirin. Windows’un **Varsayılan uygulamalar** ekranında .php, .js, .py, .html ve .css gibi uzantılar için Notepad. seçin. Varsayılanı koruyarak dosyayı açmak için sağ tıklayıp **Notepad. ile düzenle** seçeneğini kullanın. Bu komut BAT, CMD ve REG dosyalarında da çalışır. **Ctrl+"** etkin klasörde CMD’yi açıp gizler.
 - **Kişiselleştirme** · **Ayarlar → Klavye kısayolları** bölümünde komutu arayıp tuşlarını değiştirin. **Alt+Z** satır kaydırmayı açar. **Ayarlar → Dil** ile Windows dilini izleyin veya istediğiniz dili seçin.
 
 ## Languages · Diller
@@ -263,7 +280,7 @@ Choose Light, Dark, Paper or Neon, or follow Windows. Use **Settings → Keyboar
 | Alt+Z | Toggle word wrap | Ctrl+" | Toggle CMD |
 | Ctrl+P | Quick open | F3, Shift+F3 | Find next, previous |
 | Ctrl+S | Save | Ctrl+G | Go to line |
-| Ctrl+Shift+S | Save as | F5 | Insert time and date |
+| Ctrl+Shift+S | Save as | F5 | Refresh the hovered or focused folder, or insert date and time in the editor |
 | Ctrl+Alt+S | Save all | Ctrl+Alt+F | Format document |
 | Ctrl+W | Close tab | Ctrl+Enter | Next mode |
 | Ctrl+Tab, Ctrl+Shift+Tab | Next, previous tab | Ctrl+Shift+T | Reopen closed tab |

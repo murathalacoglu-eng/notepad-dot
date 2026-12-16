@@ -13,6 +13,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
+      id-token: write
+      attestations: write
     env:
       ARTIFACT: ${{ matrix.artifact }}
     strategy:
@@ -65,6 +67,18 @@ jobs:
         shell: pwsh
         run: installer\test-associations.ps1
 
+      # Sign the final bytes in the job that built them, after the installer test.
+      - name: Attest Windows packages, checksums and binaries
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          create-storage-record: false
+          subject-path: |
+            dist/NotepadDot-*-setup.exe
+            dist/NotepadDot-*-portable.zip
+            dist/NotepadDot-*.sha256
+            target/release/NotepadDot.exe
+            target/release/notepaddot_preview.dll
+
       - name: Upload build artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
@@ -78,6 +92,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      attestations: read
     if: startsWith(github.ref, 'refs/tags/v')
 
     steps:
@@ -86,13 +101,32 @@ jobs:
           path: artifacts
           merge-multiple: true
 
-      - name: List assets
-        run: ls -lR artifacts/
+      - name: Verify provenance before publishing
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          cd artifacts
+          for package in "NotepadDot-$version-setup.exe" "NotepadDot-$version-portable.zip"; do
+            for file in "$package" "$package.sha256"; do
+              test -s "$file"
+              gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" \
+                --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+                --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" \
+                --deny-self-hosted-runners
+            done
+            sha256sum --check --strict "$package.sha256"
+          done
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           generate_release_notes: true
+          fail_on_unmatched_files: true
           prerelease: ${{ contains(github.ref_name, '-') }}
           files: |
-            artifacts/*
+            artifacts/NotepadDot-*-setup.exe
+            artifacts/NotepadDot-*-portable.zip
+            artifacts/NotepadDot-*.sha256

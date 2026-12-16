@@ -20,9 +20,15 @@
 
 **Görünüm → Satır numaraları** ayarı kod ve düz metin için ayrı tutulur. Çoklu seçimde seçim sayısı alt çubukta görünür. Kaydettiğin metne ve kodlamaya geri dönersen sekmedeki değişiklik işareti söner.
 
+## Kod dosyalarını Windows’tan aç
+
+Kurulumda metin ve kod dosyaları seçeneğini işaretle. Kurulu veya taşınabilir sürümde **Ayarlar → Metin ve kod için Notepad. varsayılan olsun…** komutunu da kullanabilirsin. Windows’ta örneğin **.php** için **Notepad.** seç. Her uzantı için seçimini ayrı yapabilirsin. Varsayılan programı değiştirmeden tek dosyayı açmak için Windows Gezgini’nde sağ tıklayıp **Notepad. ile düzenle** seçeneğini kullan.
+
 ## Açık dosyayı klasöründe bul
 
 Kayıtlı dosyanın sekmesine çift tıkla veya sekmeye sağ tıklayıp **Klasörde göster** seçeneğini kullan. Soldaki **Klasörler** paneli açılır, dosyaya kadar genişler ve dosyayı seçer. Dosya açık klasörün dışındaysa panel dosyanın kendi klasörüne geçer. FTP/SFTP dosyaları ilgili sunucuda gösterilir. Adsız sekmenin adına çift tıklayarak taslağa ad verebilirsin.
+
+Yerel veya uzak bir klasörün üzerine gel ve **F5** tuşuna bas. Fare başka bir klasörün üzerinde değilse klavye odağındaki klasör yenilenir. Metin düzenlerken **F5** tarih ve saat ekler.
 
 ## Sunucudaki dosyayı kaydet
 
@@ -63,6 +69,7 @@ Geçmiş pencere başına 20 sekmeyle sınırlıdır. Kayıtlı dosyalar diskten
 | Ctrl+Shift+P / Ctrl+Alt+P | Komut paleti / Markdown paragrafı |
 | Ctrl+Alt+F3 | Gelişmiş arama |
 | Ctrl+Shift+F | Klasörler panelinde ara ve değiştir |
+| F5 | Klasörde yenile, editörde tarih ve saat ekle |
 | Ctrl+H | Açık belgede değiştir |
 
 ## Kendi düzenini kur
