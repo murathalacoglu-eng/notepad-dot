@@ -145,7 +145,7 @@ ${part('CMD’de klasör seçimi, kopyalama ve yapıştırma','Ses ve video oyna
 - Each session has a working directory. **Ctrl+Shift+J** hides or restores the panel. **×** disconnects it.
 - Copy with **Ctrl+Shift+C**, paste with **Ctrl+Shift+V**, interrupt a command with **Ctrl+C**.
 - Right-click an SFTP folder and choose **Open SSH terminal**. Verify the path when SFTP and SSH have different roots.
-- Press **Ctrl+"** to open local CMD in the document folder. Existing Clink autorun settings are honored.
+- Press **Ctrl+"** to open CMD in the selected local folder or the active document’s directory. Select output and press **Ctrl+C** to copy it. Existing Clink autorun settings are honored.
 
 ### Paste into CMD
 

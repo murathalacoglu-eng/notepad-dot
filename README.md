@@ -12,23 +12,32 @@ Edit PHP, JavaScript, Python, SQL and Markdown in one native Windows app. Search
 
 **Windows 10 / 11 x64** · **12 languages** · **Portable ZIP or installer** · **MIT**
 
-| Download 1.5.1 | Choose this if you want to… |
+| Download 1.6.0 | Choose this if you want to… |
 | --- | --- |
-| **[Windows installer · Kurulum EXE](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.5.1/NotepadDot-1.5.1-setup.exe)** | Add a Start menu entry, register file types or enable Markdown preview in File Explorer. |
-| **[Portable edition · Taşınabilir ZIP](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.5.1/NotepadDot-1.5.1-portable.zip)** | Extract the ZIP and run `NotepadDot.exe`. Settings stay in the adjacent `data` folder. |
+| **[Windows installer · Kurulum EXE](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.6.0/NotepadDot-1.6.0-setup.exe)** | Add a Start menu entry, register file types or enable Markdown preview in File Explorer. |
+| **[Portable edition · Taşınabilir ZIP](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.6.0/NotepadDot-1.6.0-portable.zip)** | Extract the ZIP and run `NotepadDot.exe`. Settings stay in the adjacent `data` folder. |
 
 **Verify your download · İndirmeyi doğrulayın** — [GitHub Artifact Attestations](https://github.com/murathalacoglu-eng/notepad-dot/attestations) link the packages to the release workflow and source revision. Windows Authenticode signatures are not included. Run the matching [GitHub CLI](https://cli.github.com/) command in your download folder.
 
 ```powershell
-gh attestation verify .\NotepadDot-1.5.1-setup.exe --repo murathalacoglu-eng/notepad-dot --source-ref refs/tags/v1.5.1 --signer-workflow murathalacoglu-eng/notepad-dot/.github/workflows/release.yml
-gh attestation verify .\NotepadDot-1.5.1-portable.zip --repo murathalacoglu-eng/notepad-dot --source-ref refs/tags/v1.5.1 --signer-workflow murathalacoglu-eng/notepad-dot/.github/workflows/release.yml
+gh attestation verify .\NotepadDot-1.6.0-setup.exe --repo murathalacoglu-eng/notepad-dot --source-ref refs/tags/v1.6.0 --signer-workflow murathalacoglu-eng/notepad-dot/.github/workflows/release.yml
+gh attestation verify .\NotepadDot-1.6.0-portable.zip --repo murathalacoglu-eng/notepad-dot --source-ref refs/tags/v1.6.0 --signer-workflow murathalacoglu-eng/notepad-dot/.github/workflows/release.yml
 ```
 
-İndirdiğiniz dosyaya uygun komutu PowerShell’de çalıştırın. GitHub kaydı dosyanın hangi kaynak koddan ve iş akışından üretildiğini doğrular. Windows yayıncı imzası (Authenticode) bulunmadığı için Windows yayıncı uyarısı gösterebilir. [Sürüm sayfasında](https://github.com/murathalacoglu-eng/notepad-dot/releases/tag/v1.5.1) SHA-256 dosyaları da bulunur.
+İndirdiğiniz dosyaya uygun komutu PowerShell’de çalıştırın. GitHub kaydı dosyanın hangi kaynak koddan ve iş akışından üretildiğini doğrular. Windows yayıncı imzası (Authenticode) bulunmadığı için Windows yayıncı uyarısı gösterebilir. [Sürüm sayfasında](https://github.com/murathalacoglu-eng/notepad-dot/releases/tag/v1.6.0) SHA-256 dosyaları da bulunur.
 
-**[What’s new in 1.5.1 · Yenilikler](docs/releases/1.5.1.md)** · [Code](#code-editor) · [Large files](#large-file-editor-for-windows) · [File transfers](#ftp-ftps-and-sftp-editor-for-windows) · [SSH](#ssh-terminal--ssh-terminali) · [Markdown](#markdown-logs-and-everyday-text) · [Build](#build-from-source)
+**[What’s new in 1.6.0 · Yenilikler](docs/releases/1.6.0.md)** · [Code](#code-editor) · [Large files](#large-file-editor-for-windows) · [File transfers](#ftp-ftps-and-sftp-editor-for-windows) · [SSH](#ssh-terminal--ssh-terminali) · [Markdown](#markdown-logs-and-everyday-text) · [Build](#build-from-source)
 
-## New in 1.5.1 · Yenilikler
+## New in 1.6.0 · Yenilikler
+
+- **Two panels at once.** Drag **Folders** to one edge and **FTP/SFTP** to the other. Resize using the wider dividers. Double-click a divider to reset it. The layout survives a restart.
+- **Two-way file transfers.** Drop a file or folder on the other panel to copy it. Create and organize files on the server, or save an untitled document directly to an FTP/SFTP account.
+- **Find a file by name.** Press **Ctrl+Shift+F** and type a name or extension. The folder path appears under each result. Use **Ctrl+Alt+F3** to search inside files.
+- **CMD.** Start a local shell in the selected folder. Select output and press **Ctrl+C** to copy.
+
+**Türkçe** · **Klasörler** ve **FTP/SFTP** sekmelerini karşılıklı açın. Dosyaları ve klasörleri sürükleyerek iki yönde kopyalayın. **Ctrl+Shift+F** ile dosyaları adına göre bulun. [Kullanım kılavuzu](docs/editor-kilavuzu.md)
+
+### 1.5.1
 
 - **Windows integration** · Choose Notepad. for PHP, JavaScript, Python and other code files in Windows Default apps, or use **Edit with Notepad.** for a single file.
 - **F5** · Refresh the hovered or focused folder in the local, FTP or SFTP tree. In the editor, F5 still inserts the time and date.
@@ -38,11 +47,11 @@ gh attestation verify .\NotepadDot-1.5.1-portable.zip --repo murathalacoglu-eng/
 
 ### 1.5.0
 
-- **Search and replace across local files.** Press **Ctrl+Shift+F**, enter a name or text, then narrow the scope with a filter such as `*.php, *.js`. Preview the changes and select the files to update. Undo the last batch in the same session. Files with unsaved edits or changes since the preview are skipped.
+- **Advanced search.** Use **Ctrl+Alt+F3** to search folder contents. Version 1.6.0 replaces the earlier batch-replacement sidebar with a file name filter.
 - **Save to the original server.** **Ctrl+S** sends edits directly to the FTP, FTPS or SFTP file you opened, even after switching accounts. If the server copy has changed, Notepad. stops the save. Double-click a tab to reveal its file in the sidebar.
 - **Paste multiple commands into CMD.** Right-click or press **Ctrl+V**. Review and edit the lines before running them. **F1** opens a searchable shortcut browser and quick guide. Audio and video open in your default Windows player.
 
-**Türkçe** · **Ctrl+Shift+F** ile yerel klasörde dosya adı veya içerik arayın, seçtiğiniz dosyalarda değişiklikleri önizleyip topluca uygulayın. **Ctrl+S** açık sunucu dosyasını doğrudan kaydeder. Sekmeye çift tıklayarak dosyayı sol panelde bulun. [Adım adım kılavuz](docs/editor-kilavuzu.md)
+**Türkçe** · **Ctrl+S** açık sunucu dosyasını doğrudan kaydeder. Sekmeye çift tıklayarak dosyayı yan panelde bulun.
 
 ## Code editor
 
@@ -55,7 +64,7 @@ gh attestation verify .\NotepadDot-1.5.1-portable.zip --repo murathalacoglu-eng/
 | Fold code | Click the arrow beside a multi-line `{ }`, `[ ]` or `( )` block, or press **Ctrl+Alt+B**. Choose **Unfold all** in the command palette to expand the whole file. |
 | Make an edit | **Ctrl+Space** opens suggestions. Select with the arrows and accept with **Tab**. Indent selected lines with **Tab** and outdent with **Shift+Tab**. |
 | Review a change | Compare against the saved version. Use a code draft to try a change separately, then review the preview before applying it. |
-| Search a project | **Ctrl+Shift+F** searches and replaces across a folder. **Ctrl+Alt+F3** also searches selections and open tabs. |
+| Search a project | **Ctrl+Shift+F** finds local files by name. **Ctrl+Alt+F3** searches text in folders, selections or open tabs. |
 | Find a tool | **Ctrl+Shift+P** opens the command palette. Try sorting, removing duplicate lines, JSON formatting, XML formatting or case conversion. |
 
 Notepad. has **54 code and configuration profiles** plus plain text and Markdown. Built-in Tree-sitter syntax checks cover PHP, SQL, JavaScript, TypeScript, TSX, Python, HTML, CSS, XML and JSON. Other profiles offer highlighting and word suggestions. Local analysis has limits on files over 1 MiB and very long lines. For type-aware features, configure a trusted local language server. The editor does not install one automatically.
@@ -83,7 +92,7 @@ Working with a big log file? Open it with **Ctrl+O**. At 8 MiB, Notepad. switche
 ## FTP, FTPS and SFTP editor for Windows
 
 1. Choose **FTP/SFTP → New connection**. Enter the host, username and remote folder. For SFTP, enter a password or choose a private key. Check the SHA-256 fingerprint with the server administrator before trusting it. Choose **Save and connect**.
-2. Open the **FTP/SFTP** tab in the left sidebar. Pick a profile from **Accounts** or click its row to connect. Click the active row again to disconnect. Double-click a text file to edit it. Double-click audio or video to download a temporary copy and open it in your default Windows player. Keep the tab open during playback. Double-click a PDF or raster image to preview it in a read-only tab with zoom, fit to window and PDF page navigation. Use **Save local copy** for the original bytes. **Ctrl+P** can search open files and the last directory listing for each account without connecting again.
+2. Open the **FTP/SFTP** tab in the sidebar. Pick a profile from **Accounts** or click its row to connect. Click the active row again to disconnect. Double-click a text file to edit it. Double-click audio or video to download a temporary copy and open it in your default Windows player. Keep the tab open during playback. Double-click a PDF or raster image to preview it in a read-only tab with zoom, fit to window and PDF page navigation. Use **Save local copy** for the original bytes. **Ctrl+P** can search open files and the last directory listing for each account without connecting again.
 3. For older FTP and FTPS servers, set **File name encoding** independently of file contents. Check the document encoding at the bottom. A **?** marks a guess. **Reopen with encoding** interprets the existing bytes again. **Convert to encoding** changes how the next save writes the text. Unrepresentable characters block the save.
 4. Press **Ctrl+S** to save directly to the original account and path without an extra upload prompt. The app verifies the upload and checks the server copy against the opening hash. If it changed, save a separate copy and compare. To upload new files or folders, drop them onto the account panel. Change the target name in the confirmation dialog if needed.
 
@@ -92,6 +101,10 @@ Working with a big log file? Open it with **Ctrl+O**. At 8 MiB, Notepad. switche
 | SFTP | SSH password or private key. The accepted host key is pinned. |
 | FTPS | Explicit TLS with certificate validation. |
 | FTP | Passive, binary transfer. Passwords and data travel in clear text. Use SFTP or FTPS when available. |
+
+**Two panels.** Drag a tab to the opposite window edge or use its context menu. Drag between **Folders** and **FTP/SFTP** to copy in either direction. Drag within the same server to move, or hold **Ctrl** to copy. Right-click to create a file or directory, cut, copy or paste. **Save to FTP/SFTP** sends an untitled or local document to the chosen account. Switching tabs preserves expanded folders.
+
+**Filter by name.** Expand a matching remote folder to see its contents. Its children remain visible even if their names do not contain the search text. Press **Esc** in the field or click **×** to clear it.
 
 **Explorer and transfers.** Click a folder to expand it in the tree. Double-click to enter it. A thin line under **Refresh** shows that a request is in progress. The search box and file list stay in place while the folder loads. With a file or folder focused, use **F2** to rename it or **Delete** to review a deletion. Read-only accounts disable both commands. Hover over toolbar icons for hints. Click the **Transfers** heading and drag the top edge to resize the panel. Collapse the panel to keep transfers running. Closing it disconnects, cancels the current and queued transfers, and keeps the panel hidden across restarts until you choose **View → Transfers**. Connection failures still open a dialog with retry and connection settings.
 
@@ -124,9 +137,13 @@ parallel = 3
 ## FTP/SFTP ile uzak dosya düzenleme
 
 1. **FTP/SFTP → Yeni bağlantı** menüsünde sunucuyu, kullanıcı adını ve uzak klasörü girin. SFTP için parola veya özel anahtar kullanabilirsiniz. **Kaydet ve bağlan** seçeneğine tıklayın. İlk bağlantıda SSH parmak izini sunucu yöneticinizle doğrulayın.
-2. Soldaki **FTP/SFTP** sekmesini açın. Üstteki **Hesaplar** listesinden seçim yapın veya hesabın satırına tıklayın. Metin dosyasını düzenlemek için çift tıklayın. Ses veya video dosyasına çift tıklayınca dosya geçici klasöre indirilir ve Windows’un varsayılan oynatıcısında açılır. Oynatma sırasında sekmeyi açık tutun. PDF ve resim dosyalarına çift tıklayınca salt okunur bir önizleme sekmesi açılır. Yakınlaştırabilir, pencereye sığdırabilir ve PDF sayfaları arasında geçebilirsiniz. **Yerel kopya kaydet** özgün dosyayı korur. Bağlantıyı kesmek için açık hesaba tekrar tıklayın. **Ctrl+P** açık dosyaları ve hesapların son listelenen klasörlerindeki dosyaları arar.
+2. **FTP/SFTP** sekmesini açın. Üstteki **Hesaplar** listesinden seçim yapın veya hesabın satırına tıklayın. Metin dosyasını düzenlemek için çift tıklayın. Ses veya video dosyasına çift tıklayınca dosya geçici klasöre indirilir ve Windows’un varsayılan oynatıcısında açılır. Oynatma sırasında sekmeyi açık tutun. PDF ve resim dosyalarına çift tıklayınca salt okunur bir önizleme sekmesi açılır. Yakınlaştırabilir, pencereye sığdırabilir ve PDF sayfaları arasında geçebilirsiniz. **Yerel kopya kaydet** özgün dosyayı korur. Bağlantıyı kesmek için açık hesaba tekrar tıklayın. **Ctrl+P** açık dosyaları ve hesapların son listelenen klasörlerindeki dosyaları arar.
 3. **Ctrl+S** ile değişiklikler ikinci bir yükleme onayı olmadan dosyayı açtığınız hesaba ve konuma kaydedilir. Sunucudaki dosya değişmişse kayıt durur. **Sunucuda farklı kaydet** veya **Yerel kopya kaydet** ile çalışmanızı koruyabilirsiniz. Yeni dosya ve klasörleri hesap paneline sürükleyip bırakarak yükleyebilirsiniz.
 4. Normal boyutlu bir dosyanın yüklemesi başarısız olduysa aynı Windows kullanıcısıyla aynı hesap ve dosyayı yeniden açın. Kurtarma kopyası varsa **FTP/SFTP → Gönderilmemiş değişiklikleri kurtar** seçeneği görünür. Değişiklikleri denetleyip yeniden kaydedin.
+
+**İki panel.** Sekmeleri karşı kenarlara taşıyın. **Klasörler** ve **FTP/SFTP** arasında dosya ve klasörleri sürükleyerek kopyalayın. Aynı sunucuda sürükleyerek taşıyın, kopyalamak için **Ctrl** tuşunu basılı tutun. Sağ tıkla dosya veya klasör oluşturabilir, kesebilir, kopyalayabilir ve yapıştırabilirsiniz. **FTP/SFTP’ye kaydet** ile yeni ya da yerel bir belgeyi sunucuya gönderin. Sekme değiştirince açık klasörler korunur.
+
+**Ada göre filtreleme.** Aramayla bulduğunuz uzak klasörü genişlettiğinizde içeriği de görünür. **Esc** veya **×** ile aramayı temizlediğinizde açık klasörler korunur.
 
 **Gezgin ve aktarımlar.** Klasörü ağaçta genişletmek için bir kez, içine girmek için iki kez tıklayın. Klasör yüklenirken **Yenile** simgesinin altında ince bir çizgi görünür. Arama kutusu ve dosya listesi yerinde kalır. Dosya veya klasör seçiliyken **F2** ile adını değiştirebilir, **Delete** ile silme onayını açabilirsiniz. Bu işlemler salt okunur hesaplarda devre dışıdır. Araç simgelerinin açıklamalarını görmek için üzerlerinde bekleyin. **Aktarımlar** başlığına tıklayarak paneli genişletin ve üst kenarından sürükleyerek boyutunu ayarlayın. Paneli daraltırsanız aktarımlar sürer. Paneli kapatırsanız bağlantı kesilir ve bekleyen işler iptal edilir. **Görünüm → Aktarımlar** seçilene kadar uygulamayı yeniden başlattığınızda da kapalı kalır. Bağlantı hatalarında açılan pencereden yeniden deneyebilir veya bağlantı ayarlarını düzenleyebilirsiniz.
 
@@ -226,14 +243,14 @@ Dosyanın tamamında arama yapın, ardından değiştirmek istediğiniz bölümd
 | Find a file | Press **Ctrl+P** to compare matching names and paths. Right-click a tab or recent file to reveal it in Explorer. |
 | Organize work | Click the vertical **Folders**, **Recent files** and **Drafts** tabs. Pin a panel, hide it in View or reopen one of the last 50 files. |
 | Keep a draft | Double-click an untitled tab’s name. Named drafts live under `%TEMP%\NotepadDot\Drafts`. Use **Save as** for permanent copies. |
-| Work in a terminal | **Ctrl+"** toggles CMD in the document folder. An existing Clink autorun configuration is honored. Paste with **Ctrl+V** or right-click. Review and edit multiple lines before choosing **Run**. Hiding the panel keeps the session running. |
+| Work in a terminal | **Ctrl+"** opens CMD in the selected local folder or the active document’s directory. Select output and press **Ctrl+C** to copy it. An existing Clink autorun configuration is honored. Paste with **Ctrl+V** or right-click. Review and edit multiple lines before choosing **Run**. Hiding the panel keeps the session running. |
 | Edit Windows files | Register text formats during setup, then confirm defaults in Windows Settings. Right-click BAT, CMD or REG files and choose **Edit with Notepad.** |
 | Customize the editor | Remap shortcuts, switch themes, toggle word wrap with **Alt+Z** or enter focus mode with **F11**. |
 
 ## Türkçe
 
-- **Klasörde ara ve değiştir** · **Ctrl+Shift+F** ile dosya adlarını veya metinleri arayın. Dosya maskesiyle kapsamı daraltın, değişiklikleri önizleyin ve seçtiğiniz dosyalara uygulayın. Aynı oturumdaki son toplu işlemi geri alabilirsiniz.
-- **Komut satırı** · CMD’ye sağ tıkla veya **Ctrl+V** ile çok satırlı komut yapıştırın. Satırları önizlemede düzenleyip **Çalıştır** ile gönderin.
+- **Klasörde dosya bul** · **Ctrl+Shift+F** ile dosya adının bir bölümünü yazın. Aynı adlı sonuçları altlarında görünen klasör yolundan ayırt edin. İçerik araması için **Ctrl+Alt+F3** kullanın.
+- **Komut satırı** · Yeni CMD oturumu seçili yerel klasörde veya etkin belgenin dizininde başlar. Metin seçip **Ctrl+C** ile kopyalayın. **Ctrl+V** ile yapıştırdığınız çok satırlı komutları çalıştırmadan önce gözden geçirin.
 - **Ses ve video** · MP3 veya MP4 dosyasına yerel klasörde tek, uzak klasörde çift tıklayın. Windows’un varsayılan oynatıcısı açılır. Uzaktaki dosya önce geçici olarak indirilir.
 
 **Notepad.**, Windows 10 ve 11 x64 için ücretsiz ve açık kaynaklı bir kod, metin, Markdown ve büyük dosya düzenleyicisidir. Windows 7 ve Windows Server 2008 R2 desteklenmiyor. [Kurulum dosyasını veya taşınabilir ZIP paketini indirin](https://github.com/murathalacoglu-eng/notepad-dot/releases/latest). ZIP kullanıyorsanız klasöre çıkarıp `NotepadDot.exe` dosyasını açın.
@@ -276,7 +293,7 @@ Choose Light, Dark, Paper or Neon, or follow Windows. Use **Settings → Keyboar
 | Ctrl+Space | Suggestions | F12 | Go to definition |
 | F8, Shift+F8 | Next or previous problem | Ctrl+Alt+F3 | Advanced search |
 | Ctrl+O | Open | Ctrl+H | Replace |
-| Ctrl+Shift+F | Search and replace in a folder | Shift+Insert | Paste into CMD |
+| Ctrl+Shift+F | Find local files by name | Shift+Insert | Paste into CMD |
 | Alt+Z | Toggle word wrap | Ctrl+" | Toggle CMD |
 | Ctrl+P | Quick open | F3, Shift+F3 | Find next, previous |
 | Ctrl+S | Save | Ctrl+G | Go to line |
