@@ -198,8 +198,7 @@ impl RustdownApp {
             if self.remote.active.as_ref() != Some(&key) {
                 self.remote.open_panel(key);
             }
-            self.show_explorer = true;
-            self.explorer.expand_panel();
+            self.show_remote_sidebar();
             self.remote.ssh.large = false;
         }
         if cmd {

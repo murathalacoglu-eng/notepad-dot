@@ -488,6 +488,8 @@ impl ExplorerTree {
     }
 
     pub(crate) fn toggle_expanded(&mut self, dir: &Path) {
+        self.selected = Some(dir.to_path_buf());
+        self.scroll_target = None;
         if !self.expanded.remove(dir) {
             self.expanded.insert(dir.to_path_buf());
         }

@@ -7,12 +7,13 @@ use std::path::Path;
 use eframe::egui::{
     self, Align, Color32, FontId, Layout, Painter, Pos2, Rect, RichText, Sense, Shape, Stroke,
     StrokeKind, Vec2,
+    panel::Side,
     text::{LayoutJob, TextFormat, TextWrapping},
     vec2,
 };
 
 use crate::{
-    explorer::{ExplorerCommand, ExplorerState, FileAction, SidebarPage},
+    explorer::{ExplorerCommand, ExplorerState, FileAction, SidebarEvent, SidebarPage, SidebarTab},
     explorer_fs::{display_path, folder_display_name},
     explorer_tree::{ExplorerTree, Row, RowKind, scroll_offset_to_show},
     menu::{self, Mark},
@@ -142,6 +143,101 @@ pub(crate) fn panel_contents(
     );
 }
 
+pub(crate) fn fold_name(s: &str) -> String {
+    s.chars()
+        .flat_map(|c| if c == 'İ' { 'i' } else { c }.to_lowercase())
+        .collect()
+}
+
+pub(crate) fn name_filter(
+    ui: &mut egui::Ui,
+    field: egui::Id,
+    text: &mut String,
+    hidden: Option<&mut bool>,
+) -> egui::Response {
+    // egui releases keyboard focus at the beginning of an Escape frame.
+    let escape = !text.is_empty()
+        && ui.memory(|m| m.has_focus(field) || m.had_focus_last_frame(field))
+        && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 3.;
+        ui.add_space(4.);
+        let reserve = if hidden.is_some() { 76. } else { 40. };
+        let mut edit = ui.add(
+            egui::TextEdit::singleline(text)
+                .id(field)
+                .hint_text(tr!("Search", "Ara"))
+                .desired_width((ui.available_width() - reserve).max(40.)),
+        );
+        let clear = ui
+            .add_enabled_ui(!text.is_empty(), |ui| {
+                icon_button(ui, Icon::Close, tr!("Clear", "Temizle")).clicked()
+            })
+            .inner;
+        if let Some(hidden) = hidden {
+            ui.checkbox(hidden, ".*")
+                .on_hover_text(tr!("Show hidden files", "Gizli dosyaları göster"));
+        }
+        if clear || escape {
+            text.clear();
+            edit.request_focus();
+            edit.mark_changed();
+        }
+        edit
+    })
+    .inner
+}
+
+pub(crate) fn name_results(
+    ui: &mut egui::Ui,
+    root: &Path,
+    rows: &[Row],
+    out: &mut Vec<ExplorerCommand>,
+) {
+    let font = tree_font(ui);
+    let small = egui::TextStyle::Small.resolve(ui.style());
+    let hint_h = small.size + 6.;
+    ui.spacing_mut().item_spacing.y = 0.;
+    egui::ScrollArea::vertical()
+        .id_salt("name_results")
+        .auto_shrink([false, false])
+        .show_rows(ui, row_height(&font) + hint_h, rows.len(), |ui, range| {
+            for row in rows.get(range).unwrap_or_default() {
+                tree_row(ui, row, false, true, &font, out, None);
+                let dir = row.path.parent().unwrap_or(root);
+                let relative = dir.strip_prefix(root).unwrap_or(dir);
+                let label = if relative.as_os_str().is_empty() {
+                    folder_display_name(root)
+                } else {
+                    display_path(relative)
+                };
+                let (rect, response) = ui.allocate_exact_size(
+                    vec2(ui.available_width(), hint_h),
+                    Sense::click_and_drag(),
+                );
+                if file_clicked(&response, &row.path) {
+                    out.push(ExplorerCommand::OpenFile(row.path.clone()));
+                }
+                if response.drag_started() {
+                    response.dnd_set_drag_payload(row.path.clone());
+                }
+                download_target(ui, rect, dir, out);
+                menu::context_menu(&response, |ui| file_menu(ui, &row.path, out));
+                ui.painter()
+                    .with_clip_rect(rect.intersect(ui.clip_rect()))
+                    .text(
+                        rect.left_center()
+                            + vec2(ROW_INSET + ROW_LEAD + CHEVRON_WIDTH + ICON_WIDTH, 0.),
+                        egui::Align2::LEFT_CENTER,
+                        label,
+                        small.clone(),
+                        ui.visuals().weak_text_color(),
+                    );
+                response.on_hover_text(display_path(&row.path));
+            }
+        });
+}
+
 fn no_folder(ui: &mut egui::Ui, font: &FontId, out: &mut Vec<ExplorerCommand>) {
     ui.add_space(16.0);
     ui.vertical_centered(|ui| {
@@ -209,6 +305,7 @@ fn header(
                 .truncate()
                 .sense(Sense::click());
                 let response = ui.add(name).on_hover_text(display_path(root));
+                download_target(ui, response.rect, root, out);
                 folder_widget(&response, RefreshTarget::Local(root.to_path_buf()));
                 menu::context_menu(&response, |ui| {
                     folder_menu(ui, root, None, true, show_all, out);
@@ -229,6 +326,7 @@ fn header(
                         .sense(Sense::click()),
                 )
                 .on_hover_text(path);
+            download_target(ui, response.rect, root, out);
             folder_widget(&response, RefreshTarget::Local(root.to_path_buf()));
             menu::context_menu(&response, |ui| {
                 folder_menu(ui, root, None, true, show_all, out);
@@ -271,6 +369,31 @@ fn root_missing(
         });
 }
 
+fn download_target(ui: &egui::Ui, rect: Rect, dir: &Path, out: &mut Vec<ExplorerCommand>) {
+    let Some(item) = egui::DragAndDrop::payload::<crate::remote::RemoteItem>(ui.ctx()) else {
+        return;
+    };
+    let target = rect.intersect(ui.clip_rect());
+    if !ui
+        .ctx()
+        .pointer_interact_pos()
+        .is_some_and(|pos| target.contains(pos))
+    {
+        return;
+    }
+    ui.ctx().set_cursor_icon(egui::CursorIcon::Copy);
+    ui.painter().rect_stroke(
+        target.shrink(1.),
+        3.,
+        ui.visuals().selection.stroke,
+        StrokeKind::Inside,
+    );
+    if ui.input(|input| input.pointer.primary_released()) {
+        egui::DragAndDrop::clear_payload(ui.ctx());
+        out.push(ExplorerCommand::Download(item, dir.to_path_buf()));
+    }
+}
+
 fn tree_rows(
     ui: &mut egui::Ui,
     tree: &mut ExplorerTree,
@@ -310,6 +433,11 @@ fn tree_rows(
             tree_row(ui, row, is_selected, show_all, font, out, icon);
         }
     });
+    let mut blank = output.inner_rect;
+    blank.min.y += (rows.len() as f32).mul_add(row_h, -output.state.offset.y);
+    if blank.is_positive() {
+        download_target(ui, blank, tree.root(), out);
+    }
     tree.viewport = (output.state.offset.y, output.inner_rect.height());
 }
 
@@ -335,6 +463,7 @@ fn tree_row(
 
     match &row.kind {
         RowKind::Folder { expanded } => {
+            download_target(ui, response.rect, &row.path, out);
             folder_widget(&response, RefreshTarget::Local(row.path.clone()));
             if response.clicked() {
                 out.push(ExplorerCommand::ToggleExpanded(row.path.clone()));
@@ -344,6 +473,9 @@ fn tree_row(
             });
         }
         RowKind::File { .. } => {
+            if let Some(parent) = row.path.parent() {
+                download_target(ui, response.rect, parent, out);
+            }
             if file_clicked(&response, &row.path) {
                 out.push(ExplorerCommand::OpenFile(row.path.clone()));
             }
@@ -700,29 +832,28 @@ fn paint_file(painter: &Painter, c: Pos2, markdown: bool, color: Color32) {
     }
 }
 
-/// Compact, clockwise labels keep the left strip one icon wide.
+/// Compact, clockwise labels keep the strips one icon wide.
 pub(crate) fn sidebar_tabs(
     ui: &mut egui::Ui,
-    active: Option<SidebarPage>,
-    tabs: impl Iterator<Item = SidebarPage>,
+    side: Side,
+    active: [Option<SidebarTab>; 2],
+    tabs: impl Iterator<Item = SidebarTab>,
     count: usize,
     remote: &mut crate::remote::Remote,
-    has_remote: bool,
-) -> Option<SidebarPage> {
-    let mut clicked = None;
+) -> Option<SidebarEvent> {
+    let mut event = None;
+    let mut rows = [Rect::NOTHING; SidebarPage::ALL.len() + 1];
+    let mut source = None;
     let mut font = tree_font(ui);
     font.size = font.size.clamp(12., 14.);
     let height = (ui.available_height() / (count as f32) - 5.).clamp(76., 166.);
     ui.spacing_mut().item_spacing.y = 5.;
-    for (page, title) in tabs
-        .map(|p| (Some(p), p.title()))
-        .chain(has_remote.then_some((None, "FTP/SFTP")))
-    {
-        let selected = if page.is_none() {
-            remote.panel_open() && active.is_some()
-        } else {
-            !remote.panel_open() && active == page
+    for (index, tab) in tabs.enumerate() {
+        let (page, title) = match tab {
+            SidebarTab::Page(p) => (Some(p), p.title()),
+            SidebarTab::Ftp => (None, "FTP/SFTP"),
         };
+        let selected = active.contains(&Some(tab));
         let color = if selected {
             ui.visuals().strong_text_color()
         } else {
@@ -731,11 +862,23 @@ pub(crate) fn sidebar_tabs(
         let mut job = LayoutJob::simple_singleline(title.to_owned(), font.clone(), color);
         job.wrap = TextWrapping::truncate_at_width((height - 42.0).max(1.0));
         let text = ui.painter().layout_job(job);
-        let size = vec2(
+        let tab_size = vec2(
             ui.available_width(),
             (text.size().x + 42.0).clamp(76., height),
         );
-        let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+        let (_, rect) = ui.allocate_space(tab_size);
+        rows[index] = rect;
+        let response = ui.interact(
+            rect,
+            egui::Id::new(("sidebar_tab", tab.key())),
+            Sense::click_and_drag(),
+        );
+        if response.drag_started_by(egui::PointerButton::Primary) {
+            response.dnd_set_drag_payload(tab);
+        }
+        if egui::DragAndDrop::payload::<SidebarTab>(ui.ctx()).as_deref() == Some(&tab) {
+            source = Some(index);
+        }
         response.widget_info(|| {
             egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, title)
         });
@@ -752,10 +895,17 @@ pub(crate) fn sidebar_tabs(
             visuals.widgets.inactive.weak_bg_fill.gamma_multiply(0.48)
         };
         painter.rect_filled(surface, 8., fill);
+        if source == Some(index) {
+            painter.rect_stroke(surface, 8., Stroke::new(1.5, accent), StrokeKind::Inside);
+        }
         if selected {
             painter.rect_filled(
                 Rect::from_center_size(
-                    rect.left_center() + vec2(2., 0.),
+                    if side == Side::Left {
+                        rect.left_center() + vec2(2., 0.)
+                    } else {
+                        rect.right_center() - vec2(2., 0.)
+                    },
                     vec2(3., rect.height().min(40.)),
                 ),
                 2.,
@@ -807,17 +957,28 @@ pub(crate) fn sidebar_tabs(
             );
         }
         if response.clicked() {
-            clicked = page;
-            remote.picked = page.is_none();
+            event = Some(SidebarEvent::Select(tab));
         }
-        if page.is_none() {
+        menu::context_menu(&response, |ui| {
+            menu::hide_lead_column(ui);
+            let (label, target) = match side {
+                Side::Left => (tr!("Move to right", "Sağa taşı"), Side::Right),
+                Side::Right => (tr!("Move to left", "Sola taşı"), Side::Left),
+            };
+            if menu::plain_row(ui, label, Mark::None) {
+                event = Some(SidebarEvent::Move(tab, target, usize::MAX));
+            }
+        });
+        if page.is_none() && egui::DragAndDrop::has_payload_of_type::<std::path::PathBuf>(ui.ctx())
+        {
             if let Some(path) = response.dnd_release_payload::<std::path::PathBuf>()
                 && let Some(id) = remote.active.clone()
             {
                 remote.drop_local(&id, &path);
             }
         } else if page == Some(SidebarPage::Folders)
-            && let Some(item) = response.dnd_release_payload::<(String, String)>()
+            && egui::DragAndDrop::has_payload_of_type::<crate::remote::RemoteItem>(ui.ctx())
+            && let Some(item) = response.dnd_release_payload::<crate::remote::RemoteItem>()
         {
             remote.drop_remote(&item);
         }
@@ -826,12 +987,38 @@ pub(crate) fn sidebar_tabs(
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .on_hover_text(tip);
     }
-    clicked
+    if let Some(tab) = egui::DragAndDrop::payload::<SidebarTab>(ui.ctx())
+        && let Some(pos) = ui.ctx().pointer_interact_pos()
+        && ui.clip_rect().contains(pos)
+        && rows[0].x_range().contains(pos.x)
+    {
+        let rows = &rows[..count];
+        let boundary = rows.partition_point(|rect| rect.center().y < pos.y);
+        let to = boundary - usize::from(source.is_some_and(|i| i < boundary));
+        let y = rows
+            .get(boundary)
+            .map_or_else(|| rows[count - 1].bottom() + 2., |r| r.top() - 2.);
+        let clip = ui.clip_rect();
+        let line = y.max(clip.top() + 2.).min(clip.bottom() - 2.);
+        ui.painter().hline(
+            rows[0].x_range().shrink(3.),
+            line,
+            Stroke::new(3., crate::ui_style::accent_fill(ui.visuals())),
+        );
+        if pos.y < clip.top() + 16. || pos.y > clip.bottom() - 16. {
+            ui.scroll_with_delta(vec2(0., if pos.y < clip.center().y { 12. } else { -12. }));
+        }
+        if ui.input(|i| i.pointer.primary_released()) {
+            event = Some(SidebarEvent::Move(*tab, side, to));
+        }
+    }
+    event
 }
 
 pub(crate) fn file_list_panel(
     ui: &mut egui::Ui,
     state: &mut ExplorerState,
+    page: SidebarPage,
     files: &[std::path::PathBuf],
     active: Option<&Path>,
     out: &mut Vec<ExplorerCommand>,
@@ -844,11 +1031,11 @@ pub(crate) fn file_list_panel(
             pin_button(ui, state.pinned, out);
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 ui.add_space(ROW_INSET + ROW_LEAD);
-                ui.add(egui::Label::new(RichText::new(state.page.title()).strong()).truncate());
+                ui.add(egui::Label::new(RichText::new(page.title()).strong()).truncate());
             });
         },
     );
-    let drafts = state.page == SidebarPage::Drafts;
+    let drafts = page == SidebarPage::Drafts;
     let files = if drafts {
         state.drafts.files.as_slice()
     } else {
@@ -1110,16 +1297,22 @@ pub(crate) fn row_focused(ctx: &egui::Context) -> bool {
     let last = ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::new("file_row_focus")));
     last.is_some_and(|id| ctx.memory(|m| m.has_focus(id)))
 }
-pub(crate) fn file_key(response: &egui::Response) -> Option<FileAction> {
+pub(crate) fn track_row_focus(response: &egui::Response) -> bool {
     let ctx = &response.ctx;
     if !response.has_focus()
         || egui::Popup::is_any_open(ctx)
         || ctx.memory(|m| m.top_modal_layer().is_some())
     {
-        return None;
+        return false;
     }
     ctx.data_mut(|d| d.insert_temp(egui::Id::new("file_row_focus"), response.id));
-    ctx.input_mut(|i| {
+    true
+}
+pub(crate) fn file_key(response: &egui::Response) -> Option<FileAction> {
+    if !track_row_focus(response) {
+        return None;
+    }
+    response.ctx.input_mut(|i| {
         if !i.modifiers.is_none() {
             return None;
         }

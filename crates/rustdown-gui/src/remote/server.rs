@@ -2,6 +2,7 @@
 mod batch;
 use super::{Account, Protocol, Result, err, safe_name};
 use base64::{Engine as _, engine::general_purpose::STANDARD_NO_PAD};
+pub(super) use batch::windows_component;
 use sha2::{Digest as _, Sha256};
 use std::{
     io::{Read, Write},

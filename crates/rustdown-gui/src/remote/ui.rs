@@ -1,9 +1,12 @@
 use super::{
-    Account, Action, Protocol, Remote, RustdownApp, err, join, safe_name, valid_path, vault,
+    Account, Action, NameMode, Protocol, Remote, RustdownApp, err, join, safe_name, valid_path,
+    vault,
 };
 use eframe::egui;
 mod dialog;
 mod files;
+mod save;
+pub(super) use save::SaveTarget;
 #[cfg(windows)]
 pub(crate) mod ssh;
 mod text;
@@ -793,20 +796,19 @@ impl RustdownApp {
                 .is_some_and(|id| self.remote.get(id).is_none_or(|a| !a.visible))
             {
                 self.remote.active = None;
-                self.show_explorer = false;
+                self.hide_remote_sidebar();
             }
         }
         if let Some(id) = open {
             self.remote.active = None;
             self.remote.open_panel(id);
-            self.show_explorer = true;
-            self.explorer.expand_panel();
+            self.show_remote_sidebar();
         }
         if let Some(id) = self.remote.active.clone()
             && ui.button(tr!("Disconnect", "Bağlantıyı kes")).clicked()
         {
             self.remote.disconnect(&id);
-            self.show_explorer = false;
+            self.hide_remote_sidebar();
             ui.close();
         }
         #[cfg(windows)]
@@ -834,20 +836,7 @@ impl RustdownApp {
             }
             ui.close();
         }
-        if let Some(o) = &self.tab().remote
-            && self.tab().text_editor()
-            && ui
-                .button(tr!("Save remote copy", "Sunucuda farklı kaydet"))
-                .clicked()
-        {
-            self.remote.save_as = Some((
-                o.account.clone(),
-                o.path.clone(),
-                self.tab().doc.text.clone(),
-                self.tab().encoding,
-            ));
-            ui.close();
-        }
+        self.server_save_item(ui);
         if self.tab().remote.is_some()
             && ui
                 .button(tr!("Save local copy", "Yerel kopya kaydet"))
@@ -963,64 +952,30 @@ impl RustdownApp {
                 r.filter.clear();
             }
             if !r.manager && r.active.is_some() && !r.queue.is_empty() {
-                self.show_explorer = true;
-                self.explorer.expand_panel();
+                self.show_remote_sidebar();
             }
             return;
         }
-        if let Some((id, mut path, text, enc)) = r.save_as.take() {
-            let mut keep = true;
-            let closed = sheet(
-                ctx,
-                "remote_copy",
-                tr!("Save remote copy", "Sunucuda farklı kaydet"),
-                Mark::File,
-                442.,
-                |ui| {
-                    card(ui, |ui| {
-                        if let Some(account) = r.get(&id) {
-                            identity(ui, account);
-                        }
-                        input(ui, &mut path, false, "/");
-                    });
-                    actions(ui, |ui| {
-                        if primary(
-                            ui,
-                            tr!("Save", "Kaydet"),
-                            valid_path(&path) && !path.ends_with('/'),
-                            false,
-                        ) {
-                            r.enqueue(&id, path.clone(), Action::CopyAs(text.clone(), enc));
-                            keep = false;
-                        }
-                        if cancel(ui) {
-                            keep = false;
-                        }
-                    });
-                },
-            );
-            keep &= !closed;
-            if keep {
-                r.save_as = Some((id, path, text, enc));
-            }
+        if let Some(target) = r.save_as.take() {
+            self.server_save_dialog(ctx, target);
             return;
         }
         if r.failure_notice.is_some() {
             self.failure_dialog(ctx);
             return;
         }
-        if let Some((id, path)) = r.rename.take() {
+        if let Some((id, path, mode)) = r.rename.take() {
             let mut keep = true;
-            let old = path.strip_prefix('=');
-            let title = if old.is_some() {
-                tr!("Rename", "Yeniden adlandır")
-            } else {
-                tr!("Create", "Oluştur")
+            let title = match mode {
+                NameMode::Rename => tr!("Rename", "Yeniden adlandır"),
+                NameMode::Create => tr!("Create", "Oluştur"),
+                NameMode::File => tr!("New file", "Yeni dosya"),
+                NameMode::Folder => tr!("New folder", "Yeni klasör"),
             };
             let mut submit = false;
             let closed = sheet(ctx, "ftp_name", title, Mark::File, 442., |ui| {
                 card(ui, |ui| {
-                    detail(ui, old.unwrap_or(&path));
+                    detail(ui, &path);
                     caption(ui, tr!("Name", "Ad"));
                     submit = crate::explorer_ui::name_input(
                         ui,
@@ -1030,29 +985,34 @@ impl RustdownApp {
                 });
                 actions(ui, |ui| {
                     let valid = safe_name(&r.new_name);
-                    if let Some(previous) = old {
-                        if (primary(ui, title, valid, false) || (submit && valid))
-                            && let Some((parent, _)) = previous.rsplit_once('/')
-                        {
-                            r.enqueue(
-                                &id,
-                                previous.to_string(),
-                                Action::Rename(join(parent, &r.new_name)),
-                            );
-                            keep = false;
-                        }
+                    let label = if mode == NameMode::Create {
+                        tr!("New file", "Yeni dosya")
                     } else {
-                        if primary(ui, tr!("New file", "Yeni dosya"), valid, false) {
-                            r.enqueue(&id, join(&path, &r.new_name), Action::New);
-                            keep = false;
+                        title
+                    };
+                    if primary(ui, label, valid, false) || (submit && valid) {
+                        match mode {
+                            NameMode::Rename => r.enqueue(
+                                &id,
+                                path.clone(),
+                                Action::Rename(join(super::parent_dir(&path), &r.new_name)),
+                            ),
+                            NameMode::Folder => {
+                                r.enqueue(&id, join(&path, &r.new_name), Action::Mkdir);
+                            }
+                            NameMode::File | NameMode::Create => {
+                                r.enqueue(&id, join(&path, &r.new_name), Action::New);
+                            }
                         }
-                        if ui
+                        keep = false;
+                    }
+                    if mode == NameMode::Create
+                        && ui
                             .add_enabled(valid, egui::Button::new(tr!("New folder", "Yeni klasör")))
                             .clicked()
-                        {
-                            r.enqueue(&id, join(&path, &r.new_name), Action::Mkdir);
-                            keep = false;
-                        }
+                    {
+                        r.enqueue(&id, join(&path, &r.new_name), Action::Mkdir);
+                        keep = false;
                     }
                     if cancel(ui) {
                         keep = false;
@@ -1061,7 +1021,7 @@ impl RustdownApp {
             });
             keep &= !closed;
             if keep {
-                r.rename = Some((id, path));
+                r.rename = Some((id, path, mode));
             }
             return;
         }
@@ -1177,19 +1137,20 @@ impl RustdownApp {
             let (title, mark) = match &j.action {
                 Action::Delete(_) => (tr!("Delete", "Sil"), Mark::Remove),
                 Action::Rename(_) => (tr!("Rename", "Yeniden adlandır"), Mark::File),
+                Action::Move(_) | Action::Copy(_) => (j.action.label(), Mark::Transfer),
                 Action::Mkdir => (tr!("New folder", "Yeni klasör"), Mark::File),
                 Action::New => (tr!("New file", "Yeni dosya"), Mark::File),
                 _ => (tr!("Upload", "Yükle"), Mark::Transfer),
             };
-            let blocked = matches!(j.action, Action::Delete(_) | Action::Rename(_))
-                && self.tabs.iter().any(|tab| {
-                    tab.remote
-                        .as_ref()
-                        .is_some_and(|o| j.affected_suffix(o).is_some())
-                        && (matches!(j.action, Action::Delete(_))
-                            || tab.doc.dirty
-                            || r.writing(tab.id))
-                });
+            let blocked = matches!(
+                j.action,
+                Action::Delete(_) | Action::Rename(_) | Action::Move(_)
+            ) && self.tabs.iter().any(|tab| {
+                tab.remote
+                    .as_ref()
+                    .is_some_and(|o| j.affected_suffix(o).is_some())
+                    && (matches!(j.action, Action::Delete(_)) || tab.doc.dirty || r.writing(tab.id))
+            });
             let closed = sheet(ctx, "remote_confirm", title, mark, 480., |ui| {
                 card(ui, |ui| {
                     if let Some(a) = r.get(&j.account) {
@@ -1228,9 +1189,9 @@ impl RustdownApp {
                         ));
                         tr!("Upload", "Yükle")
                     }
-                    Action::Rename(to) => {
+                    Action::Rename(to) | Action::Copy(to) | Action::Move(to) => {
                         ui.label(format!("→ {to}"));
-                        tr!("Rename", "Yeniden adlandır")
+                        j.action.label()
                     }
                     Action::Mkdir => tr!("New folder", "Yeni klasör"),
                     Action::New => tr!("New file", "Yeni dosya"),
@@ -1281,6 +1242,9 @@ impl RustdownApp {
 }
 impl Remote {
     pub(super) fn disconnect(&mut self, id: &str) {
+        if self.parked_account.as_deref() == Some(id) {
+            self.parked_account = None;
+        }
         if self.active.as_deref() == Some(id) {
             self.active = None;
         }

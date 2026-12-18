@@ -26,13 +26,33 @@ Kurulumda metin ve kod dosyaları seçeneğini işaretle. Kurulu veya taşınabi
 
 ## Açık dosyayı klasöründe bul
 
-Kayıtlı dosyanın sekmesine çift tıkla veya sekmeye sağ tıklayıp **Klasörde göster** seçeneğini kullan. Soldaki **Klasörler** paneli açılır, dosyaya kadar genişler ve dosyayı seçer. Dosya açık klasörün dışındaysa panel dosyanın kendi klasörüne geçer. FTP/SFTP dosyaları ilgili sunucuda gösterilir. Adsız sekmenin adına çift tıklayarak taslağa ad verebilirsin.
+Kayıtlı dosyanın sekmesine çift tıkla veya sekmeye sağ tıklayıp **Klasörde göster** seçeneğini kullan. **Klasörler** paneli açılır, dosyaya kadar genişler ve dosyayı seçer. Dosya açık klasörün dışındaysa panel dosyanın kendi klasörüne geçer. FTP/SFTP dosyaları ilgili sunucuda gösterilir. Adsız sekmenin adına çift tıklayarak taslağa ad verebilirsin.
 
 Yerel veya uzak bir klasörün üzerine gel ve **F5** tuşuna bas. Fare başka bir klasörün üzerinde değilse klavye odağındaki klasör yenilenir. Metin düzenlerken **F5** tarih ve saat ekler.
 
+## Yan panelleri yerleştir ve dosya aktar
+
+Sekmeleri sıralamak için yukarı veya aşağı sürükle. Karşı tarafa geçirmek için sekmeyi pencerenin diğer kenarındaki mavi alana bırak veya sağ tıklayıp **Sağa taşı** ya da **Sola taşı** seçeneğini kullan. Örneğin solda **FTP/SFTP**, sağda **Klasörler** açık kalabilir. İğne iki paneli birlikte sabitler.
+
+Panelin editöre bakan kenarını sürükleyerek genişliğini ayarla. Ayırıcıya çift tıklayarak varsayılan genişliğe dönebilirsin. Uygulama sekme sırasını, konumları ve iki kenarın genişliğini saklar.
+
+Bir dosya veya klasörü karşı paneldeki hedef klasöre bırak. Yerelden sunucuya yüklenir, sunucudan yerele indirilir. Kaynak yerinde kalır. Klasör yüklemelerinde `.env`, `.git`, `.ssh` ve özel anahtar dosyaları gibi hassas içerikler atlanır.
+
+## FTP/SFTP’de klasör bul
+
+Arama alanına adın bir bölümünü yaz. Arama, sunucudan daha önce yüklenen açık klasörleri tarar. Alt öğe eşleşirse ona giden klasörler de görünür. Eşleşen klasöre tek tıklarsan arama metni kalır ve o klasörün tüm görünür içeriğini gezebilirsin. Çift tıklarsan klasör yeni başlangıç konumu olur ve filtre temizlenir.
+
+Filtreyi kaldırmak için arama kutusunun yanındaki **×** düğmesine tıkla veya kutudayken **Esc** tuşuna bas. Açtığın klasörler açık kalır. Noktayla başlayan dosya ve klasörler için `.*` kutusunu işaretle.
+
 ## Sunucudaki dosyayı kaydet
 
-FTP, FTPS veya SFTP üzerinden açtığın dosyada **Kaydet** ya da **Ctrl+S** değişiklikleri doğrudan dosyanın açıldığı hesaba ve konuma gönderir. Sol panelde başka hesaba geçmiş olsan da hedef değişmez. Sunucudaki dosya bu sırada değişmişse kayıt durur. **Yerel kopya kaydet** ile düzenlemelerini koruyup iki sürümü karşılaştırabilirsin. Yeni dosya yüklerken onay istenir.
+Klasörler, Son dosyalar veya Taslaklar sekmesine geçip FTP/SFTP’ye döndüğünde seçtiğin hesap, açık klasörler, seçili satır ve filtre korunur. **Bağlantıyı kes** bu görünümü temizler.
+
+Yeni bir belgeyi veya yerel bir metin dosyasını göndermek için **Dosya → FTP/SFTP’ye kaydet…** seçeneğini kullan. Aynı seçenek **FTP/SFTP** menüsünde ve sekmenin sağ tık menüsünde de bulunur. Hesabı seç, önerilen klasörü kontrol et ve dosya adını uzantısıyla yaz. Daha önce listelenen klasörlerden birini seçebilir veya sunucudaki klasörün tam yolunu girebilirsin. Editördeki güncel metin, kaydedilmemiş değişiklikler dahil, belgenin karakter kodlamasıyla gönderilir. Aynı isimde bir dosyanın üzerine yazılmaz.
+
+**Düzenlemeye sunucuda devam et** yeni, adsız belgelerde açıktır. Yükleme başarılı olunca sekme sunucudaki dosyaya bağlanır. Yerel dosyalarda seçenek başlangıçta kapalıdır. Bu durumda sunucuya bir kopya gönderilir ve **Ctrl+S** yerel dosyayı kaydetmeye devam eder.
+
+FTP, FTPS veya SFTP üzerinden açtığın dosyada **Kaydet** ya da **Ctrl+S** değişiklikleri doğrudan dosyanın açıldığı hesaba ve konuma gönderir. Yan panelde başka hesaba geçmiş olsan da hedef değişmez. Sunucudaki dosya bu sırada değişmişse kayıt durur. **Yerel kopya kaydet** ile düzenlemelerini koruyup iki sürümü karşılaştırabilirsin. Yeni dosya yüklerken onay istenir.
 
 ## Kapatılan sekmeyi geri aç
 
@@ -68,7 +88,7 @@ Geçmiş pencere başına 20 sekmeyle sınırlıdır. Kayıtlı dosyalar diskten
 | Ctrl+Shift+V / Ctrl+Alt+V | Girintiyi değiştirmeden yapıştır / pano geçmişini aç |
 | Ctrl+Shift+P / Ctrl+Alt+P | Komut paleti / Markdown paragrafı |
 | Ctrl+Alt+F3 | Gelişmiş arama |
-| Ctrl+Shift+F | Klasörler panelinde ara ve değiştir |
+| Ctrl+Shift+F | Klasörlerde dosya adı ara |
 | F5 | Klasörde yenile, editörde tarih ve saat ekle |
 | Ctrl+H | Açık belgede değiştir |
 
@@ -83,11 +103,21 @@ Geçmiş pencere başına 20 sekmeyle sınırlıdır. Kayıtlı dosyalar diskten
 
 **Düzenle → Metin işlemleri** ile sıralama, tekrarlı veya boş satırları ayıklama, numaralandırma, önek, sonek, hizalama, harf ve değişken adı dönüşümleri yapılır. Ayraç isteyen işlemlerde üstteki alana örneğin `=` gir. JSON ve XML biçimlendirme, URL, Base64 ve HTML dönüşümleri de aynı listede.
 
-Gelişmiş arama belge, seçim, açık sekmeler veya klasörde çalışır. Sonuçta bir satıra tıklayarak konumuna git. Liste ilk 2.000 sonucu gösterir. Bu penceredeki değiştirme etkin belgeyi veya seçimi kapsar. Klasörde toplu değiştirme için Ctrl+Shift+F kullan. Klasör taraması en fazla 20.000 dosyayı inceler. Büyük dosyaları ve bazı gizli ya da derleme klasörlerini atlar.
+Gelişmiş arama belge, seçim, açık sekmeler veya klasörde çalışır. Sonuçta bir satıra tıklayarak konumuna git. Liste ilk 2.000 sonucu gösterir. Bu penceredeki değiştirme etkin belgeyi veya seçimi kapsar. Klasör taraması en fazla 20.000 dosyayı inceler. Büyük dosyaları ve bazı gizli ya da derleme klasörlerini atlar.
 
-## CMD’ye komut yapıştırma
+## Uzak dosyaları ve klasörleri yönetme
 
-**Ctrl+"** ile komut satırını aç. Terminalin içine sağ tıkla veya **Ctrl+V**, **Ctrl+Shift+V** ya da **Shift+Insert** kullan. Tek satır, Enter tuşuna basana kadar komut satırında kalır.
+FTP, FTPS veya SFTP panelinde bir klasöre sağ tıklayıp **Yeni dosya** veya **Yeni klasör** seç. Açık dizinde oluşturmak için dizin yoluna ya da listenin boş alanına sağ tıkla.
+
+Aynı hesap içinde bir dosyayı veya klasörü başka bir klasöre sürükleyerek taşı. Kopyalamak için bırakırken **Ctrl** tuşunu basılı tut. Sağ tık menüsünden veya **Ctrl+X** ve **Ctrl+C** ile de kesebilir ya da kopyalayabilirsin. Hedef klasörde **Yapıştır** veya **Ctrl+V** kullan. İşlemi onaylamadan önce kaynak ve hedef yollarını kontrol et.
+
+Taşıma sunucuda yapılır. Kopyalama sırasında dosyalar geçici olarak bilgisayardan geçer. Klasör kopyasına gizli dosyalar ve boş alt klasörler de dahildir. Aynı adlı hedef varsa işlem durur.
+
+## CMD’de klasör seçimi, kopyalama ve yapıştırma
+
+**Ctrl+"** ile komut satırını aç. Klasörler panelinde bir klasör seçiliyse CMD orada başlar. Aksi durumda açık dosyanın klasörünü kullanır. Gizlediğin bir oturumu yeniden açarsan o oturum kaldığı yerden devam eder.
+
+Metni fareyle seçip **Ctrl+C**, **Ctrl+Shift+C** veya sağ tıkla kopyala. Seçim yokken **Ctrl+C** çalışan komutu keser, sağ tık panodakini yapıştırır. Yapıştırmak için **Ctrl+V**, **Ctrl+Shift+V** ya da **Shift+Insert** de kullanabilirsin. Tek satır, Enter tuşuna basana kadar komut satırında kalır.
 
 Birden fazla satır veya sonu satır sonuyla biten bir komut yapıştırırsan önizleme açılır. Komutları düzenleyebilir, **İptal** veya **Esc** ile vazgeçebilirsin. **Çalıştır** tüm satırları açık CMD oturumuna sırayla iletir. Bir komut hata verirse sonraki komutlar yine çalışabilir.
 
@@ -97,14 +127,13 @@ Klasörler panelinde MP3 veya MP4 gibi bir ses veya video dosyasına tıkla. Win
 
 FTP, FTPS veya SFTP panelinde çift tıkla. Dosya önce geçici klasöre indirilir. Oynatma sırasında Notepad. sekmesini açık tut. **Windows’ta oynat** ile aynı kopyayı tekrar açabilir, **Yerel kopya kaydet** ile kalıcı olarak saklayabilirsin.
 
-## Klasörde ara ve değiştir
+## Klasörde dosya bul
 
-1. **Ctrl+Shift+F** ile Klasörler panelinde aramayı aç. Bir alt klasörü aramak için o klasöre sağ tıkla ve **Klasörde ara** seçeneğini kullan. Editörde seçtiğin kısa, tek satırlık metin arama kutusuna gelir.
-2. **Ad** ile dosya adlarını, **Metin** ile diskteki dosya içeriklerini ara. Örneğin ilk kutuya `eskiAlan`, dosya filtresine `*.php, *.js` yaz. **Aa** büyük/küçük harf ayrımını, **ab** tam kelimeyi, `.*` düzenli ifadeleri açar. Sonuca tıklayarak satıra git.
-3. **Değiştir** sekmesinde yeni metni yaz. Boş bırakırsan eşleşmeler silinir. Düzenli ifadelerde yakalama grupları için `$1` kullanabilirsin. Eski ve yeni metni karşılaştır. İşleme dahil etmeyeceğin dosyaların işaretini kaldır. **Uygula** ile listeyi incele ve **Değiştir** ile diske yazmayı onayla.
-4. **Geri al** ile son toplu işlemi aynı oturumda geri alabilirsin. Sonradan değişmiş dosyalar korunur. **Durdur** devam eden işlemi keser. Tamamlanmış dosyalar için ayrıca geri alma gerekir.
+Klasörler panelindeki **Ara** kutusuna dosya adının bir bölümünü veya uzantısını yaz. **Ctrl+Shift+F** imleci bu kutuya getirir. Tek bir alt klasörde aramak için klasöre sağ tıkla ve **Klasörde ara** seçeneğini kullan.
 
-Tarama bağlantıları, noktayla başlayan dizinleri ve derleme klasörlerini atlar. İçerik araması 8 MiB altındaki metin dosyaları içindir. En fazla 2.000 sonuç gösterilir. Toplu değiştirmede 64 MiB önizleme bütçesi vardır. Sınıra takılan bir dosya kısmen değiştirilmez. Aramayı daraltarak tekrar dene. Kaydedilmemiş açık dosyalar ve önizlemeden sonra değişmiş dosyalar yazma sırasında atlanır.
+Örneğin `index.php` yazdığında her eşleşmenin altında klasör yolu görünür. Dosyayı açmak için adına veya yoluna tıkla. Aramayı temizleyip klasör ağacına dönmek için kutudayken **Esc** tuşuna bas veya **×** düğmesine tıkla.
+
+Arama, dosyaların içeriğini okumadan alt klasörleri tarar. Bağlantılı dizinleri, noktayla başlayan dizinleri ve derleme klasörlerini atlar. En fazla 2.000 eşleşme gösterir. Dosya içeriklerini taramak için **Ctrl+Alt+F3** ile gelişmiş aramayı aç.
 
 ## Büyük dosyalar
 

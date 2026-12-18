@@ -14,6 +14,7 @@ pub(crate) struct Harness {
     /// Reported to the app as the window's maximised state.
     pub(crate) maximized: bool,
     time: f64,
+    sidebars: bool,
 }
 
 impl Harness {
@@ -26,6 +27,14 @@ impl Harness {
             ctx,
             maximized: false,
             time: 0.0,
+            sidebars: false,
+        }
+    }
+
+    pub(crate) fn with_sidebars() -> Self {
+        Self {
+            sidebars: true,
+            ..Self::new()
         }
     }
 
@@ -47,6 +56,9 @@ impl Harness {
             app.handle_close_request(ctx);
             app.show_title_bar(ctx);
             app.show_menu_bar(ctx);
+            if self.sidebars {
+                app.show_explorer_panel(ctx);
+            }
             egui::CentralPanel::default().show(ctx, |_| {});
             crate::title_bar::show_resize_edges(ctx);
             app.flush_window_close(ctx);

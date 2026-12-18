@@ -168,10 +168,9 @@ fn note(command: &C, group: Group) -> &'static str {
     match command {
         C::Find | C::Replace => tr!("Current document", "Geçerli belge"),
         C::QuickOpen => tr!("Find a file by name or path", "Dosya adı veya yoluyla ara"),
-        C::Explorer(crate::explorer::ExplorerCommand::SearchInFolder(_)) => tr!(
-            "Find and replace across files",
-            "Birden fazla dosyada ara ve değiştir"
-        ),
+        C::Explorer(crate::explorer::ExplorerCommand::SearchInFolder(_)) => {
+            tr!("Find files by name", "Dosyaları ada göre bul")
+        }
         C::SelectOccurrences => tr!(
             "Edit every match at once",
             "Tüm eşleşmeleri aynı anda düzenle"

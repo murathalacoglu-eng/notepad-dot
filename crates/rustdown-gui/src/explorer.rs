@@ -12,7 +12,7 @@ use std::{
     time::Instant,
 };
 
-use eframe::egui::{self, Key, KeyboardShortcut, Modifiers};
+use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, panel::Side};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -37,8 +37,6 @@ pub(crate) enum ExplorerCommand {
     /// File → Open folder… (folder picker).
     OpenFolderDialog,
     SearchInFolder(Option<PathBuf>),
-    SearchHit(PathBuf, std::ops::Range<usize>),
-    WriteMatches(bool),
     /// File → Close folder.
     CloseFolder,
     /// View → Explorer.
@@ -55,6 +53,7 @@ pub(crate) enum ExplorerCommand {
     ToggleExpanded(PathBuf),
     /// Open a file in a tab (or focus its tab).
     OpenFile(PathBuf),
+    Download(std::sync::Arc<crate::remote::RemoteItem>, PathBuf),
     FileAction(PathBuf, FileAction),
     /// Create `Adsız.md` (`Adsız 2.md`, …) in a folder and open it.
     NewMarkdownFile(PathBuf),
@@ -101,14 +100,177 @@ impl SidebarPage {
     }
 }
 
+/// FTP owns its own view, but participates in the same ordering as local pages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SidebarTab {
+    Page(SidebarPage),
+    Ftp,
+}
+
+impl SidebarTab {
+    pub(crate) const fn key(self) -> &'static str {
+        match self {
+            Self::Page(SidebarPage::Folders) => "folders",
+            Self::Page(SidebarPage::Recent) => "recent",
+            Self::Page(SidebarPage::Drafts) => "drafts",
+            #[cfg(windows)]
+            Self::Page(SidebarPage::Ssh) => "ssh",
+            Self::Ftp => "ftp",
+        }
+    }
+
+    fn visible(self, hidden: &[SidebarPage], has_remote: bool) -> bool {
+        match self {
+            Self::Page(page) => !hidden.contains(&page),
+            Self::Ftp => has_remote,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "StoredOrder", into = "StoredOrder")]
+pub(crate) struct SidebarOrder {
+    left: Vec<SidebarTab>,
+    right: Vec<SidebarTab>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct StoredOrder {
+    left: Vec<String>,
+    right: Vec<String>,
+}
+
+impl Default for SidebarOrder {
+    fn default() -> Self {
+        Self {
+            left: SidebarPage::ALL
+                .into_iter()
+                .map(SidebarTab::Page)
+                .chain([SidebarTab::Ftp])
+                .collect(),
+            right: Vec::new(),
+        }
+    }
+}
+
+impl From<StoredOrder> for SidebarOrder {
+    fn from(saved: StoredOrder) -> Self {
+        // Read each known tab once. New tabs default to the left.
+        let mut remaining = Self::default().left;
+        let mut take = |keys: Vec<String>| {
+            keys.into_iter()
+                .filter_map(|key| {
+                    let index = remaining.iter().position(|tab| tab.key() == key)?;
+                    Some(remaining.remove(index))
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut left = take(saved.left);
+        let right = take(saved.right);
+        left.extend(remaining);
+        Self { left, right }
+    }
+}
+
+impl From<SidebarOrder> for StoredOrder {
+    fn from(order: SidebarOrder) -> Self {
+        let keys =
+            |tabs: Vec<SidebarTab>| tabs.into_iter().map(|tab| tab.key().to_owned()).collect();
+        Self {
+            left: keys(order.left),
+            right: keys(order.right),
+        }
+    }
+}
+
+impl SidebarOrder {
+    fn side(&self, tab: SidebarTab) -> Side {
+        if self.right.contains(&tab) {
+            Side::Right
+        } else {
+            Side::Left
+        }
+    }
+
+    const fn tabs_mut(&mut self, side: Side) -> &mut Vec<SidebarTab> {
+        match side {
+            Side::Left => &mut self.left,
+            Side::Right => &mut self.right,
+        }
+    }
+
+    fn move_visible(
+        &mut self,
+        tab: SidebarTab,
+        side: Side,
+        to: usize,
+        hidden: &[SidebarPage],
+        has_remote: bool,
+    ) -> bool {
+        let from = self.side(tab);
+        let source = self.tabs_mut(from);
+        let Some(index) = source.iter().position(|t| *t == tab) else {
+            return false;
+        };
+        if !tab.visible(hidden, has_remote) {
+            return false;
+        }
+        if from == side {
+            // Keep hidden tabs in their slots while reordering the visible ones.
+            let mut visible: Vec<_> = source
+                .iter()
+                .copied()
+                .filter(|t| t.visible(hidden, has_remote))
+                .collect();
+            let Some(old) = visible.iter().position(|t| *t == tab) else {
+                return false;
+            };
+            if old == to || to >= visible.len() {
+                return false;
+            }
+            visible.remove(old);
+            visible.insert(to, tab);
+            for (slot, value) in source
+                .iter_mut()
+                .filter(|t| t.visible(hidden, has_remote))
+                .zip(visible)
+            {
+                *slot = value;
+            }
+        } else {
+            source.remove(index);
+            let target = self.tabs_mut(side);
+            let at = target
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| t.visible(hidden, has_remote))
+                .nth(to)
+                .map_or(target.len(), |(i, _)| i);
+            target.insert(at, tab);
+        }
+        true
+    }
+}
+
+pub(crate) enum SidebarEvent {
+    Select(SidebarTab),
+    Move(SidebarTab, Side, usize),
+}
+
 /// Explorer settings persisted in `settings.toml` (`[explorer]` table).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+#[allow(clippy::struct_excessive_bools)] // Independent settings in the existing TOML table.
 pub struct ExplorerPreferences {
     /// The panel is shown (View → Explorer).
     pub visible: bool,
     pub(crate) page: SidebarPage,
     pub(crate) hidden_tabs: Vec<SidebarPage>,
+    pub(crate) tab_order: SidebarOrder,
+    pub(crate) other_page: Option<SidebarPage>,
+    pub(crate) ftp_visible: bool,
+    pub(crate) panel_widths: [u16; 2],
     pub pinned: bool,
     /// The open folder; restored at startup if it still exists.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -125,6 +287,10 @@ impl Default for ExplorerPreferences {
             visible: false,
             page: SidebarPage::Folders,
             hidden_tabs: Vec::new(),
+            tab_order: SidebarOrder::default(),
+            other_page: None,
+            ftp_visible: false,
+            panel_widths: [PANEL_DEFAULT_WIDTH as u16; 2],
             pinned: false,
             root: None,
             show_all_files: true,
@@ -145,6 +311,9 @@ pub(crate) struct ExplorerState {
     pub(crate) pinned: bool,
     pub(crate) page: SidebarPage,
     pub(crate) hidden_tabs: Vec<SidebarPage>,
+    tab_order: SidebarOrder,
+    other_page: Option<SidebarPage>,
+    panel_widths: [u16; 2],
     pub(crate) search: crate::folder_search::Search,
     pub(crate) drafts: DraftList,
     collapsed: bool,
@@ -229,6 +398,7 @@ fn list_drafts(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
 impl ExplorerState {
     pub(crate) fn initial() -> Self {
         Self {
+            panel_widths: [PANEL_DEFAULT_WIDTH as u16; 2],
             show_all_files: true,
             ..Self::default()
         }
@@ -257,16 +427,6 @@ impl RustdownApp {
     pub(crate) fn execute_explorer(&mut self, cmd: ExplorerCommand, ctx: &egui::Context) {
         match cmd {
             ExplorerCommand::SearchInFolder(scope) => self.begin_folder_search(ctx, scope),
-            ExplorerCommand::WriteMatches(undo) => self.write_folder_matches(ctx, undo),
-            ExplorerCommand::SearchHit(path, span) => {
-                self.open_from_explorer(path.clone());
-                if self.tab().has_path(&crate::tab::canonical_path(&path))
-                    && self.tab().text_editor()
-                    && self.tab().doc.text.get(span.clone()).is_some()
-                {
-                    self.select_span(ctx, span, false);
-                }
-            }
             ExplorerCommand::OpenFolderDialog => {
                 let mut dialog = rfd::FileDialog::new();
                 if let Some(start) = self.folder_dialog_start() {
@@ -287,8 +447,8 @@ impl RustdownApp {
                     self.select_sidebar_page(page);
                 } else {
                     self.explorer.hidden_tabs.push(page);
-                    if !self.remote.panel_open() && self.explorer.page == page {
-                        self.show_explorer = false;
+                    if self.page_open(page) {
+                        self.hide_sidebar_tab(SidebarTab::Page(page));
                     }
                     self.save_preferences();
                 }
@@ -297,14 +457,8 @@ impl RustdownApp {
                 self.explorer
                     .hidden_tabs
                     .retain(|&p| p != SidebarPage::Folders);
-                self.show_explorer = self.remote.leave_panel()
-                    || !self.show_explorer
-                    || self.explorer.collapsed
-                    || self.explorer.page != SidebarPage::Folders;
-                self.explorer.page = SidebarPage::Folders;
-                self.explorer.expand_panel();
                 self.explorer.synced = None;
-                self.save_preferences();
+                self.select_sidebar_page(SidebarPage::Folders);
             }
             ExplorerCommand::ClearRecent => self.execute(AppCommand::ClearRecentFiles, ctx),
             ExplorerCommand::TogglePin => {
@@ -317,6 +471,7 @@ impl RustdownApp {
                 self.save_preferences();
             }
             ExplorerCommand::Refresh => {
+                self.explorer.search.refresh();
                 if let Some(tree) = self.explorer.tree.as_mut() {
                     tree.refresh_all();
                 }
@@ -332,6 +487,7 @@ impl RustdownApp {
                 }
             }
             ExplorerCommand::OpenFile(path) => self.open_from_explorer(path),
+            ExplorerCommand::Download(item, dir) => self.remote.download_into(&item, &dir),
             ExplorerCommand::FileAction(path, action) => {
                 let name = path
                     .file_name()
@@ -359,6 +515,7 @@ impl RustdownApp {
                 }
             }
             ExplorerCommand::RefreshFolder(dir) => {
+                self.explorer.search.refresh();
                 if let Some(tree) = self.explorer.tree.as_mut() {
                     tree.refresh_dir(&dir);
                 }
@@ -394,14 +551,8 @@ impl RustdownApp {
     }
 
     fn show_folder_tree(&mut self) {
-        self.remote.leave_panel();
-        self.explorer.page = SidebarPage::Folders;
-        self.explorer
-            .hidden_tabs
-            .retain(|&p| p != SidebarPage::Folders);
+        self.show_sidebar_page(SidebarPage::Folders);
         self.explorer.search.reset();
-        self.explorer.expand_panel();
-        self.show_explorer = true;
     }
 
     fn reveal_tab(&mut self, id: TabId) {
@@ -420,8 +571,7 @@ impl RustdownApp {
                 ));
                 return;
             }
-            self.show_explorer = true;
-            self.explorer.expand_panel();
+            self.show_remote_sidebar();
         } else {
             let Some(file) = self.tabs[index].doc.path.as_deref().map(normalize_root) else {
                 return;
@@ -469,6 +619,10 @@ impl RustdownApp {
     /// command line wins over the saved root and shows the panel; the saved
     /// root is reopened only if it still exists.
     pub(crate) fn restore_explorer(&mut self, prefs: &ExplorerPreferences, folder: Option<&Path>) {
+        self.explorer.tab_order.clone_from(&prefs.tab_order);
+        self.explorer.panel_widths = prefs
+            .panel_widths
+            .map(|w| w.clamp(PANEL_MIN_WIDTH as u16, PANEL_MAX_WIDTH as u16));
         self.explorer.pinned = prefs.pinned;
         self.explorer.show_all_files = prefs.show_all_files;
         self.show_explorer = prefs.visible;
@@ -482,7 +636,13 @@ impl RustdownApp {
         if folder.is_none() {
             self.explorer.page = prefs.page;
             self.explorer.hidden_tabs.clone_from(&prefs.hidden_tabs);
-            self.show_explorer &= !prefs.hidden_tabs.contains(&prefs.page);
+            self.explorer.other_page = prefs.other_page.filter(|p| !prefs.hidden_tabs.contains(p));
+            if prefs.visible && prefs.ftp_visible {
+                self.remote.resume_panel();
+            } else {
+                self.remote.leave_panel();
+                self.show_explorer &= !prefs.hidden_tabs.contains(&prefs.page);
+            }
         }
     }
 
@@ -492,6 +652,10 @@ impl RustdownApp {
             visible: self.show_explorer,
             page: self.explorer.page,
             hidden_tabs: self.explorer.hidden_tabs.clone(),
+            tab_order: self.explorer.tab_order.clone(),
+            other_page: self.explorer.other_page,
+            ftp_visible: self.show_explorer && self.remote.panel_open(),
+            panel_widths: self.explorer.panel_widths,
             pinned: self.explorer.pinned,
             root: self
                 .explorer
@@ -545,6 +709,8 @@ impl RustdownApp {
             self.tab_mut().error = Some(message);
             return;
         }
+        // Clicking the already active file also replaces a folder selection.
+        self.explorer.synced = None;
         self.open_path(path);
     }
 
@@ -630,9 +796,7 @@ impl RustdownApp {
         self.menu_toggle(
             ui,
             tr!("Explorer", "Dosya gezgini"),
-            !self.remote.panel_open()
-                && self.show_explorer
-                && self.explorer.page == SidebarPage::Folders,
+            self.page_open(SidebarPage::Folders),
             AppCommand::Explorer(ExplorerCommand::TogglePanel),
         );
         self.menu_toggle(
@@ -645,7 +809,7 @@ impl RustdownApp {
             AppCommand::Explorer(ExplorerCommand::ToggleShowAllFiles),
         );
         self.transfers_menu_item(ui);
-        crate::menu::submenu(ui, tr!("Sidebar tabs", "Sol panel sekmeleri"), |ui| {
+        crate::menu::submenu(ui, tr!("Sidebar tabs", "Yan panel sekmeleri"), |ui| {
             for page in SidebarPage::ALL {
                 self.menu_toggle(
                     ui,
@@ -659,24 +823,109 @@ impl RustdownApp {
 
     #[cfg(windows)]
     pub(crate) fn reveal_ssh(&mut self) {
-        self.remote.leave_panel();
-        self.explorer.hidden_tabs.retain(|p| *p != SidebarPage::Ssh);
-        self.explorer.page = SidebarPage::Ssh;
-        self.show_explorer = true;
-        self.explorer.expand_panel();
+        self.show_sidebar_page(SidebarPage::Ssh);
         self.save_preferences();
     }
+
+    fn sidebar_tabs_open(&self) -> [Option<SidebarTab>; 2] {
+        if !self.show_explorer {
+            return [None, None];
+        }
+        let primary = if self.remote.panel_open() {
+            SidebarTab::Ftp
+        } else {
+            SidebarTab::Page(self.explorer.page)
+        };
+        let other =
+            self.explorer.other_page.map(SidebarTab::Page).filter(|t| {
+                self.explorer.tab_order.side(*t) != self.explorer.tab_order.side(primary)
+            });
+        [Some(primary), other]
+    }
+
+    pub(crate) fn page_open(&self, page: SidebarPage) -> bool {
+        self.sidebar_tabs_open()
+            .contains(&Some(SidebarTab::Page(page)))
+    }
+
+    fn display_sidebar_tabs(&mut self, first: Option<SidebarTab>, second: Option<SidebarTab>) {
+        let tabs = [first, second];
+        let ftp = tabs.contains(&Some(SidebarTab::Ftp));
+        if ftp {
+            self.remote.resume_panel();
+        } else {
+            self.remote.leave_panel();
+        }
+        let mut pages = tabs.into_iter().filter_map(|t| match t {
+            Some(SidebarTab::Page(p)) => Some(p),
+            _ => None,
+        });
+        let page = pages.next();
+        if let Some(p) = page {
+            self.explorer.page = p;
+        }
+        self.explorer.other_page = if ftp { page } else { pages.next() };
+        self.show_explorer = ftp || page.is_some();
+        self.explorer.expand_panel();
+    }
+
+    fn show_sidebar_tab(&mut self, tab: SidebarTab) {
+        let side = self.explorer.tab_order.side(tab);
+        let other = self
+            .sidebar_tabs_open()
+            .into_iter()
+            .flatten()
+            .find(|&t| t != tab && self.explorer.tab_order.side(t) != side);
+        self.display_sidebar_tabs(Some(tab), other);
+    }
+
+    pub(crate) fn show_sidebar_page(&mut self, page: SidebarPage) {
+        self.explorer.hidden_tabs.retain(|p| *p != page);
+        self.show_sidebar_tab(SidebarTab::Page(page));
+    }
+
+    // Account dialogs and SSH may already have selected the account.
+    pub(crate) fn show_remote_sidebar(&mut self) {
+        let side = self.explorer.tab_order.side(SidebarTab::Ftp);
+        let other = self
+            .show_explorer
+            .then(|| {
+                self.explorer
+                    .other_page
+                    .into_iter()
+                    .chain([self.explorer.page])
+                    .map(SidebarTab::Page)
+                    .find(|&p| {
+                        self.explorer.tab_order.side(p) != side
+                            && p.visible(&self.explorer.hidden_tabs, true)
+                    })
+            })
+            .flatten();
+        self.display_sidebar_tabs(Some(SidebarTab::Ftp), other);
+    }
+
+    fn hide_sidebar_tab(&mut self, tab: SidebarTab) {
+        let other = self
+            .sidebar_tabs_open()
+            .into_iter()
+            .flatten()
+            .find(|&t| t != tab);
+        self.display_sidebar_tabs(other, None);
+    }
+
+    pub(crate) fn hide_remote_sidebar(&mut self) {
+        self.hide_sidebar_tab(SidebarTab::Ftp);
+    }
+
     fn select_sidebar_page(&mut self, page: SidebarPage) {
-        let was_open = !self.remote.leave_panel()
-            && self.show_explorer
-            && !self.explorer.collapsed
-            && self.explorer.page == page;
-        self.show_explorer = !was_open;
-        self.explorer.page = page;
+        if self.page_open(page) && !self.explorer.collapsed {
+            self.hide_sidebar_tab(SidebarTab::Page(page));
+        } else {
+            self.show_sidebar_page(page);
+        }
         if page == SidebarPage::Drafts {
             self.explorer.drafts.next_scan = None;
         }
-        self.explorer.expand_panel();
         self.save_preferences();
     }
 
@@ -689,8 +938,7 @@ impl RustdownApp {
         };
         match target {
             explorer_ui::RefreshTarget::Local(path) => {
-                if !self.remote.panel_open()
-                    && self.explorer.page == SidebarPage::Folders
+                if self.page_open(SidebarPage::Folders)
                     && let Some(tree) = self.explorer.tree.as_mut()
                     && path.starts_with(tree.root())
                 {
@@ -704,6 +952,168 @@ impl RustdownApp {
             explorer_ui::RefreshTarget::Remote(id, path) => self.remote.refresh_folder(&id, path),
         }
         true
+    }
+
+    fn sidebar_contents(
+        &mut self,
+        ui: &mut egui::Ui,
+        tab: SidebarTab,
+        commands: &mut Vec<ExplorerCommand>,
+    ) {
+        match tab {
+            SidebarTab::Ftp => {
+                ui.horizontal(|ui| {
+                    ui.add_space(3.);
+                    explorer_ui::pin_button(ui, self.explorer.pinned, commands);
+                    self.remote.panel_header(ui);
+                });
+                self.remote.panel(ui);
+            }
+            SidebarTab::Page(SidebarPage::Folders) => {
+                explorer_ui::panel_contents(ui, &mut self.explorer, commands);
+            }
+            #[cfg(windows)]
+            SidebarTab::Page(SidebarPage::Ssh) => {
+                ui.horizontal(|ui| {
+                    ui.add_space(3.);
+                    explorer_ui::pin_button(ui, self.explorer.pinned, commands);
+                    self.remote.ssh_header(ui);
+                });
+                self.remote.ssh_panel(ui);
+            }
+            SidebarTab::Page(page) => explorer_ui::file_list_panel(
+                ui,
+                &mut self.explorer,
+                page,
+                &self.recent_files,
+                self.tabs[self.active].doc.path.as_deref(),
+                commands,
+            ),
+        }
+    }
+
+    fn sidebar_rails(&mut self, ctx: &egui::Context) -> [egui::Rect; 2] {
+        let has_remote = self.remote.has_tab();
+        let opened = self.sidebar_tabs_open();
+        let active = if self.explorer.collapsed {
+            [None, None]
+        } else {
+            opened
+        };
+        let mut event = None;
+        let mut rails = [egui::Rect::NOTHING; 2];
+        let area = ctx.available_rect();
+        let order = &self.explorer.tab_order;
+        for (index, (side, items)) in [(Side::Left, &order.left), (Side::Right, &order.right)]
+            .into_iter()
+            .enumerate()
+        {
+            let tabs = items
+                .iter()
+                .copied()
+                .filter(|t| t.visible(&self.explorer.hidden_tabs, has_remote));
+            let count = tabs.clone().count();
+            if count == 0 {
+                continue;
+            }
+            let rail = egui::SidePanel::new(side, egui::Id::new(("explorer_rail", index)))
+                .resizable(false)
+                .exact_width(38.)
+                .frame(explorer_ui::panel_frame(&ctx.style()))
+                .show(ctx, |ui| {
+                    egui::ScrollArea::vertical()
+                        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                        .show(ui, |ui| {
+                            explorer_ui::sidebar_tabs(
+                                ui,
+                                side,
+                                active,
+                                tabs,
+                                count,
+                                &mut self.remote,
+                            )
+                        })
+                        .inner
+                });
+            rails[index] = rail.response.rect;
+            event = event.or(rail.inner);
+        }
+        // Paint an empty edge as an overlay. Starting a drag must not shift the editor.
+        if let Some(tab) = egui::DragAndDrop::payload::<SidebarTab>(ctx) {
+            ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+            for (i, side) in [Side::Left, Side::Right].into_iter().enumerate() {
+                if rails[i].is_positive() {
+                    continue;
+                }
+                let mut edge = area;
+                if side == Side::Left {
+                    edge.max.x = edge.min.x + 42.;
+                } else {
+                    edge.min.x = edge.max.x - 42.;
+                }
+                let over = ctx.pointer_interact_pos().is_some_and(|p| edge.contains(p));
+                let painter = ctx.layer_painter(egui::LayerId::new(
+                    egui::Order::Foreground,
+                    egui::Id::new("sidebar_drop"),
+                ));
+                let accent = crate::ui_style::accent_fill(&ctx.style().visuals);
+                painter.rect_filled(
+                    edge.shrink(2.),
+                    6.,
+                    accent.gamma_multiply(if over { 0.32 } else { 0.12 }),
+                );
+                painter.rect_stroke(
+                    edge.shrink(2.),
+                    6.,
+                    egui::Stroke::new(1.5, accent),
+                    egui::StrokeKind::Inside,
+                );
+                painter.text(
+                    edge.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "+",
+                    egui::FontId::proportional(24.),
+                    accent,
+                );
+                if over && ctx.input(|input| input.pointer.primary_released()) {
+                    event = Some(SidebarEvent::Move(*tab, side, 0));
+                }
+            }
+        }
+        match event {
+            Some(SidebarEvent::Select(SidebarTab::Ftp)) => {
+                if active.contains(&Some(SidebarTab::Ftp)) {
+                    self.remote.disconnect_all();
+                    self.hide_remote_sidebar();
+                } else {
+                    self.show_sidebar_tab(SidebarTab::Ftp);
+                }
+                self.save_preferences();
+            }
+            Some(SidebarEvent::Select(SidebarTab::Page(page))) => self.select_sidebar_page(page),
+            Some(SidebarEvent::Move(tab, side, to)) => {
+                let crossing = order.side(tab) != side;
+                if self.explorer.tab_order.move_visible(
+                    tab,
+                    side,
+                    to,
+                    &self.explorer.hidden_tabs,
+                    has_remote,
+                ) {
+                    if crossing {
+                        let other = opened
+                            .into_iter()
+                            .flatten()
+                            .find(|&t| t != tab && self.explorer.tab_order.side(t) != side);
+                        self.display_sidebar_tabs(Some(tab), other);
+                    }
+                    self.save_preferences();
+                    ctx.request_repaint();
+                }
+            }
+            None => {}
+        }
+        rails
     }
 
     /// The narrow tab strip remains available when the pane is closed.
@@ -720,108 +1130,61 @@ impl RustdownApp {
         {
             self.explorer.revealed = None;
         }
-        self.explorer.search.poll();
         self.poll_explorer(ctx);
-        let active = (self.show_explorer && !self.explorer.collapsed).then_some(self.explorer.page);
-        let tabs = SidebarPage::ALL
-            .into_iter()
-            .filter(|p| !self.explorer.hidden_tabs.contains(p));
-        let has_remote = self.remote.has_tab();
-        let count = tabs.clone().count() + usize::from(has_remote);
-        if count == 0 {
-            return;
-        }
-        let rail = egui::SidePanel::left("explorer_rail")
-            .resizable(false)
-            .exact_width(38.0)
-            .frame(explorer_ui::panel_frame(&ctx.style()))
-            .show(ctx, |ui| {
-                egui::ScrollArea::vertical()
-                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-                    .show(ui, |ui| {
-                        explorer_ui::sidebar_tabs(
-                            ui,
-                            active,
-                            tabs,
-                            count,
-                            &mut self.remote,
-                            has_remote,
-                        )
-                    })
-                    .inner
-            });
-        if std::mem::take(&mut self.remote.picked) {
-            let close = self.remote.panel_open() && self.show_explorer && !self.explorer.collapsed;
-            self.show_explorer = !close;
-            if close {
-                self.remote.disconnect_all();
-                self.remote.leave_panel();
-            } else {
-                self.remote.accounts_panel = true;
-            }
-            self.explorer.expand_panel();
-        }
-        if let Some(page) = rail.inner {
-            self.select_sidebar_page(page);
-        }
+        let rails = self.sidebar_rails(ctx);
         if !self.show_explorer || self.explorer.collapsed {
             return;
         }
-        if !self.remote.panel_open() && self.explorer.page == SidebarPage::Folders {
+        if self.page_open(SidebarPage::Folders) {
             self.sync_explorer_with_active_tab();
-        } else if self.explorer.page == SidebarPage::Drafts {
+        }
+        if self.page_open(SidebarPage::Drafts) {
             self.explorer.drafts.poll(ctx);
         }
         let mut commands = Vec::new();
-        let panel = egui::SidePanel::left("explorer")
-            .resizable(true)
-            .default_width(PANEL_DEFAULT_WIDTH)
-            .width_range(PANEL_MIN_WIDTH..=PANEL_MAX_WIDTH)
-            .frame(explorer_ui::panel_frame(&ctx.style()))
-            .show(ctx, |ui| {
-                if self.remote.panel_open() {
-                    ui.horizontal(|ui| {
-                        ui.add_space(3.);
-                        explorer_ui::pin_button(ui, self.explorer.pinned, &mut commands);
-                        self.remote.panel_header(ui);
-                    });
-                    self.remote.panel(ui);
-                    return;
-                }
-                match self.explorer.page {
-                    SidebarPage::Folders => {
-                        explorer_ui::panel_contents(ui, &mut self.explorer, &mut commands);
-                    }
-                    #[cfg(windows)]
-                    SidebarPage::Ssh => {
-                        ui.horizontal(|ui| {
-                            ui.add_space(3.);
-                            explorer_ui::pin_button(ui, self.explorer.pinned, &mut commands);
-                            self.remote.ssh_header(ui);
-                        });
-                        self.remote.ssh_panel(ui);
-                    }
-                    SidebarPage::Recent | SidebarPage::Drafts => explorer_ui::file_list_panel(
-                        ui,
-                        &mut self.explorer,
-                        &self.recent_files,
-                        self.tabs[self.active].doc.path.as_deref(),
-                        &mut commands,
-                    ),
-                }
-            });
+        let open = self.sidebar_tabs_open();
+        let available = ctx.available_rect().width();
+        let count = if open[1].is_some() { 2. } else { 1. };
+        let max_width = ((available - 120.) / count).clamp(PANEL_MIN_WIDTH, PANEL_MAX_WIDTH);
+        let mut panels = [egui::Rect::NOTHING; 2];
+        for tab in open.into_iter().flatten() {
+            if !tab.visible(&self.explorer.hidden_tabs, self.remote.has_tab()) {
+                continue;
+            }
+            let side = self.explorer.tab_order.side(tab);
+            let index = usize::from(side == Side::Right);
+            let width =
+                f32::from(self.explorer.panel_widths[index]).clamp(PANEL_MIN_WIDTH, max_width);
+            let panel = egui::SidePanel::new(side, egui::Id::new(("explorer", index)))
+                .resizable(false)
+                .show_separator_line(false)
+                .exact_width(width)
+                .frame(explorer_ui::panel_frame(&ctx.style()))
+                .show(ctx, |ui| {
+                    let (body, changed) =
+                        panel_grip(ui, side, max_width, &mut self.explorer.panel_widths[index]);
+                    // The scroll area and text must never expand into the resize strip.
+                    let mut child =
+                        ui.new_child(egui::UiBuilder::new().id_salt(tab.key()).max_rect(body));
+                    child.set_clip_rect(body.intersect(ui.clip_rect()));
+                    self.sidebar_contents(&mut child, tab, &mut commands);
+                    changed
+                });
+            panels[index] = panel.response.rect;
+            if panel.inner {
+                self.save_preferences();
+            }
+        }
         let (now, interacting) = ctx.input(|i| {
             (
                 i.time,
                 i.pointer.any_down()
                     || !i.raw.hovered_files.is_empty()
                     || i.pointer.hover_pos().is_some_and(|p| {
-                        panel
-                            .response
-                            .rect
-                            .union(rail.response.rect)
-                            .expand(5.0)
-                            .contains(p)
+                        panels
+                            .iter()
+                            .chain(&rails)
+                            .any(|r| r.expand(5.).contains(p))
                     }),
             )
         });
@@ -829,9 +1192,11 @@ impl RustdownApp {
             now,
             interacting
                 || self.explorer.revealed.is_some()
-                || (self.explorer.page == SidebarPage::Folders
-                    && !self.remote.panel_open()
-                    && self.explorer.search.active())
+                || (self.page_open(SidebarPage::Folders)
+                    && (self.explorer.search.active() || crate::folder_search::input_focused(ctx)))
+                || self.remote.active.as_ref().is_some_and(|id| {
+                    ctx.memory(|m| m.has_focus(egui::Id::new(("ftp_search", id))))
+                })
                 || self.remote.dialog_open()
                 || egui::Popup::is_any_open(ctx),
         ) {
@@ -845,6 +1210,50 @@ impl RustdownApp {
             }
         }
     }
+}
+
+// Reserve the entire hit area so neither the scrollbar nor the editor competes for the pointer.
+fn panel_grip(ui: &egui::Ui, side: Side, max_width: f32, width: &mut u16) -> (egui::Rect, bool) {
+    let mut body = ui.max_rect();
+    let mut hit = body;
+    let sign = if side == Side::Left {
+        body.max.x -= 12.;
+        hit.min.x = body.max.x;
+        1.
+    } else {
+        body.min.x += 12.;
+        hit.max.x = body.min.x;
+        -1.
+    };
+    let id = egui::Id::new(("sidebar_grip", side == Side::Right));
+    let grip = ui.interact(hit, id, egui::Sense::click_and_drag());
+    let end = grip.drag_stopped();
+    if grip.double_clicked() {
+        *width = PANEL_DEFAULT_WIDTH as u16;
+        ui.ctx().request_repaint();
+    } else if (grip.dragged() || end)
+        && let Some(pos) = ui.ctx().pointer_interact_pos()
+    {
+        if grip.drag_started() {
+            let origin = ui.input(|i| i.pointer.press_origin()).unwrap_or(pos);
+            ui.data_mut(|data| data.insert_temp(id, (ui.max_rect().width(), origin.x)));
+        }
+        if let Some((start, x)) = ui.data(|d| d.get_temp::<(f32, f32)>(id)) {
+            *width = (start + sign * (pos.x - x))
+                .round()
+                .clamp(PANEL_MIN_WIDTH, max_width) as u16;
+            ui.ctx().request_repaint();
+        }
+    }
+    let active = grip.hovered() || grip.is_pointer_button_down_on() || grip.dragged();
+    let stroke = if active {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        egui::Stroke::new(2., crate::ui_style::accent_fill(ui.visuals()))
+    } else {
+        ui.visuals().widgets.noninteractive.bg_stroke
+    };
+    ui.painter().vline(hit.center().x, hit.y_range(), stroke);
+    (body, end || grip.double_clicked())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1165,6 +1574,56 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         assert_eq!(restored.explorer.page, SidebarPage::Folders);
+    }
+
+    #[test]
+    fn sidebar_drag_resize_and_restore() -> Result<(), Box<dyn std::error::Error>> {
+        let mut h = crate::test_harness::Harness::with_sidebars();
+        let mut app = RustdownApp::default();
+        app.explorer.pinned = true;
+        app.show_sidebar_page(SidebarPage::Folders);
+        h.settle(&mut app);
+        let tab = |ctx: &egui::Context, name: &str| {
+            ctx.read_response(egui::Id::new(("sidebar_tab", name)))
+                .map(|r| r.rect.center())
+                .ok_or("missing tab")
+        };
+        let ftp = tab(&h.ctx, "ftp")?;
+        let top = tab(&h.ctx, "folders")? - egui::vec2(0., 10.);
+        h.drag(&mut app, ftp, top - ftp);
+        h.settle(&mut app);
+        assert_eq!(app.explorer.tab_order.left[0], SidebarTab::Ftp);
+        assert!(!app.remote.panel_open());
+        let ftp = tab(&h.ctx, "ftp")?;
+        h.drag(&mut app, ftp, egui::pos2(1008., 130.) - ftp);
+        h.settle(&mut app);
+        assert_eq!(app.explorer.tab_order.right, [SidebarTab::Ftp]);
+        assert!(app.remote.panel_open() && app.page_open(SidebarPage::Folders));
+        for (right, dx) in [(false, 45.), (true, -55.)] {
+            let id = egui::Id::new(("sidebar_grip", right));
+            let center = h.ctx.read_response(id).ok_or("missing grip")?.rect.center();
+            for offset in [-4.5, 0., 4.5] {
+                let pos = center + egui::vec2(offset, 0.);
+                for _ in 0..3 {
+                    let out = h.hover(&mut app, pos);
+                    assert_eq!(
+                        out.platform_output.cursor_icon,
+                        egui::CursorIcon::ResizeHorizontal
+                    );
+                }
+            }
+            let from = center + egui::vec2(if right { 4.5 } else { -4.5 }, 0.);
+            h.drag(&mut app, from, egui::vec2(dx, 0.));
+            h.settle(&mut app);
+            let end = h.ctx.read_response(id).ok_or("lost grip")?.rect.center();
+            assert!((end.x - center.x - dx).abs() < 1., "{center:?} {end:?}");
+        }
+        let saved = app.explorer_preferences();
+        let mut restored = RustdownApp::default();
+        restored.restore_explorer(&toml::from_str(&toml::to_string(&saved)?)?, None);
+        assert_eq!(restored.explorer_preferences(), saved);
+        assert!(restored.remote.panel_open() && restored.page_open(SidebarPage::Folders));
+        Ok(())
     }
 
     #[test]
@@ -1657,6 +2116,10 @@ mod tests {
             visible: false,
             page: SidebarPage::Recent,
             hidden_tabs: vec![SidebarPage::Drafts],
+            tab_order: SidebarOrder::default(),
+            other_page: None,
+            ftp_visible: false,
+            panel_widths: [PANEL_DEFAULT_WIDTH as u16; 2],
             pinned: true,
             root: Some(dir.clone()),
             show_all_files: true,
@@ -1672,6 +2135,10 @@ mod tests {
             visible: true,
             page: SidebarPage::Folders,
             hidden_tabs: Vec::new(),
+            tab_order: SidebarOrder::default(),
+            other_page: None,
+            ftp_visible: false,
+            panel_widths: [PANEL_DEFAULT_WIDTH as u16; 2],
             pinned: false,
             root: Some(dir.join("gone")),
             show_all_files: false,

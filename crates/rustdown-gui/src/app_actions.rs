@@ -274,8 +274,7 @@ impl RustdownApp {
         }
         let remote = self.tab().remote.is_some() || self.remote.keep_window_open();
         #[cfg(windows)]
-        let remote = remote
-            || (self.show_explorer && self.explorer.page == crate::explorer::SidebarPage::Ssh);
+        let remote = remote || self.page_open(crate::explorer::SidebarPage::Ssh);
         // Ctrl+W may close the document, but never tear down a remote workspace.
         self.request_tab_close_with_exit(self.tab().id, !remote && self.tabs.len() == 1);
     }

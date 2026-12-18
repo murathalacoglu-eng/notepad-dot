@@ -167,8 +167,25 @@ impl Session {
         }
     }
 
+    fn has_selection(&self) -> bool {
+        self.selection.is_some_and(|[a, b]| a != b)
+    }
+
+    fn copy_selection(&mut self, ctx: &egui::Context) {
+        if let Some([a, b]) = self.selection.take()
+            && a != b
+            && let Ok(state) = self.screen.lock()
+        {
+            let (from, to) = (a.min(b), a.max(b));
+            let screen = state.parser.screen();
+            let cols = screen.size().1.get();
+            ctx.copy_text(screen.contents_between(from.0, from.1.min(cols), to.0, to.1.min(cols)));
+        }
+    }
+
     pub(crate) fn keys(&mut self, ctx: &egui::Context, paste: &mut Option<String>) -> bool {
         let remote = self.remote;
+        let selected = self.has_selection();
         let mut bytes = Vec::new();
         let mut copy = false;
         let mut request_paste = false;
@@ -187,13 +204,18 @@ impl Session {
                     );
                 }
                 match event {
-                    Event::Copy if shift => copy = true,
+                    Event::Copy if selected || shift => copy = true,
                     Event::Key {
                         key: Key::C,
                         pressed: true,
                         modifiers,
                         ..
-                    } if modifiers.command && modifiers.shift => copy = true,
+                    } if (modifiers.command || modifiers.ctrl)
+                        && !modifiers.alt
+                        && (selected || modifiers.shift) =>
+                    {
+                        copy = true;
+                    }
                     // Some backends provide a shortcut, others deliver Event::Paste
                     // directly. Request the clipboard only if it was not already delivered.
                     Event::Key {
@@ -248,21 +270,16 @@ impl Session {
         if request_paste && !pasted {
             ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
         }
-        if let Ok(mut state) = self.screen.lock() {
-            if copy && let Some([a, b]) = self.selection {
-                let (from, to) = (a.min(b), a.max(b));
-                ctx.copy_text(
-                    state
-                        .parser
-                        .screen()
-                        .contents_between(from.0, from.1, to.0, to.1),
-                );
-            }
-            if !bytes.is_empty() && (!remote || state.ready) {
-                state.parser.screen_mut().set_scrollback(0);
-                self.selection = None;
-                return self.sender.try_send(Request::Input(bytes)).is_ok();
-            }
+        if copy {
+            self.copy_selection(ctx);
+        }
+        if !bytes.is_empty()
+            && let Ok(mut state) = self.screen.lock()
+            && (!remote || state.ready)
+        {
+            state.parser.screen_mut().set_scrollback(0);
+            self.selection = None;
+            return self.sender.try_send(Request::Input(bytes)).is_ok();
         }
         true
     }
@@ -276,8 +293,12 @@ impl Session {
             response.request_focus();
         }
         if response.secondary_clicked() {
-            ui.ctx()
-                .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+            if self.has_selection() {
+                self.copy_selection(ui.ctx());
+            } else {
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+            }
         }
         if response.has_focus() {
             ui.memory_mut(|m| {
@@ -332,12 +353,13 @@ impl Session {
         if response.clicked() || self.size != size {
             self.selection = None;
         }
-        if response.drag_started()
+        if response.drag_started_by(egui::PointerButton::Primary)
             && let Some(pos) = ui.input(|i| i.pointer.press_origin())
         {
             self.selection = Some([point(pos); 2]);
         }
-        if response.dragged()
+        if (response.dragged_by(egui::PointerButton::Primary)
+            || response.drag_stopped_by(egui::PointerButton::Primary))
             && let Some(pos) = response.interact_pointer_pos()
             && let Some(range) = &mut self.selection
         {
@@ -463,6 +485,15 @@ impl Terminal {
 
 impl RustdownApp {
     fn cmd_folder(&self) -> PathBuf {
+        if let Some(dir) = self
+            .explorer
+            .tree
+            .as_ref()
+            .and_then(crate::explorer_tree::ExplorerTree::selected)
+            && dir.is_dir()
+        {
+            return dir.to_path_buf();
+        }
         self.tab()
             .doc
             .path
@@ -793,6 +824,108 @@ mod tests {
         assert!(matches!(rx.try_recv(),Ok(Request::Input(data)) if data==br"echo C:\test\abc"));
         assert_eq!(cmd_batch("one\r\ntwo"), b"one\rtwo\r");
         assert_eq!(cmd_batch("one\n\ntwo\n"), b"one\r\rtwo\r");
+    }
+
+    #[test]
+    fn cmd_copy_with_selection_and_interrupt_without_it() -> Result<(), String> {
+        let (mut session, rx) = fake_cmd();
+        session
+            .screen
+            .lock()
+            .map_err(|_| "screen")?
+            .parser
+            .process("aTürkçe\r\nson".as_bytes());
+        let ctx = egui::Context::default();
+        for event in [
+            Event::Copy,
+            paste_key(Key::C, egui::Modifiers::CTRL),
+            paste_key(
+                Key::C,
+                egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
+            ),
+        ] {
+            session.selection = Some([(1, 3), (0, 1)]);
+            let mut input = crate::diagnostics::diagnostics_raw_input();
+            input.events.push(event);
+            let out = ctx.run(input, |ctx| assert!(session.keys(ctx, &mut None)));
+            assert!(out.platform_output.commands.iter().any(
+                |cmd| matches!(cmd, egui::OutputCommand::CopyText(text) if text == "Türkçe\nson")
+            ));
+            assert!(rx.try_recv().is_err());
+        }
+        let mut input = crate::diagnostics::diagnostics_raw_input();
+        input.events.push(Event::Copy);
+        let _ = ctx.run(input, |ctx| assert!(session.keys(ctx, &mut None)));
+        assert!(matches!(rx.try_recv(), Ok(Request::Input(bytes)) if bytes == [3]));
+        Ok(())
+    }
+
+    #[test]
+    fn cmd_prefers_selected_folder_and_falls_back_to_document() -> std::io::Result<()> {
+        let root = tempfile::tempdir()?;
+        let selected = root.path().join("seçili");
+        let doc = root.path().join("src");
+        std::fs::create_dir(&selected)?;
+        std::fs::create_dir(&doc)?;
+        let mut app = RustdownApp::default();
+        app.tab_mut().doc.path = Some(doc.join("file.txt"));
+        let mut tree = crate::explorer_tree::ExplorerTree::new(root.path().to_owned());
+        tree.toggle_expanded(&selected);
+        app.explorer.tree = Some(tree);
+        assert_eq!(app.cmd_folder(), selected);
+        if let Some(tree) = &mut app.explorer.tree {
+            tree.reveal(None);
+        }
+        assert_eq!(app.cmd_folder(), doc);
+        Ok(())
+    }
+
+    #[test]
+    fn cmd_mouse_selection_right_click_copies_instead_of_pasting() -> Result<(), String> {
+        let (mut session, rx) = fake_cmd();
+        session
+            .screen
+            .lock()
+            .map_err(|_| "screen")?
+            .parser
+            .process(b"sample");
+        let ctx = crate::test_harness::Harness::new().ctx;
+        let mut frame = |events| {
+            let mut input = crate::diagnostics::diagnostics_raw_input();
+            input.events = events;
+            ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| session.paint(ui, false));
+            })
+        };
+        let _ = frame(vec![]);
+        let rect = ctx.read_response(terminal_id()).ok_or("terminal")?.rect;
+        let cell = ctx.fonts_mut(|f| f.glyph_width(&egui::FontId::monospace(14.), 'M'));
+        assert!(cell > 0.);
+        let start = rect.min + egui::vec2(1., 5.);
+        let end = start + egui::vec2(cell * 6., 0.);
+        let pointer = |pos, button, pressed| Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let _ = frame(vec![Event::PointerMoved(start)]);
+        let _ = frame(vec![pointer(start, egui::PointerButton::Primary, true)]);
+        let _ = frame(vec![Event::PointerMoved(end)]);
+        let _ = frame(vec![pointer(end, egui::PointerButton::Primary, false)]);
+        let _ = frame(vec![pointer(end, egui::PointerButton::Secondary, true)]);
+        let out = frame(vec![pointer(end, egui::PointerButton::Secondary, false)]);
+        assert!(
+            out.platform_output
+                .commands
+                .iter()
+                .any(|c| matches!(c, egui::OutputCommand::CopyText(s) if s == "sample"))
+        );
+        assert!(
+            !crate::test_harness::commands(&out).contains(&egui::ViewportCommand::RequestPaste)
+        );
+        assert!(rx.try_iter().all(|r| matches!(r, Request::Resize(_))));
+        Ok(())
     }
 
     #[test]

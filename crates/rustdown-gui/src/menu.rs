@@ -527,6 +527,7 @@ impl RustdownApp {
         self.explorer_file_menu_items(ui);
         self.menu_item(ui, tr!("Save", "Kaydet"), AppCommand::Save);
         self.menu_item(ui, tr!("Save as…", "Farklı kaydet…"), AppCommand::SaveAs);
+        self.server_save_item(ui);
         self.menu_item(ui, tr!("Save all", "Tümünü kaydet"), AppCommand::SaveAll);
         separator(ui);
         self.menu_item(ui, tr!("Print…", "Yazdır…"), AppCommand::Print);
@@ -1859,7 +1860,7 @@ mod tests {
         let mut ui = Harness::new();
         let mut app = app_with_text("text");
         let output = open_popup(&mut ui, &mut app, Opener::Title("Görünüm"));
-        let _ = ui.hover(&mut app, text_box(&output, "Sol panel sekmeleri").center());
+        let _ = ui.hover(&mut app, text_box(&output, "Yan panel sekmeleri").center());
         let output = ui.settle(&mut app);
         for label in ["Klasörler", "Son dosyalar", "Taslaklar"] {
             assert!(text_box(&output, label).is_positive());

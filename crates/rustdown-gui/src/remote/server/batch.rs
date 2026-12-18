@@ -1,9 +1,12 @@
 //! A single confirmed operation owns the worker pool. Reuse the authenticated
 //! connection and let the remaining workers share the same file list.
 use super::{Account, Connection, Progress, Result, Server, connect, err, safe_name};
-use crate::remote::{MAX_PARALLEL, join, local_name, parent_dir, sensitive, valid_path};
+use crate::remote::{
+    MAX_PARALLEL, destination, join, local_name, parent_dir, sensitive, valid_path,
+};
 use std::{
     fs,
+    io::Seek as _,
     path::{Path, PathBuf},
     sync::{
         Mutex,
@@ -76,7 +79,7 @@ fn transfer<T: Sync>(
 fn invalid() -> String {
     tr!("Invalid file name", "Geçersiz dosya adı").into()
 }
-fn windows_component(name: &str) -> bool {
+pub(in crate::remote) fn windows_component(name: &str) -> bool {
     if !safe_name(name)
         || name.ends_with([' ', '.'])
         || name.contains(['*', '?', '"', '<', '>', '|'])
@@ -130,6 +133,117 @@ struct Tree {
     files: Vec<String>,
 }
 impl Server {
+    fn check_new(&mut self, target: &str) -> Result<()> {
+        let name = target
+            .rsplit('/')
+            .next()
+            .filter(|n| safe_name(n))
+            .ok_or_else(invalid)?;
+        if !valid_path(target) {
+            return Err(invalid());
+        }
+        if self
+            .list(parent_dir(target))?
+            .iter()
+            .any(|e| e.name.eq_ignore_ascii_case(name))
+        {
+            return Err(tr!(
+                "Remote file changed or exists",
+                "Uzak dosya değişti veya mevcut"
+            )
+            .into());
+        }
+        Ok(())
+    }
+
+    pub(in crate::remote) fn rename_new(
+        &mut self,
+        source: &str,
+        target: &str,
+        progress: &Progress,
+    ) -> Result<()> {
+        self.check_new(target)?;
+        progress.check()?;
+        self.rename(source, target, false)
+    }
+
+    // FTP cannot read and write concurrently on one control connection.
+    // Spool at most one binary file per worker and verify it before publishing.
+    fn copy_bytes(&mut self, source: &str, target: &str, progress: &Progress) -> Result<()> {
+        let mut file = tempfile::tempfile().map_err(err)?;
+        let hash = self.download(source, &mut file, progress)?;
+        file.rewind().map_err(err)?;
+        progress.check()?;
+        if self.publish(target, file, None, progress)? != hash {
+            return Err("SHA-256".to_owned());
+        }
+        Ok(())
+    }
+
+    pub(in crate::remote) fn relocate(
+        &mut self,
+        account: &Account,
+        source: &str,
+        target: &str,
+        copy: bool,
+        progress: &Progress,
+    ) -> Result<()> {
+        if account.readonly {
+            return Err(tr!("Read only", "Salt okunur").into());
+        }
+        if destination(source, parent_dir(target)).as_deref() != Some(target) {
+            return Err(invalid());
+        }
+        progress.check()?;
+        let parent = parent_dir(source);
+        let entry = self
+            .list(parent)?
+            .into_iter()
+            .find(|e| join(parent, &e.name) == source)
+            .ok_or_else(invalid)?;
+        if !copy {
+            // RNFR/RNTO on FTP, SFTP rename on SSH. Never delete and re-upload.
+            return self.rename_new(source, target, progress);
+        }
+        self.check_new(target)?;
+        if !entry.dir {
+            return self.copy_bytes(source, target, progress);
+        }
+        let plan = self.walk(source, progress)?;
+        let stage = join(
+            parent_dir(target),
+            &format!(".notepaddot-{}.tmp", crate::remote::vault::unique()),
+        );
+        let staged = |p: &str| format!("{stage}{}", &p[source.len()..]);
+        progress.check()?;
+        self.mkdir(&stage)?;
+        let result = (|| {
+            for dir in plan.directories.iter().skip(1) {
+                progress.check()?;
+                self.mkdir(&staged(dir))?;
+            }
+            transfer(self, account, progress, &plan.files, |client, file| {
+                client
+                    .copy_bytes(file, &staged(file), progress)
+                    .map_err(|e| format!("{file} · {e}"))
+            })?;
+            self.rename_new(&stage, target, progress)
+        })();
+        if let Err(e) = result {
+            // Never delete the source or final destination, even after a lost reply.
+            if progress.check().is_ok() {
+                for file in &plan.files {
+                    let _ = self.remove(&staged(file), false);
+                }
+                for dir in plan.directories.iter().rev() {
+                    let _ = self.remove(&staged(dir), true);
+                }
+            }
+            return Err(format!("{e} · {stage}"));
+        }
+        Ok(())
+    }
+
     // Build the entire plan before deleting anything. Reject malformed names,
     // links and wildcard directory arguments instead of following them.
     fn walk(&mut self, root: &str, progress: &Progress) -> Result<Tree> {

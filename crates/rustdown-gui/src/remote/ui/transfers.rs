@@ -17,13 +17,15 @@ impl Action {
             Self::Download(_) | Self::DownloadTree(_) => tr!("Download", "İndir"),
             Self::Delete(_) => tr!("Delete", "Sil"),
             Self::Rename(_) => tr!("Rename", "Yeniden adlandır"),
+            Self::Move(_) => tr!("Move", "Taşı"),
+            Self::Copy(_) => tr!("Copy", "Kopyala"),
             Self::Mkdir => tr!("New folder", "Yeni klasör"),
             Self::New => tr!("New file", "Yeni dosya"),
             Self::Save(..)
             | Self::Large(..)
             | Self::Upload(_)
             | Self::UploadMany(_)
-            | Self::CopyAs(..) => {
+            | Self::SaveAs(..) => {
                 tr!("Upload", "Yükle")
             }
         }
@@ -289,6 +291,13 @@ impl RustdownApp {
             let Some(tab) = self.tabs.iter().find(|t| t.id == id) else {
                 return;
             };
+            if matches!(job.action, Action::SaveAs(..)) {
+                if tab.remote.is_none() && tab.text_editor() && !self.remote.writing(id) {
+                    job.action = Action::SaveAs(Some(id), tab.doc.text.clone(), tab.encoding);
+                    self.remote.queue.push_front(job);
+                }
+                return;
+            }
             let Some(origin) = &tab.remote else {
                 return;
             };

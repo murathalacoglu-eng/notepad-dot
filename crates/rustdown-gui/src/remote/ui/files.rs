@@ -7,18 +7,41 @@ use crate::{
     explorer_tree::{Row, RowKind},
     explorer_ui::{self, Icon, icon_button},
     menu,
-    remote::{Entry, View, join, local_name, parent_dir},
+    remote::{
+        Entry, NameMode, RemoteClipboard, RemoteItem, View, clipboard_event, destination, join,
+        local_name, parent_dir,
+    },
 };
 use eframe::egui;
 use std::path::{Path, PathBuf};
 
+struct FileRow<'a> {
+    depth: usize,
+    parent: &'a str,
+    // An expanded folder with no visible children gets a non-interactive hint.
+    entry: Option<&'a Entry>,
+}
+
 impl View {
-    fn visible_rows(&self) -> Vec<(usize, &str, &Entry)> {
-        let filter = self.filter.to_lowercase();
-        let mut stack = vec![(0, self.dir.as_str(), self.rows.iter())];
+    fn visible_rows(&self) -> Vec<FileRow<'_>> {
+        let filter = explorer_ui::fold_name(self.filter.trim());
+        // Keep the traversal iterative. A matching directory opens its whole
+        // subtree. Other ancestors only survive if a descendant matches.
+        let mut stack = vec![(0, self.dir.as_str(), self.rows.iter(), filter.is_empty(), 0)];
         let mut rows = Vec::with_capacity(self.rows.len());
-        while let Some((depth, dir, entries)) = stack.last_mut() {
+        while let Some((depth, dir, entries, show_all, start)) = stack.last_mut() {
             let Some(entry) = entries.next() else {
+                if *depth > 0 && rows.len() == *start {
+                    if *show_all {
+                        rows.push(FileRow {
+                            depth: *depth,
+                            parent: dir,
+                            entry: None,
+                        });
+                    } else {
+                        rows.pop();
+                    }
+                }
                 stack.pop();
                 continue;
             };
@@ -26,24 +49,59 @@ impl View {
                 continue;
             }
             let level = *depth;
-            if filter.is_empty() || entry.name.to_lowercase().contains(&filter) {
-                rows.push((level, *dir, entry));
+            let matched = *show_all || explorer_ui::fold_name(&entry.name).contains(&filter);
+            let branch = if entry.dir && !self.branches.is_empty() {
+                self.branches.get_key_value(&join(dir, &entry.name))
+            } else {
+                None
+            };
+            if matched || branch.is_some() {
+                rows.push(FileRow {
+                    depth: level,
+                    parent: dir,
+                    entry: Some(entry),
+                });
             }
-            if entry.dir
-                && !self.branches.is_empty()
-                && let Some((child, items)) = self.branches.get_key_value(&join(dir, &entry.name))
-            {
-                stack.push((level + 1, child.as_str(), items.iter()));
+            if let Some((child, items)) = branch {
+                stack.push((level + 1, child.as_str(), items.iter(), matched, rows.len()));
             }
         }
         rows
+    }
+
+    fn filter_bar(&mut self, ui: &mut egui::Ui, account: &str) -> bool {
+        let edit = explorer_ui::name_filter(
+            ui,
+            egui::Id::new(("ftp_search", account)),
+            &mut self.filter,
+            Some(&mut self.hidden),
+        );
+        if edit.changed() {
+            self.scroll_to_selection = self.filter.is_empty();
+        }
+        edit.changed()
+    }
+    fn empty_hint(&self, dir: &str) -> &'static str {
+        let entries = if dir == self.dir {
+            self.rows.as_slice()
+        } else {
+            self.branches.get(dir).map_or(&[][..], Vec::as_slice)
+        };
+        if entries.is_empty() {
+            tr!("Empty folder", "Klasör boş")
+        } else if !self.hidden && entries.iter().all(|e| e.name.starts_with('.')) {
+            tr!("Show hidden files", "Gizli dosyaları göster")
+        } else {
+            tr!("No results", "Sonuç yok")
+        }
     }
 }
 enum Command {
     Shell(String),
     Request(String, Action),
     SelectFile(PathBuf),
-    Rename(String, String),
+    Name(String, String, NameMode),
+    Clipboard(RemoteClipboard),
     Collapse(String),
 }
 fn open(path: &str, dir: bool) -> Command {
@@ -55,16 +113,179 @@ fn open(path: &str, dir: bool) -> Command {
 fn modify(op: FileAction, path: &str, e: &Entry) -> Command {
     match op {
         FileAction::Delete => Command::Request(path.to_owned(), Action::Delete(e.dir)),
-        FileAction::Rename => Command::Rename(format!("={path}"), e.name.clone()),
+        FileAction::Rename => Command::Name(path.to_owned(), e.name.clone(), NameMode::Rename),
     }
 }
+
+fn transfer_command(source: &str, dir: &str, cut: bool) -> Option<Command> {
+    let to = destination(source, dir)?;
+    Some(Command::Request(
+        source.to_owned(),
+        if cut {
+            Action::Move(to)
+        } else {
+            Action::Copy(to)
+        },
+    ))
+}
+
+fn clipboard_command(path: &str, cut: bool) -> Command {
+    Command::Clipboard(RemoteClipboard {
+        source: path.to_owned(),
+        cut,
+    })
+}
+
+fn clipboard_key(
+    response: &egui::Response,
+    path: Option<&str>,
+    dir: &str,
+    clip: Option<&RemoteClipboard>,
+) -> Option<Command> {
+    let ctx = &response.ctx;
+    if !response.has_focus()
+        || egui::Popup::is_any_open(ctx)
+        || ctx.memory(|m| m.top_modal_layer().is_some())
+    {
+        return None;
+    }
+    ctx.input_mut(|i| {
+        let mut command = None;
+        i.events.retain(|event| {
+            if !clipboard_event(event) {
+                return true;
+            }
+            command = match event {
+                egui::Event::Copy
+                | egui::Event::Key {
+                    key: egui::Key::C, ..
+                } => path.map(|p| clipboard_command(p, false)),
+                egui::Event::Cut
+                | egui::Event::Key {
+                    key: egui::Key::X, ..
+                } => path.map(|p| clipboard_command(p, true)),
+                _ => clip
+                    .filter(|c| !matches!(event, egui::Event::Paste(text) if text != &c.source))
+                    .and_then(|c| transfer_command(&c.source, dir, c.cut)),
+            };
+            false
+        });
+        command
+    })
+}
+
+fn folder_target(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    id: &str,
+    dir: &str,
+    clip: Option<&RemoteClipboard>,
+    command: &mut Option<Command>,
+) {
+    drop_into(ui, response, id, dir, command);
+    if response.clicked() {
+        response.request_focus();
+    }
+    if explorer_ui::track_row_focus(response)
+        && let Some(op) = clipboard_key(response, None, dir, clip)
+    {
+        *command = Some(op);
+    }
+}
+
+fn shortcut_row(ui: &mut egui::Ui, label: &str, shortcut: &str, enabled: bool) -> bool {
+    menu::menu_row(
+        ui,
+        label,
+        menu::Mark::None,
+        &menu::Trailing::Shortcut(shortcut.to_owned()),
+        enabled,
+    )
+    .clicked()
+}
+
+fn folder_menu(
+    ui: &mut egui::Ui,
+    dir: &str,
+    clip: Option<&RemoteClipboard>,
+    command: &mut Option<Command>,
+) {
+    if menu::plain_row(ui, tr!("New file", "Yeni dosya"), menu::Mark::None) {
+        *command = Some(Command::Name(dir.to_owned(), String::new(), NameMode::File));
+    }
+    if menu::plain_row(ui, tr!("New folder", "Yeni klasör"), menu::Mark::None) {
+        *command = Some(Command::Name(
+            dir.to_owned(),
+            String::new(),
+            NameMode::Folder,
+        ));
+    }
+    let paste = clip.and_then(|c| transfer_command(&c.source, dir, c.cut));
+    if shortcut_row(ui, tr!("Paste", "Yapıştır"), "Ctrl+V", paste.is_some()) {
+        *command = paste;
+    }
+}
+
+fn drop_into(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    id: &str,
+    dir: &str,
+    command: &mut Option<Command>,
+) {
+    if let Some(path) = response.dnd_hover_payload::<PathBuf>() {
+        let Ok(name) = local_name(&path) else { return };
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Copy);
+        ui.painter().rect_stroke(
+            response.rect.shrink(1.),
+            3.,
+            ui.visuals().selection.stroke,
+            egui::StrokeKind::Inside,
+        );
+        if response.dnd_release_payload::<PathBuf>().is_some() {
+            *command = Some(Command::Request(
+                join(dir, name),
+                Action::Upload((*path).clone()),
+            ));
+        }
+        return;
+    }
+    let Some(item) = response.dnd_hover_payload::<RemoteItem>() else {
+        return;
+    };
+    let copy = ui.input(|i| i.modifiers.ctrl);
+    if item.account != id || destination(&item.path, dir).is_none() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::NotAllowed);
+        return;
+    }
+    ui.ctx().set_cursor_icon(if copy {
+        egui::CursorIcon::Copy
+    } else {
+        egui::CursorIcon::Move
+    });
+    ui.painter().rect_stroke(
+        response.rect.shrink(1.),
+        3.,
+        ui.visuals().selection.stroke,
+        egui::StrokeKind::Inside,
+    );
+    if response.dnd_release_payload::<RemoteItem>().is_some() {
+        *command = transfer_command(&item.path, dir, !copy);
+    }
+}
+
+struct RowOptions<'a> {
+    readonly: bool,
+    shell: bool,
+    paired: Option<&'a Path>,
+    clip: Option<&'a RemoteClipboard>,
+}
+
 fn row_menu(
     ui: &mut egui::Ui,
     path: &str,
     e: &Entry,
-    readonly: bool,
-    shell: bool,
-    paired: Option<&Path>,
+    options: &RowOptions<'_>,
     command: &mut Option<Command>,
 ) {
     use menu::{Mark::None as Plain, plain_row};
@@ -72,7 +293,7 @@ fn row_menu(
     if plain_row(ui, tr!("Open", "Aç"), Plain) {
         *command = Some(open(path, e.dir));
     }
-    if shell && plain_row(ui, tr!("Open SSH terminal", "SSH terminali aç"), Plain) {
+    if options.shell && plain_row(ui, tr!("Open SSH terminal", "SSH terminali aç"), Plain) {
         *command = Some(Command::Shell(if e.dir {
             path.into()
         } else {
@@ -96,7 +317,7 @@ fn row_menu(
         {
             *command = Some(Command::Request(path.to_owned(), Action::Download(file)));
         }
-        if let Some(dest) = paired
+        if let Some(dest) = options.paired
             && plain_row(ui, tr!("Local folder", "Yerel klasör"), Plain)
         {
             if dest.is_file() {
@@ -112,7 +333,20 @@ fn row_menu(
     if plain_row(ui, tr!("Copy path", "Yolu kopyala"), Plain) {
         ui.ctx().copy_text(path.to_owned());
     }
-    if !readonly {
+    if !options.readonly {
+        menu::separator(ui);
+        if shortcut_row(ui, tr!("Cut", "Kes"), "Ctrl+X", true) {
+            *command = Some(clipboard_command(path, true));
+        }
+        if shortcut_row(ui, tr!("Copy", "Kopyala"), "Ctrl+C", true) {
+            *command = Some(clipboard_command(path, false));
+        }
+        folder_menu(
+            ui,
+            if e.dir { path } else { parent_dir(path) },
+            options.clip,
+            command,
+        );
         menu::separator(ui);
         if let Some(op) = explorer_ui::action_menu(ui) {
             *command = Some(modify(op, path, e));
@@ -260,7 +494,14 @@ impl Remote {
             self.open_panel(id);
         }
     }
-    fn file_toolbar(&mut self, ui: &mut egui::Ui, id: &str, dir: &str, readonly: bool) {
+    fn file_toolbar(
+        &mut self,
+        ui: &mut egui::Ui,
+        id: &str,
+        dir: &str,
+        readonly: bool,
+    ) -> Option<Command> {
+        let mut command = None;
         let compact = !readonly && ui.available_width() < 185.;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.;
@@ -297,7 +538,7 @@ impl Remote {
                 {
                     self.focus_name = true;
                     self.new_name.clear();
-                    self.rename = Some((id.to_owned(), dir.to_owned()));
+                    self.rename = Some((id.to_owned(), dir.to_owned(), NameMode::Create));
                 }
                 let (mut files, mut folders) = (false, false);
                 if compact {
@@ -341,8 +582,22 @@ impl Remote {
             }
         });
         let path = ui
-            .add(egui::Label::new(egui::RichText::new(dir).small().monospace()).truncate())
+            .add(
+                egui::Label::new(egui::RichText::new(dir).small().monospace())
+                    .truncate()
+                    .sense(egui::Sense::click()),
+            )
             .on_hover_text(dir);
+        if !readonly {
+            folder_target(
+                ui,
+                &path,
+                id,
+                dir,
+                self.views.get(id).and_then(|v| v.clipboard.as_ref()),
+                &mut command,
+            );
+        }
         explorer_ui::folder_widget(
             &path,
             explorer_ui::RefreshTarget::Remote(id.to_owned(), dir.to_owned()),
@@ -363,7 +618,16 @@ impl Remote {
             if menu::plain_row(ui, tr!("Copy path", "Yolu kopyala"), menu::Mark::None) {
                 ui.ctx().copy_text(dir.to_owned());
             }
+            if !readonly {
+                folder_menu(
+                    ui,
+                    dir,
+                    self.views.get(id).and_then(|v| v.clipboard.as_ref()),
+                    &mut command,
+                );
+            }
         });
+        command
     }
     pub(crate) fn panel(&mut self, ui: &mut egui::Ui) {
         self.drop_target = None;
@@ -393,24 +657,24 @@ impl Remote {
             ui.set_width((ui.available_width() - 12.).max(60.));
             ui.horizontal(|ui| {
                 ui.add_space(4.);
-                ui.vertical(|ui| self.file_toolbar(ui, &id, &dir, readonly));
+                ui.vertical(|ui| command = self.file_toolbar(ui, &id, &dir, readonly));
             });
         });
         if self.active.is_none() {
             return;
         }
         let busy = self.busy(&id);
+        let expanding = |path: &str| {
+            self.running
+                .iter()
+                .map(|r| &r.job)
+                .chain(&self.queue)
+                .any(|job| {
+                    job.account == id && matches!(job.action, Action::Expand) && job.path == path
+                })
+        };
         if let Some(view) = self.views.get_mut(&id) {
-            ui.horizontal(|ui| {
-                ui.add_space(4.);
-                ui.add(
-                    egui::TextEdit::singleline(&mut view.filter)
-                        .hint_text(tr!("Search", "Ara"))
-                        .desired_width((ui.available_width() - 55.).max(45.)),
-                );
-                ui.checkbox(&mut view.hidden, ".*")
-                    .on_hover_text(tr!("Show hidden files", "Gizli dosyaları göster"));
-            });
+            let changed = view.filter_bar(ui, &id);
             ui.separator();
             #[cfg(windows)]
             let icons = self
@@ -422,26 +686,43 @@ impl Remote {
             let scroll = std::mem::take(&mut view.scroll_to_selection);
             let rows = view.visible_rows();
             let mut selection = None;
-            if rows.is_empty() && !busy {
-                ui.weak(if view.filter.is_empty() {
-                    tr!("Empty folder", "Klasör boş")
+            let mut space = ui.available_rect_before_wrap();
+            if rows.is_empty() {
+                ui.weak(if busy {
+                    tr!("Loading…", "Yükleniyor…")
                 } else {
-                    tr!("No results", "Sonuç yok")
+                    view.empty_hint(&dir)
                 });
             }
             ui.spacing_mut().item_spacing.y = 0.;
             let height = explorer_ui::row_height(&font);
+            space.min.y += height * rows.len() as f32;
+            if !readonly && space.is_positive() {
+                let blank = ui.interact(
+                    space,
+                    egui::Id::new(("ftp_blank", &id, &dir)),
+                    egui::Sense::click(),
+                );
+                folder_target(ui, &blank, &id, &dir, view.clipboard.as_ref(), &mut command);
+                menu::context_menu(&blank, |ui| {
+                    menu::hide_lead_column(ui);
+                    folder_menu(ui, &dir, view.clipboard.as_ref(), &mut command);
+                });
+            }
             let mut area = egui::ScrollArea::vertical();
             if scroll
-                && let Some(index) = rows.iter().position(|(_, parent, entry)| {
-                    !entry.dir
-                        && *parent == parent_dir(&view.selected)
-                        && view.selected.rsplit('/').next() == Some(entry.name.as_str())
+                && let Some(index) = rows.iter().position(|row| {
+                    row.parent == parent_dir(&view.selected)
+                        && row.entry.is_some_and(|e| {
+                            view.selected.rsplit('/').next() == Some(e.name.as_str())
+                        })
                 })
             {
                 let offset =
                     (index as f32).mul_add(height, -(ui.available_height() - height).max(0.) / 2.);
                 area = area.vertical_scroll_offset(offset.max(0.));
+            } else if changed {
+                area = area.vertical_scroll_offset(0.);
             }
             area.id_salt((&id, &dir))
                 .auto_shrink([false, false])
@@ -450,7 +731,30 @@ impl Remote {
                     explorer_ui::row_height(&font),
                     rows.len(),
                     |ui, range| {
-                        for &(depth, parent, e) in rows.get(range).unwrap_or_default() {
+                        for &FileRow {
+                            depth,
+                            parent,
+                            entry,
+                        } in rows.get(range).unwrap_or_default()
+                        {
+                            let Some(e) = entry else {
+                                let (rect, hint) = ui.allocate_exact_size(
+                                    egui::vec2(ui.available_width(), height),
+                                    egui::Sense::hover(),
+                                );
+                                if !readonly {
+                                    drop_into(ui, &hint, &id, parent, &mut command);
+                                }
+                                ui.painter().text(
+                                    rect.left_center()
+                                        + egui::vec2((depth as f32).mul_add(14., 20.), 0.),
+                                    egui::Align2::LEFT_CENTER,
+                                    view.empty_hint(parent),
+                                    font.clone(),
+                                    ui.visuals().weak_text_color(),
+                                );
+                                continue;
+                            };
                             let path = join(parent, &e.name);
                             let expanded = view.branches.contains_key(&path);
                             let kind = if e.dir {
@@ -480,6 +784,17 @@ impl Remote {
                                 icon,
                                 widget,
                             );
+                            let loading = e.dir && busy && expanding(&path);
+                            if loading {
+                                // Paint over the chevron without moving the rows below it.
+                                let center = response.rect.left_center()
+                                    + egui::vec2((depth as f32).mul_add(14., 14.), 0.);
+                                let rect =
+                                    egui::Rect::from_center_size(center, egui::Vec2::splat(15.));
+                                ui.painter()
+                                    .circle_filled(center, 7.5, ui.visuals().panel_fill);
+                                egui::Spinner::new().paint_at(ui, rect);
+                            }
                             if response.clicked() || response.secondary_clicked() {
                                 selection = Some(path.clone());
                             }
@@ -495,15 +810,40 @@ impl Remote {
                             {
                                 command = Some(modify(op, &path, e));
                             }
-                            if !e.dir && response.drag_started() {
-                                response.dnd_set_drag_payload((id.clone(), path.clone()));
+                            if response.drag_started() {
+                                response.dnd_set_drag_payload(RemoteItem {
+                                    account: id.clone(),
+                                    path: path.clone(),
+                                    dir: e.dir,
+                                });
+                            }
+                            if !readonly {
+                                if let Some(op) = clipboard_key(
+                                    &response,
+                                    Some(&path),
+                                    if e.dir { &path } else { parent },
+                                    view.clipboard.as_ref(),
+                                ) {
+                                    command = Some(op);
+                                }
+                                if e.dir
+                                    || egui::DragAndDrop::has_payload_of_type::<PathBuf>(ui.ctx())
+                                {
+                                    drop_into(
+                                        ui,
+                                        &response,
+                                        &id,
+                                        if e.dir { &path } else { parent },
+                                        &mut command,
+                                    );
+                                }
                             }
                             if response.double_clicked()
                                 || (response.has_focus()
                                     && ui.input(|i| i.key_pressed(egui::Key::Enter)))
                             {
                                 command = Some(open(&path, e.dir));
-                            } else if e.dir && response.clicked() {
+                            } else if e.dir && response.clicked() && !loading {
                                 command = Some(if expanded {
                                     Command::Collapse(path.clone())
                                 } else {
@@ -534,9 +874,12 @@ impl Remote {
                                     ui,
                                     &path,
                                     e,
-                                    readonly,
-                                    shell,
-                                    dest.as_deref(),
+                                    &RowOptions {
+                                        readonly,
+                                        shell,
+                                        paired: dest.as_deref(),
+                                        clip: view.clipboard.as_ref(),
+                                    },
                                     &mut command,
                                 );
                             });
@@ -552,7 +895,9 @@ impl Remote {
             if let Some(path) = selection {
                 view.selected = path;
             }
-        } else if !busy {
+        } else if busy {
+            ui.weak(tr!("Loading…", "Yükleniyor…"));
+        } else {
             ui.vertical_centered(|ui| {
                 if ui.button(tr!("Connect", "Bağlan")).clicked() {
                     self.browse(&id, dir);
@@ -597,8 +942,14 @@ impl Remote {
                 ui.ctx().request_repaint();
             }
             Some(Command::Request(path, action)) => self.enqueue(&id, path, action),
-            Some(Command::Rename(path, name)) => {
-                self.rename = Some((id, path));
+            Some(Command::Clipboard(clip)) => {
+                if let Some(view) = self.views.get_mut(&id) {
+                    ui.ctx().copy_text(clip.source.clone());
+                    view.clipboard = Some(clip);
+                }
+            }
+            Some(Command::Name(path, name, mode)) => {
+                self.rename = Some((id, path, mode));
                 self.new_name = name;
                 self.focus_name = true;
             }
@@ -677,6 +1028,296 @@ fn account_row(ui: &mut egui::Ui, text: &str, expanded: bool, listed: bool) -> e
 #[cfg(test)]
 mod toolbar_tests {
     use super::*;
+    use egui::{Event, Modifiers, PointerButton};
+
+    fn entry(name: &str, dir: bool) -> Entry {
+        Entry {
+            name: name.into(),
+            dir,
+            size: 0,
+        }
+    }
+
+    #[test]
+    fn matched_folders_show_their_subtrees_and_matching_leaves_keep_their_parents() {
+        let mut view = View {
+            dir: "/".into(),
+            filter: " AKD ".into(),
+            rows: vec![entry("akdiltercume.com", true), entry("other", true)],
+            ..Default::default()
+        };
+        view.branches.insert(
+            "/akdiltercume.com".into(),
+            vec![
+                entry("www", true),
+                entry("empty", true),
+                entry(".env", false),
+            ],
+        );
+        view.branches.insert(
+            "/akdiltercume.com/www".into(),
+            vec![entry("index.php", false)],
+        );
+        view.branches
+            .insert("/akdiltercume.com/empty".into(), vec![]);
+        view.branches
+            .insert("/other".into(), vec![entry("unrelated", false)]);
+        let names = |v: &View| {
+            v.visible_rows()
+                .into_iter()
+                .map(|r| {
+                    (
+                        r.depth,
+                        r.entry.map_or_else(String::new, |e| e.name.clone()),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut expected = vec![
+            (0, "akdiltercume.com".into()),
+            (1, "www".into()),
+            (2, "index.php".into()),
+        ];
+        expected.extend([(1, "empty".into()), (2, String::new())]);
+        assert_eq!(names(&view), expected);
+        view.hidden = true;
+        expected.push((1, ".env".into()));
+        assert_eq!(names(&view), expected);
+        view.filter = "index".into();
+        assert_eq!(names(&view), expected[..3]);
+        view.filter = "missing".into();
+        assert!(view.visible_rows().is_empty());
+        assert_eq!(view.empty_hint("/"), tr!("No results", "Sonuç yok"));
+        assert_eq!(
+            view.empty_hint("/akdiltercume.com/empty"),
+            tr!("Empty folder", "Klasör boş")
+        );
+    }
+
+    #[test]
+    fn filtered_click_expands_and_escape_keeps_the_branch() -> Result<(), &'static str> {
+        let mut h = crate::test_harness::Harness::with_sidebars();
+        let mut app = crate::RustdownApp::default();
+        let account = crate::remote::Account::new();
+        let id = account.id.clone();
+        app.remote.accounts.push(account);
+        app.remote.views.insert(
+            id.clone(),
+            View {
+                dir: "/".into(),
+                filter: "akd".into(),
+                rows: vec![entry("akdiltercume.com", true), entry("other", true)],
+                ..Default::default()
+            },
+        );
+        app.remote.open_panel(id.clone());
+        app.show_remote_sidebar();
+        h.settle(&mut app);
+        let row = |path: &str| egui::Id::new(("ftp_entry", &id, path));
+        let path = "/akdiltercume.com";
+        let pos = h
+            .ctx
+            .read_response(row(path))
+            .ok_or("missing match")?
+            .rect
+            .center();
+        assert!(h.ctx.read_response(row("/other")).is_none());
+        h.click(&mut app, pos);
+        let request = app.remote.queue.pop_front().ok_or("missing request")?;
+        assert!(matches!(request.action, Action::Expand));
+        assert_eq!(request.path, path);
+        app.remote
+            .views
+            .get_mut(&id)
+            .ok_or("no view")?
+            .branches
+            .insert(
+                path.into(),
+                vec![entry("www", true), entry("index.php", false)],
+            );
+        h.settle(&mut app);
+        assert!(h.ctx.read_response(row("/akdiltercume.com/www")).is_some());
+        assert!(
+            h.ctx
+                .read_response(row("/akdiltercume.com/index.php"))
+                .is_some()
+        );
+        assert!(h.ctx.read_response(row("/other")).is_none());
+        let field = egui::Id::new(("ftp_search", &id));
+        h.ctx.memory_mut(|m| m.request_focus(field));
+        h.frame(
+            &mut app,
+            vec![Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        h.settle(&mut app);
+        assert!(h.ctx.read_response(row("/other")).is_some());
+        assert!(h.ctx.read_response(row("/akdiltercume.com/www")).is_some());
+        assert!(app.remote.queue.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn create_menu_targets_clicked_folder_or_blank_area() -> Result<(), &'static str> {
+        for blank in [false, true] {
+            let driver = crate::test_harness::Harness::new();
+            let ctx = &driver.ctx;
+            let mut remote = Remote::default();
+            let account = crate::remote::Account::new();
+            let id = account.id.clone();
+            remote.accounts.push(account);
+            remote.active = Some(id.clone());
+            remote.views.insert(
+                id.clone(),
+                View {
+                    dir: "/www".into(),
+                    rows: vec![Entry {
+                        name: "assets".into(),
+                        dir: true,
+                        size: 0,
+                    }],
+                    ..Default::default()
+                },
+            );
+            let mut frame = |events| {
+                let mut input = crate::diagnostics::diagnostics_raw_input();
+                input.events = events;
+                ctx.run(input, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| remote.panel(ui));
+                })
+            };
+            let _ = frame(vec![]);
+            let _ = frame(vec![]);
+            let widget = if blank {
+                egui::Id::new(("ftp_blank", &id, "/www"))
+            } else {
+                egui::Id::new(("ftp_entry", &id, "/www/assets"))
+            };
+            let start = ctx
+                .read_response(widget)
+                .ok_or("missing target")?
+                .rect
+                .center();
+            let pointer = |pos, button, pressed| Event::PointerButton {
+                pos,
+                button,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            let _ = frame(vec![Event::PointerMoved(start)]);
+            for pressed in [true, false] {
+                let _ = frame(vec![pointer(start, PointerButton::Secondary, pressed)]);
+            }
+            let _ = frame(vec![]);
+            let menu = frame(vec![]);
+            let label = if blank {
+                tr!("New folder", "Yeni klasör")
+            } else {
+                tr!("New file", "Yeni dosya")
+            };
+            let choice = crate::test_harness::find_text(&menu, label)
+                .ok_or("missing menu item")?
+                .center();
+            let _ = frame(vec![Event::PointerMoved(choice)]);
+            for pressed in [true, false] {
+                let _ = frame(vec![pointer(choice, PointerButton::Primary, pressed)]);
+            }
+            let (owner, target, mode) = remote.rename.ok_or("missing create dialog")?;
+            assert_eq!(owner, id);
+            assert_eq!(target, if blank { "/www" } else { "/www/assets" });
+            assert!(
+                mode == if blank {
+                    NameMode::Folder
+                } else {
+                    NameMode::File
+                }
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn remote_drag_and_clipboard_use_the_same_destination() -> Result<(), &'static str> {
+        let driver = crate::test_harness::Harness::new();
+        let ctx = &driver.ctx;
+        let mut remote = Remote::default();
+        let account = crate::remote::Account::new();
+        let id = account.id.clone();
+        remote.accounts.push(account);
+        remote.active = Some(id.clone());
+        remote.views.insert(
+            id.clone(),
+            View {
+                dir: "/www".into(),
+                rows: [("folder", true), ("dest", true), ("index.php", false)]
+                    .map(|(name, dir)| Entry {
+                        name: name.into(),
+                        dir,
+                        size: 0,
+                    })
+                    .to_vec(),
+                ..Default::default()
+            },
+        );
+        let frame = |r: &mut Remote, events, modifiers| {
+            let mut input = crate::diagnostics::diagnostics_raw_input();
+            input.events = events;
+            input.modifiers = modifiers;
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| r.panel(ui));
+            });
+        };
+        let pos = |path: &str| {
+            ctx.read_response(egui::Id::new(("ftp_entry", &id, path)))
+                .map(|r| r.rect.center())
+                .ok_or("row")
+        };
+        frame(&mut remote, vec![], Modifiers::NONE);
+        frame(&mut remote, vec![], Modifiers::NONE);
+        let dest = pos("/www/dest")?;
+        for (source, mods) in [
+            ("/www/folder", Modifiers::NONE),
+            ("/www/index.php", Modifiers::CTRL),
+        ] {
+            let start = pos(source)?;
+            let pointer = |pos, pressed| Event::PointerButton {
+                pos,
+                pressed,
+                button: PointerButton::Primary,
+                modifiers: mods,
+            };
+            frame(&mut remote, vec![Event::PointerMoved(start)], mods);
+            frame(&mut remote, vec![pointer(start, true)], mods);
+            frame(&mut remote, vec![Event::PointerMoved(dest)], mods);
+            frame(&mut remote, vec![pointer(dest, false)], mods);
+            let job = remote.queue.pop_back().ok_or("missing drag")?;
+            assert_eq!(job.path, source);
+            assert!(match job.action {
+                Action::Copy(to) => mods.ctrl && to == "/www/dest/index.php",
+                Action::Move(to) => !mods.ctrl && to == "/www/dest/folder",
+                _ => false,
+            });
+        }
+        for event in [Event::Copy, Event::Cut] {
+            let cut = matches!(event, Event::Cut);
+            for (path, key) in [
+                ("/www/index.php", event),
+                ("/www/dest", Event::Paste("/www/index.php".into())),
+            ] {
+                ctx.memory_mut(|m| m.request_focus(egui::Id::new(("ftp_entry", &id, path))));
+                frame(&mut remote, vec![key], Modifiers::COMMAND);
+            }
+            let job = remote.queue.pop_back().ok_or("missing paste")?;
+            assert_eq!(job.path, "/www/index.php");
+            assert!(matches!(job.action, Action::Move(_)) == cut);
+        }
+        Ok(())
+    }
     #[test]
     fn folder_requests_never_move_existing_rows() -> Result<(), &'static str> {
         use crate::test_harness::Harness;
@@ -748,7 +1389,7 @@ mod toolbar_tests {
                     ui.scope(|ui| {
                         ui.set_width(width);
                         let top = ui.cursor().top();
-                        remote.file_toolbar(ui, "test", "/", false);
+                        let _ = remote.file_toolbar(ui, "test", "/", false);
                         let h = ui.min_rect().bottom() - top;
                         assert!(h < 55., "{width} x {h}");
                         assert!(

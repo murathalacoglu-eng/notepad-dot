@@ -103,6 +103,12 @@ impl RustdownApp {
         if !dialog_open && self.terminal_keys(ctx) {
             return;
         }
+        if self.remote.panel_open()
+            && crate::explorer_ui::row_focused(ctx)
+            && ctx.input(|i| i.events.iter().any(crate::remote::clipboard_event))
+        {
+            return;
+        }
 
         // Leave plain file keys for the focused row or text input. Global
         // editor commands must not delete text behind a dialog or a sidebar.
@@ -392,11 +398,12 @@ impl RustdownApp {
             {
                 self.open_drop((*path).clone());
             }
-        } else if egui::DragAndDrop::has_payload_of_type::<(String, String)>(&response.ctx)
-            && let Some(remote) = response.dnd_release_payload::<(String, String)>()
-            && !self.insert_dropped_paths(&response.ctx, &[remote.1.clone().into()], false)
+        } else if egui::DragAndDrop::has_payload_of_type::<crate::remote::RemoteItem>(&response.ctx)
+            && let Some(remote) = response.dnd_release_payload::<crate::remote::RemoteItem>()
+            && !self.insert_dropped_paths(&response.ctx, &[remote.path.clone().into()], false)
+            && !remote.dir
         {
-            self.open_remote(&remote.0, remote.1.clone());
+            self.open_remote(&remote.account, remote.path.clone());
         }
     }
 

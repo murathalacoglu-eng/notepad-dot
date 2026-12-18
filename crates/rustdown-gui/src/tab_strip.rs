@@ -295,6 +295,19 @@ fn tab_button(
     crate::menu::context_menu(&response, |ui| {
         crate::menu::hide_lead_column(ui);
         reopen_item(ui, app, cmds);
+        if tab.text_editor()
+            && crate::menu::menu_row(
+                ui,
+                crate::remote::save_label(),
+                crate::menu::Mark::None,
+                &crate::menu::Trailing::Nothing,
+                !app.remote.writing(tab.id),
+            )
+            .clicked()
+        {
+            cmds.push(AppCommand::SaveToServer(tab.id));
+            ui.close();
+        }
         #[cfg(windows)]
         if let Some((id, path)) = app.remote.ssh_target(tab)
             && crate::menu::plain_row(

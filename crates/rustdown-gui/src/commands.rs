@@ -29,6 +29,7 @@ pub(crate) enum AppCommand {
     Tool(crate::editing::Tool),
     Save,
     SaveAs,
+    SaveToServer(TabId),
     /// Save every dirty tab.
     SaveAll,
     /// File → Print… (in the browser's print dialog).
@@ -374,6 +375,7 @@ impl RustdownApp {
                 }
             }
             AppCommand::SaveAll => self.save_all(),
+            AppCommand::SaveToServer(id) => self.choose_server_target(id),
             AppCommand::Print => self.print_document(ctx),
             AppCommand::ExportPdf => self.export_pdf(ctx),
             AppCommand::CloseActiveTab => self.request_close_tab(self.tab().id),
