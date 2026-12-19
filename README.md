@@ -12,23 +12,32 @@ Edit PHP, JavaScript, Python, SQL and Markdown in one native Windows app. Search
 
 **Windows 10 / 11 x64** · **12 languages** · **Portable ZIP or installer** · **MIT**
 
-| Download 1.6.0 | Choose this if you want to… |
+| Download 1.7.0 | Choose this if you want to… |
 | --- | --- |
-| **[Windows installer · Kurulum EXE](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.6.0/NotepadDot-1.6.0-setup.exe)** | Add a Start menu entry, register file types or enable Markdown preview in File Explorer. |
-| **[Portable edition · Taşınabilir ZIP](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.6.0/NotepadDot-1.6.0-portable.zip)** | Extract the ZIP and run `NotepadDot.exe`. Settings stay in the adjacent `data` folder. |
+| **[Windows installer · Kurulum EXE](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.7.0/NotepadDot-1.7.0-setup.exe)** | Add a Start menu entry, register file types or enable Markdown preview in File Explorer. |
+| **[Portable edition · Taşınabilir ZIP](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.7.0/NotepadDot-1.7.0-portable.zip)** | Extract the ZIP and run `NotepadDot.exe`. Settings stay in the adjacent `data` folder. |
 
 **Verify your download · İndirmeyi doğrulayın** — [GitHub Artifact Attestations](https://github.com/murathalacoglu-eng/notepad-dot/attestations) link the packages to the release workflow and source revision. Windows Authenticode signatures are not included. Run the matching [GitHub CLI](https://cli.github.com/) command in your download folder.
 
 ```powershell
-gh attestation verify .\NotepadDot-1.6.0-setup.exe --repo murathalacoglu-eng/notepad-dot --source-ref refs/tags/v1.6.0 --signer-workflow murathalacoglu-eng/notepad-dot/.github/workflows/release.yml
-gh attestation verify .\NotepadDot-1.6.0-portable.zip --repo murathalacoglu-eng/notepad-dot --source-ref refs/tags/v1.6.0 --signer-workflow murathalacoglu-eng/notepad-dot/.github/workflows/release.yml
+gh attestation verify .\NotepadDot-1.7.0-setup.exe --repo murathalacoglu-eng/notepad-dot --source-ref refs/tags/v1.7.0 --signer-workflow murathalacoglu-eng/notepad-dot/.github/workflows/release.yml
+gh attestation verify .\NotepadDot-1.7.0-portable.zip --repo murathalacoglu-eng/notepad-dot --source-ref refs/tags/v1.7.0 --signer-workflow murathalacoglu-eng/notepad-dot/.github/workflows/release.yml
 ```
 
-İndirdiğiniz dosyaya uygun komutu PowerShell’de çalıştırın. GitHub kaydı dosyanın hangi kaynak koddan ve iş akışından üretildiğini doğrular. Windows yayıncı imzası (Authenticode) bulunmadığı için Windows yayıncı uyarısı gösterebilir. [Sürüm sayfasında](https://github.com/murathalacoglu-eng/notepad-dot/releases/tag/v1.6.0) SHA-256 dosyaları da bulunur.
+İndirdiğiniz dosyaya uygun komutu PowerShell’de çalıştırın. GitHub kaydı dosyanın hangi kaynak koddan ve iş akışından üretildiğini doğrular. Windows yayıncı imzası (Authenticode) bulunmadığı için Windows yayıncı uyarısı gösterebilir. [Sürüm sayfasında](https://github.com/murathalacoglu-eng/notepad-dot/releases/tag/v1.7.0) SHA-256 dosyaları da bulunur.
 
-**[What’s new in 1.6.0 · Yenilikler](docs/releases/1.6.0.md)** · [Code](#code-editor) · [Large files](#large-file-editor-for-windows) · [File transfers](#ftp-ftps-and-sftp-editor-for-windows) · [SSH](#ssh-terminal--ssh-terminali) · [Markdown](#markdown-logs-and-everyday-text) · [Build](#build-from-source)
+**[What’s new in 1.7.0 · Yenilikler](docs/releases/1.7.0.md)** · [Code](#code-editor) · [Large files](#large-file-editor-for-windows) · [File transfers](#ftp-ftps-and-sftp-editor-for-windows) · [SSH](#ssh-terminal--ssh-terminali) · [Markdown](#markdown-logs-and-everyday-text) · [Build](#build-from-source)
 
-## New in 1.6.0 · Yenilikler
+## New in 1.7.0 · Yenilikler
+
+- **Manage files in the sidebar.** Select several items with Ctrl or Shift. Copy, cut, paste or duplicate with Ctrl+D. Hover over a folder while dragging to expand it. Use ★ to bookmark the selected folder.
+- **Resolve conflicts once.** Merge folders, keep both versions or apply a decision to the remaining conflicts. Compare a server directory with a local folder before copying.
+- **Review transfers.** Open **Transfers** beside **Edit** to see sources and destinations. Click **Problems** to isolate errors and cancellations.
+- **Faster navigation.** File name filters avoid allocating a lowercase copy of each ASCII name. Long UTF-8 documents use a faster cursor lookup.
+
+**Türkçe** · Birden fazla dosya seçin, klasörleri birleştirin ve aynı isimli dosyalar için toplu karar verin. Alt çubuktan **Aktarımlar** panelini açın. **Sorunlar** düğmesiyle hataları ve iptal edilen işlemleri inceleyin. [Kullanım kılavuzu](docs/editor-kilavuzu.md)
+
+### 1.6.0
 
 - **Two panels at once.** Drag **Folders** to one edge and **FTP/SFTP** to the other. Resize using the wider dividers. Double-click a divider to reset it. The layout survives a restart.
 - **Two-way file transfers.** Drop a file or folder on the other panel to copy it. Create and organize files on the server, or save an untitled document directly to an FTP/SFTP account.
@@ -69,7 +78,7 @@ gh attestation verify .\NotepadDot-1.6.0-portable.zip --repo murathalacoglu-eng/
 
 Notepad. has **54 code and configuration profiles** plus plain text and Markdown. Built-in Tree-sitter syntax checks cover PHP, SQL, JavaScript, TypeScript, TSX, Python, HTML, CSS, XML and JSON. Other profiles offer highlighting and word suggestions. Local analysis has limits on files over 1 MiB and very long lines. For type-aware features, configure a trusted local language server. The editor does not install one automatically.
 
-**Find the active file.** Double-click a saved tab or right-click it and choose **Show in folder**. The sidebar expands the path and selects the file. Files outside the current workspace open their containing folder. FTP/SFTP tabs reveal the file on the server.
+**Find the active file.** Double-click a saved tab to select it in the sidebar. Right-click a local tab and choose **Show in folder** to select it in Windows Explorer. For a remote tab, use **Show on server**.
 
 **Reopen a closed tab.** Press **Ctrl+Shift+T** or right-click a tab or empty space on the tab bar and select **Reopen closed tab**. Repeat to restore earlier tabs. The history stays in this window for up to 20 tabs. Saved files reopen from disk. Untitled text is kept in memory only, with a 16 MiB total limit. Closing the window clears the history.
 
@@ -106,9 +115,11 @@ Working with a big log file? Open it with **Ctrl+O**. At 8 MiB, Notepad. switche
 
 **Filter by name.** Expand a matching remote folder to see its contents. Its children remain visible even if their names do not contain the search text. Press **Esc** in the field or click **×** to clear it.
 
-**Explorer and transfers.** Click a folder to expand it in the tree. Double-click to enter it. A thin line under **Refresh** shows that a request is in progress. The search box and file list stay in place while the folder loads. With a file or folder focused, use **F2** to rename it or **Delete** to review a deletion. Read-only accounts disable both commands. Hover over toolbar icons for hints. Click the **Transfers** heading and drag the top edge to resize the panel. Collapse the panel to keep transfers running. Closing it disconnects, cancels the current and queued transfers, and keeps the panel hidden across restarts until you choose **View → Transfers**. Connection failures still open a dialog with retry and connection settings.
+**Explorer and transfers.** Click a folder to expand it or double-click to enter it. Use **F2** to rename a focused item and **Delete** to review a deletion. Open **Transfers** from the status bar and drag the top edge to resize the panel. Click a source or destination to copy its path, or a status icon to copy the row. **Problems** filters errors and cancellations. Hiding the panel from **View** keeps the queue running. The panel’s × button disconnects and cancels the queue. History lasts until you clear it or exit.
 
-**Folders.** Right-click a folder and choose **Download**, then pick its parent folder on your PC. The app creates a new folder with the original name and keeps empty subfolders. It stops if the destination already exists. Confirming **Delete** permanently removes the folder and all its contents, including hidden files. Cancelling a batch leaves completed changes in place. Cancelling a new upload keeps the expanded folders open.
+**Compare and copy.** Right-click the remote path to compare the current directory with a local folder. Review the differences and choose a direction. To copy between two accounts, right-click another account and open it in the second panel. Data passes through your PC.
+
+**Folders.** Right-click a folder and choose **Download**, then pick its parent folder on your PC. The app creates a new folder with the original name and keeps empty subfolders. Existing folders merge. Choose whether to overwrite, skip or keep both versions when file names conflict. You can apply one decision to the remaining conflicts. Confirming **Delete** permanently removes the folder and all its contents, including hidden files. Cancelling a batch leaves completed changes in place. Cancelling a new upload keeps the expanded folders open.
 
 **Transfer speed.** In the account’s **Advanced settings → Parallel transfers**, choose 1–8 simultaneous connections for multi-file operations (default 3). If the server refuses extra connections, the remaining ones continue. This setting does not split individual files or guarantee a particular speed.
 
@@ -145,9 +156,11 @@ parallel = 3
 
 **Ada göre filtreleme.** Aramayla bulduğunuz uzak klasörü genişlettiğinizde içeriği de görünür. **Esc** veya **×** ile aramayı temizlediğinizde açık klasörler korunur.
 
-**Gezgin ve aktarımlar.** Klasörü ağaçta genişletmek için bir kez, içine girmek için iki kez tıklayın. Klasör yüklenirken **Yenile** simgesinin altında ince bir çizgi görünür. Arama kutusu ve dosya listesi yerinde kalır. Dosya veya klasör seçiliyken **F2** ile adını değiştirebilir, **Delete** ile silme onayını açabilirsiniz. Bu işlemler salt okunur hesaplarda devre dışıdır. Araç simgelerinin açıklamalarını görmek için üzerlerinde bekleyin. **Aktarımlar** başlığına tıklayarak paneli genişletin ve üst kenarından sürükleyerek boyutunu ayarlayın. Paneli daraltırsanız aktarımlar sürer. Paneli kapatırsanız bağlantı kesilir ve bekleyen işler iptal edilir. **Görünüm → Aktarımlar** seçilene kadar uygulamayı yeniden başlattığınızda da kapalı kalır. Bağlantı hatalarında açılan pencereden yeniden deneyebilir veya bağlantı ayarlarını düzenleyebilirsiniz.
+**Gezgin ve aktarımlar.** Klasörü genişletmek için tıklayın, içine girmek için çift tıklayın. Seçili öğeyi **F2** ile yeniden adlandırın veya **Delete** ile silme onayını açın. Alt çubuktan **Aktarımlar** panelini açın. Üst kenarı sürükleyerek boyutunu değiştirin. Yolu kopyalamak için kaynağa veya hedefe, satırı kopyalamak için durum simgesine tıklayın. **Sorunlar** ile hataları ve iptalleri süzün. Paneli **Görünüm** menüsünden gizlerseniz aktarımlar sürer. Paneldeki × bağlantıyı keser ve kuyruğu iptal eder. Geçmiş siz temizleyene veya uygulamadan çıkana kadar saklanır.
 
-**Klasörler.** Klasöre sağ tıklayıp **İndir** seçeneğini kullanın. Bilgisayarınızda hedef olarak bir üst klasörü seçin. Uygulama aynı adla yeni bir klasör oluşturur ve boş alt klasörleri de korur. Hedefte aynı adlı bir klasör varsa işlem durur. Silmeyi onaylarsanız gizli dosyalar dahil tüm içerik kalıcı olarak silinir. Toplu işlemi iptal etmek tamamlanan adımları geri almaz. Yeni bir yüklemeyi iptal ederseniz açık klasörler korunur.
+**Karşılaştırma ve kopyalama.** Sunucu yoluna sağ tıklayarak açık dizini yerel bir klasörle karşılaştırın. Farkları inceleyip aktarım yönünü seçin. İki hesap arasında kopyalamak için diğer hesaba sağ tıklayıp ikinci panelde açın. Veri bilgisayarınız üzerinden geçer.
+
+**Klasörler.** Klasöre sağ tıklayıp **İndir** seçeneğini kullanın. Bilgisayarınızda hedef olarak bir üst klasörü seçin. Uygulama aynı adla yeni bir klasör oluşturur ve boş alt klasörleri de korur. Aynı adlı klasörler birleştirilir. Çakışan dosyaların üzerine yazabilir, bu dosyaları atlayabilir veya iki kopyayı da saklayabilirsiniz. Kararınızı kalan çakışmalara uygulayabilirsiniz. Silmeyi onaylarsanız gizli dosyalar dahil tüm içerik kalıcı olarak silinir. Toplu işlemi iptal etmek tamamlanan adımları geri almaz. Yeni bir yüklemeyi iptal ederseniz açık klasörler korunur.
 
 **Önizleme sınırları.** Uzak dosya önce geçici klasöre indirilir. PDF için üst sınır 128 MiB, PNG, JPEG, WebP, GIF, BMP, ICO ve TIFF için 48 megapiksel ve çözülen veride 256 MiB’dir. Yalnızca ilk kare gösterilir. SVG dosyaları kaynak metin olarak açılır.
 
@@ -257,7 +270,7 @@ Dosyanın tamamında arama yapın, ardından değiştirmek istediğiniz bölümd
 
 [Kod editörü kılavuzu](docs/kod-editoru.md) · [Metin düzenleme araçları](docs/editor-kilavuzu.md) · [Örnek proje](docs/kod-ornekleri/) · [Yazım örneği](docs/Yazim.txt) · [Uzak dosyalar](#ftpsftp-ile-uzak-dosya-düzenleme) · [SSH terminali](#ssh-terminal--ssh-terminali)
 
-- **Klasörde göster** · Yerel veya uzak klasörün üzerindeyken **F5** ile o klasörü yenileyin. Kayıtlı dosyanın sekmesine çift tıklayın veya sağ tıklayıp **Klasörde göster** seçeneğini kullanın. Soldaki panel dosyanın bulunduğu klasörü açıp dosyayı seçer. FTP/SFTP dosyaları ilgili sunucuda gösterilir.
+- **Klasörde göster** · Yerel veya uzak klasörün üzerindeyken **F5** ile o klasörü yenileyin. Sekmeye çift tıklayarak dosyayı yan panelde seçin. Yerel sekmeye sağ tıklayıp **Klasörde göster** ile Windows Gezgini’ni açın. FTP/SFTP için **Sunucuda göster** seçeneğini kullanın.
 - **Kapatılan sekmeyi geri açma** · **Ctrl+Shift+T** tuşlarına basın veya sekmeye ya da sekme çubuğundaki boş alana sağ tıklayıp **Kapatılan sekmeyi geri aç** seçeneğini kullanın. Tekrar bastığınızda bir önceki sekmeye dönersiniz. Son 20 sekmenin geçmişi pencere kapanınca temizlenir. Kayıtlı dosyalar diskten okunur. Adsız metinler yalnızca bellekte, toplam 16 MiB sınırıyla tutulur.
 - **Kod katlama** · Birden çok satıra yayılan `{ }`, `[ ]` ve `( )` bloklarını soldaki okla veya **Ctrl+Alt+B** ile açıp kapatın. **Ctrl+Shift+P** ile komut paletini açıp **Tümünü genişlet** komutunu seçebilirsiniz.
 - **Kod düzenleme** · 54 kod ve yapılandırma profili arasından dosya türü otomatik seçilir. **Ctrl+Boşluk** ile önerileri açın, **Tab** ile ilk öneriyi kabul edin. **F12** tanımı arar, **F8** sonraki soruna gider. **Ctrl+Shift+P** komut paletini açar. Sözdizimi denetimi ve dil sunucusu desteği dile göre değişir.
