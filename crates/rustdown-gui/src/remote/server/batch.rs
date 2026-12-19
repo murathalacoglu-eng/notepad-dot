@@ -1,6 +1,6 @@
 //! A single confirmed operation owns the worker pool. Reuse the authenticated
 //! connection and let the remaining workers share the same file list.
-use super::{Account, Connection, Progress, Result, Server, connect, err, safe_name};
+use super::{Account, Connection, Hash, Progress, Result, Server, connect, err, safe_name};
 use crate::remote::{
     MAX_PARALLEL, destination, join, local_name, parent_dir, sensitive, valid_path,
 };
@@ -114,7 +114,7 @@ fn local_child(parent: &Path, relative: &str) -> Result<PathBuf> {
     }
     Ok(path)
 }
-fn linked(meta: &fs::Metadata) -> bool {
+pub(in crate::remote) fn linked(meta: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt as _;
@@ -126,6 +126,32 @@ fn linked(meta: &fs::Metadata) -> bool {
     {
         meta.is_symlink()
     }
+}
+
+pub(in crate::remote) fn existing_local(path: &Path, directory: bool) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(meta)
+            if !linked(&meta)
+                && if directory {
+                    meta.is_dir()
+                } else {
+                    meta.is_file()
+                } =>
+        {
+            Ok(true)
+        }
+        Ok(_) => Err(format!(
+            "{} · {}",
+            path.display(),
+            tr!("Incompatible target", "Hedef türü uyumsuz")
+        )),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("{} · {e}", path.display())),
+    }
+}
+
+pub(in crate::remote) fn local_hash(path: &Path, progress: &Progress) -> Result<Hash> {
+    progress.copy(fs::File::open(path).map_err(err)?, std::io::sink())
 }
 
 struct Tree {
@@ -320,11 +346,96 @@ impl Server {
         local: &Path,
         progress: &Progress,
     ) -> Result<()> {
-        let mut temp =
-            tempfile::NamedTempFile::new_in(local.parent().ok_or_else(invalid)?).map_err(err)?;
-        self.download(remote, temp.as_file_mut(), progress)?;
+        self.download_known(remote, local, progress, None)
+    }
+    fn download_known(
+        &mut self,
+        remote: &str,
+        local: &Path,
+        progress: &Progress,
+        known: Option<&super::Entry>,
+    ) -> Result<()> {
+        let parent = local.parent().ok_or_else(invalid)?;
+        if !existing_local(parent, true)? {
+            return Err(invalid());
+        }
+        use super::{Decision, conflict};
+        let new;
+        let mut local = local;
+        let mut choice = Decision::Replace;
+        let base = if existing_local(local, false)? {
+            let fresh;
+            let entry = if let Some(entry) = known {
+                Some(entry)
+            } else {
+                fresh = self.list(parent_dir(remote))?;
+                fresh
+                    .iter()
+                    .find(|e| join(parent_dir(remote), &e.name) == remote)
+            };
+            choice = progress.decide(
+                remote,
+                &local.display().to_string(),
+                (entry.and_then(|e| e.modified), conflict::local_time(local)),
+                (
+                    entry.map(|e| e.size),
+                    fs::metadata(local).ok().map(|m| m.len()),
+                ),
+            )?;
+            match choice {
+                Decision::Skip => {
+                    progress.transferred(remote, &local.display().to_string(), true);
+                    return Ok(());
+                }
+                Decision::Both => {
+                    let name = local_name(local)?;
+                    new = (2..=10000)
+                        .map(|n| parent.join(conflict::numbered(name, n)))
+                        .find(|p| matches!(p.try_exists(), Ok(false)))
+                        .ok_or_else(invalid)?;
+                    local = &new;
+                    let _ = progress.conflicts.local_copy.set(local.to_owned());
+                    None
+                }
+                _ => Some(local_hash(local, progress)?),
+            }
+        } else {
+            None
+        };
+        let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(err)?;
+        let hash = self.download(remote, temp.as_file_mut(), progress)?;
+        temp.as_file().sync_all().map_err(err)?;
+        temp.as_file_mut().rewind().map_err(err)?;
+        if progress.copy(temp.as_file_mut(), std::io::sink())? != hash {
+            return Err("SHA-256".into());
+        }
         progress.check()?;
-        temp.persist_noclobber(local).map_err(err)?;
+        if let Some(expected) = base {
+            if choice == Decision::Different && hash == expected {
+                progress.skip();
+                progress.transferred(remote, &local.display().to_string(), true);
+                return Ok(());
+            }
+            if choice == Decision::Backup {
+                conflict::backup(
+                    fs::File::open(local).map_err(err)?,
+                    &local.display().to_string(),
+                    progress,
+                )?;
+            }
+            if !existing_local(local, false)? || local_hash(local, progress)? != expected {
+                return Err(format!(
+                    "{} · {}",
+                    local.display(),
+                    tr!("File changed", "Dosya değişti")
+                ));
+            }
+            progress.check()?;
+            temp.persist(local).map_err(err)?;
+        } else {
+            temp.persist_noclobber(local).map_err(err)?;
+        }
+        progress.transferred(remote, &local.display().to_string(), false);
         Ok(())
     }
     pub(in crate::remote) fn download_tree(
@@ -347,13 +458,40 @@ impl Server {
             .iter()
             .map(|s| path(s))
             .collect::<Result<Vec<_>>>()?;
-        // Create every directory exclusively, including the root. Never follow
-        // an existing junction or merge a download into an unrelated tree.
+        // Visit parents first. Refuse aliases, junctions and type changes.
+        if !existing_local(dest, true)? {
+            return Err(invalid());
+        }
+        let mut seen = std::collections::HashSet::new();
+        for path in dirs.iter().chain(&files) {
+            if !seen.insert(path.to_string_lossy().to_lowercase()) {
+                return Err(format!("{} · {}", path.display(), invalid()));
+            }
+        }
         for dir in dirs {
             progress.check()?;
-            fs::create_dir(&dir).map_err(|e| format!("{} · {e}", dir.display()))?;
+            if !existing_local(&dir, true)? {
+                fs::create_dir(&dir).map_err(|e| format!("{} · {e}", dir.display()))?;
+            }
         }
         let pairs: Vec<_> = plan.files.into_iter().zip(files).collect();
+        progress.conflicts.bulk.store(true, Ordering::Relaxed);
+        let mut metadata = std::collections::HashMap::new();
+        let mut visited = std::collections::HashSet::new();
+        let mut count = 0;
+        for (remote, path) in &pairs {
+            progress.check()?;
+            if existing_local(path, false)? {
+                count += 1;
+                let parent = parent_dir(remote);
+                if visited.insert(parent) {
+                    for entry in self.list(parent)? {
+                        metadata.insert(join(parent, &entry.name), entry);
+                    }
+                }
+            }
+        }
+        progress.conflicts.count.store(count, Ordering::Relaxed);
         transfer(
             self,
             account,
@@ -361,7 +499,7 @@ impl Server {
             &pairs,
             |client, (remote, local)| {
                 client
-                    .download_file(remote, local, progress)
+                    .download_known(remote, local, progress, metadata.get(remote))
                     .map_err(|e| format!("{remote} · {e}"))
             },
         )
@@ -406,7 +544,19 @@ impl Server {
                 return Err(tr!("Link skipped", "Bağlantı atlandı").into());
             }
             if meta.is_dir() {
-                self.mkdir(&remote)?;
+                progress.conflicts.bulk.store(true, Ordering::Relaxed);
+                if let Err(reason) = self.mkdir(&remote) {
+                    // 550 also means permission denied or a name collision with a file.
+                    // Merge only an exact directory entry, never a link.
+                    let parent = parent_dir(&remote);
+                    if !self
+                        .list(parent)?
+                        .iter()
+                        .any(|e| e.dir && join(parent, &e.name) == remote)
+                    {
+                        return Err(format!("{remote} · {reason}"));
+                    }
+                }
                 for entry in fs::read_dir(local).map_err(err)? {
                     let child = entry.map_err(err)?.path();
                     let name = local_name(&child)?;
@@ -418,6 +568,29 @@ impl Server {
                 files.push((remote, local));
             }
         }
+        // Scan each destination directory once. publish still rechecks the
+        // target immediately before committing a replacement or new name.
+        let mut listings = std::collections::HashMap::new();
+        let mut conflicts = 0;
+        let mut seen = std::collections::HashSet::new();
+        for (remote, _) in &files {
+            progress.check()?;
+            if !seen.insert(remote) {
+                return Err(format!("{remote} · {}", invalid()));
+            }
+            let dir = parent_dir(remote);
+            if !listings.contains_key(dir) {
+                listings.insert(dir, self.list(dir)?);
+            }
+            if listings.get(dir).is_some_and(|entries| {
+                entries
+                    .iter()
+                    .any(|e| remote.rsplit('/').next() == Some(e.name.as_str()))
+            }) {
+                conflicts += 1;
+            }
+        }
+        progress.conflicts.count.store(conflicts, Ordering::Relaxed);
         transfer(
             self,
             account,
@@ -426,7 +599,13 @@ impl Server {
             |client, (remote, local)| {
                 let file = fs::File::open(local).map_err(err)?;
                 client
-                    .publish(remote, file, None, progress)
+                    .publish_known(
+                        remote,
+                        file,
+                        &local.display().to_string(),
+                        progress,
+                        listings.get(parent_dir(remote)).ok_or_else(invalid)?,
+                    )
                     .map(|_| ())
                     .map_err(|e| format!("{remote} · {e}"))
             },

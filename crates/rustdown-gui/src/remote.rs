@@ -1,4 +1,8 @@
 //! Remote documents belong to their opening account, not the current sidebar.
+mod activity;
+mod compare;
+pub(crate) mod desktop;
+pub(crate) mod drag;
 pub(crate) mod preview;
 mod profiles_text;
 #[cfg(windows)]
@@ -133,6 +137,8 @@ struct Account {
     timeout: u16,
     #[serde(default = "default_parallel")]
     parallel: u8,
+    upload_policy: Option<server::Decision>,
+    download_policy: Option<server::Decision>,
     local: String,
     codec: String,
     filename_codec: String,
@@ -201,10 +207,15 @@ enum Action {
     Expand,
     Open,
     Download(PathBuf),
+    Take(PathBuf),
+    SendMove(PathBuf),
     DownloadTree(PathBuf),
+    DownloadMany(PathBuf, Arc<Vec<String>>),
+    Compare(PathBuf, bool),
     UploadMany(Arc<Vec<PathBuf>>),
+    Bridge(Arc<RemoteItem>),
     Upload(PathBuf),
-    SaveAs(Option<u64>, Arc<String>, Encoding),
+    SaveAs(Option<u64>, Arc<String>, Encoding, String),
     Save(u64, Arc<String>, Encoding, Hash),
     Large(u64, PathBuf, Hash),
     Mkdir,
@@ -224,11 +235,26 @@ impl Action {
                 | Self::Open
                 | Self::Download(_)
                 | Self::DownloadTree(_)
+                | Self::DownloadMany(..)
+                | Self::Compare(..)
         )
     }
-    const fn requires_confirmation(&self) -> bool {
-        // Save already names the tab's original account, path and expected hash.
-        self.writes() && !matches!(self, Self::Save(..) | Self::Large(..))
+    fn requires_confirmation(&self) -> bool {
+        // The name and Save As forms already identify the exact destination.
+        if let Self::Upload(path) = self {
+            return local_name(path).map_or(true, sensitive);
+        }
+        matches!(
+            self,
+            Self::Delete(_)
+                | Self::Take(_)
+                | Self::SendMove(_)
+                | Self::Rename(_)
+                | Self::Move(_)
+                | Self::Copy(_)
+                | Self::UploadMany(_)
+                | Self::Bridge(_)
+        )
     }
     const fn tab(&self) -> Option<u64> {
         match self {
@@ -256,6 +282,7 @@ impl Job {
     }
 }
 enum Outcome {
+    Compared(compare::Comparison),
     Listed(Vec<Entry>),
     Loaded(PathBuf, tempfile::TempDir, Hash),
     Written(Hash),
@@ -263,9 +290,12 @@ enum Outcome {
     Done,
 }
 struct TransferLog {
+    time: String,
     account: String,
     operation: &'static str,
-    path: String,
+    source: String,
+    target: String,
+    skipped: bool,
     error: Option<String>,
 }
 struct Running {
@@ -276,8 +306,28 @@ struct Running {
     progress: Arc<Progress>,
     start: Instant,
 }
+struct FileRow {
+    depth: usize,
+    parent: Arc<str>,
+    entry: Option<usize>,
+}
+
+impl FileRow {
+    fn get<'a>(&self, view: &'a View) -> Option<&'a Entry> {
+        let entries = if self.parent.as_ref() == view.dir {
+            &view.rows
+        } else {
+            view.branches.get(self.parent.as_ref())?
+        };
+        entries.get(self.entry?)
+    }
+}
+
 #[derive(Default)]
 struct View {
+    visible: std::cell::OnceCell<Vec<FileRow>>,
+    offset: f32,
+    restore_offset: bool,
     dir: String,
     rows: Vec<Entry>,
     branches: HashMap<String, Vec<Entry>>,
@@ -313,6 +363,15 @@ pub(crate) struct RemoteItem {
     pub(crate) dir: bool,
 }
 impl View {
+    fn expanded(&mut self, path: &str, rows: Vec<Entry>) {
+        self.visible.take();
+        if self.dir == path {
+            self.rows = rows;
+        } else if self.contains_directory(path) {
+            self.branches.insert(path.to_owned(), rows);
+        }
+    }
+
     fn reveal_file(&mut self, path: &str) -> bool {
         let parent = parent_dir(path);
         let rows = if self.dir == parent {
@@ -325,6 +384,7 @@ impl View {
             return false;
         }
         self.filter.clear();
+        self.visible.take();
         self.hidden |= path.split('/').any(|part| part.starts_with('.'));
         path.clone_into(&mut self.selected);
         self.scroll_to_selection = true;
@@ -343,6 +403,7 @@ impl View {
         })
     }
     fn collapse(&mut self, path: &str) {
+        self.visible.take();
         self.branches
             .retain(|p, _| p != path && !p.strip_prefix(path).is_some_and(|s| s.starts_with('/')));
     }
@@ -350,6 +411,9 @@ impl View {
 #[derive(Default)]
 #[allow(clippy::struct_excessive_bools)]
 pub(crate) struct Remote {
+    pub(crate) desktop: desktop::Desktop,
+    peer: Option<String>,
+    comparison: Option<compare::Comparison>,
     #[cfg(windows)]
     pub(crate) ssh: ui::ssh::Workspace,
     accounts: Vec<Account>,
@@ -358,6 +422,9 @@ pub(crate) struct Remote {
     pub(crate) show_queue: bool,
     pub(crate) hide_transfers: bool,
     history: VecDeque<TransferLog>,
+    // Offsets from the oldest record stay valid when new rows arrive at the front.
+    problems: Vec<usize>,
+    problems_only: bool,
     failure_notice: Option<String>,
     focus_name: bool,
     #[cfg(windows)]
@@ -452,6 +519,13 @@ impl Remote {
         self.accounts_panel = false;
         if open {
             self.parked_account = self.active.take();
+            if let Some(view) = self
+                .parked_account
+                .as_ref()
+                .and_then(|id| self.views.get_mut(id))
+            {
+                view.restore_offset = true;
+            }
         }
         self.drop_target = None;
         open
@@ -478,21 +552,15 @@ impl Remote {
         if let Some(worker) = &run.worker {
             crate::win_ffi::interrupt_transfer(worker);
         }
-        let account = self
-            .get(&run.job.account)
-            .map_or_else(String::new, |a| a.name.clone());
         tr!("Cancelled", "İptal edildi").clone_into(&mut self.message);
-        self.history.push_front(TransferLog {
-            account,
-            operation: run.job.action.label(),
-            path: run.job.path,
-            error: Some(self.message.clone()),
-        });
-        self.history.truncate(50);
+        self.log_transfer(&run.job, Some(&run.progress), Some(self.message.clone()));
         true
     }
     pub(crate) fn disconnect_all(&mut self) -> bool {
-        self.queue.clear();
+        self.desktop.places = self.locations();
+        self.peer = None;
+        self.comparison = None;
+        self.cancel_queue(None);
         self.confirm = None;
         self.login = None;
         self.login_secret = zeroize::Zeroizing::default();
@@ -513,6 +581,10 @@ impl Remote {
         self.cancel_current()
     }
     pub(crate) fn stop_for_exit(&mut self) -> bool {
+        if self.desktop.stopping() {
+            self.exit_after_replace = true;
+            return false;
+        }
         #[cfg(windows)]
         if !self.ssh.confirm_exit() {
             return false;
@@ -606,6 +678,35 @@ impl Remote {
     fn browse(&mut self, id: &str, path: String) {
         self.enqueue(id, path, Action::List);
     }
+    fn last_dir(&self, a: &Account) -> String {
+        self.desktop
+            .places
+            .sessions
+            .get(&a.id)
+            .filter(|v| valid_path(&v.dir))
+            .map_or_else(|| a.root.clone(), |v| v.dir.clone())
+    }
+    pub(crate) fn locations(&self) -> desktop::Places {
+        let mut places = self.desktop.places.clone();
+        if let Some(id) = self.active.as_ref().or(self.parked_account.as_ref()) {
+            places.account = Some(id.clone());
+        }
+        for (id, v) in &self.views {
+            let mut expanded: Vec<_> = v.branches.keys().cloned().collect();
+            expanded.sort();
+            expanded.truncate(128);
+            places.sessions.insert(
+                id.clone(),
+                desktop::Location {
+                    dir: v.dir.clone(),
+                    expanded,
+                    selected: (!v.selected.is_empty()).then(|| v.selected.clone()),
+                    offset: v.offset.max(0.) as u32,
+                },
+            );
+        }
+        places
+    }
     pub(crate) fn tab_tooltip(&self, id: &str) -> String {
         self.get(id).map_or_else(String::new, |a| {
             format!(
@@ -641,7 +742,7 @@ impl Remote {
             && !self.views.contains_key(&id)
             && let Some(a) = self.get(&id)
         {
-            self.browse(&id, a.root.clone());
+            self.browse(&id, self.last_dir(a));
         }
         self.active = Some(id);
     }
@@ -654,8 +755,8 @@ impl Remote {
                 && !account.needs_login()
             {
                 let id = account.id.clone();
-                let path = account.root.clone();
-                if self.active.is_none() {
+                let path = self.last_dir(account);
+                if self.active.is_none() || self.desktop.places.account.as_ref() == Some(&id) {
                     self.active = Some(id.clone());
                 }
                 self.browse(&id, path);
@@ -664,6 +765,7 @@ impl Remote {
     }
     fn next(&mut self, ctx: &egui::Context) {
         if self.running.is_some()
+            || self.desktop.modal()
             || self.failure_notice.is_some()
             || self.confirm.is_some()
             || self.trust.is_some()
@@ -693,7 +795,19 @@ impl Remote {
             return;
         }
         let (tx, rx) = mpsc::channel();
-        let progress = Arc::new(Progress::default());
+        let mut progress = Progress::default();
+        progress.conflicts.ui = Some(ctx.clone());
+        progress.conflicts.policy = std::sync::Mutex::new(match j.action {
+            Action::Upload(_) | Action::UploadMany(_) | Action::Bridge(_) => a.upload_policy,
+            Action::Download(_) | Action::DownloadTree(_) | Action::DownloadMany(..) => {
+                a.download_policy
+            }
+            _ => None,
+        });
+        if let Action::Bridge(item) = &j.action {
+            progress.source = self.get(&item.account).cloned().map(Box::new);
+        }
+        let progress = Arc::new(progress);
         let repaint = ctx.clone();
         let job = j.clone();
         let worker_progress = progress.clone();
@@ -777,29 +891,123 @@ fn execute(account: &Account, job: &Job, progress: &Progress) -> Result<Outcome>
             return Ok(Outcome::Loaded(path, folder, hash));
         }
         Action::Download(local) => server.download_file(remote_path, local, progress)?,
+        Action::Take(local) => {
+            let expected = server.download(remote_path, std::io::sink(), progress)?;
+            server.download_file(remote_path, local, progress)?;
+            if progress.conflicts.skipped.load(Ordering::Relaxed) == 0 {
+                let dest = progress.conflicts.local_copy.get().unwrap_or(local);
+                if server::batch::local_hash(dest, progress)? != expected
+                    || server.download(remote_path, std::io::sink(), progress)? != expected
+                {
+                    return Err(tr!("File changed", "Dosya değişti").into());
+                }
+                progress.check()?;
+                server.remove(remote_path, false)?;
+            }
+        }
+        Action::SendMove(local) => {
+            if !server::batch::existing_local(local, false)? {
+                return Err("path".into());
+            }
+            let expected = server::batch::local_hash(local, progress)?;
+            server.upload_path(account, remote_path, local, progress)?;
+            if progress.conflicts.skipped.load(Ordering::Relaxed) == 0 {
+                let target = progress.conflicts.renamed.get().unwrap_or(remote_path);
+                if server.download(target, std::io::sink(), progress)? != expected
+                    || server::batch::local_hash(local, progress)? != expected
+                {
+                    return Err(tr!("File changed", "Dosya değişti").into());
+                }
+                progress.check()?;
+                #[cfg(windows)]
+                crate::win_ffi::explorer_operation(local, None).map_err(err)?;
+                #[cfg(not(windows))]
+                fs::remove_file(local).map_err(err)?;
+            }
+        }
+        Action::Compare(local, verify) => {
+            return compare::scan(
+                &mut server,
+                &account.id,
+                remote_path,
+                local,
+                *verify,
+                progress,
+            )
+            .map(Outcome::Compared);
+        }
+        Action::DownloadMany(dir, items) => {
+            progress.total.store(items.len(), Ordering::Relaxed);
+            progress.conflicts.count.store(
+                items.iter().filter(|n| dir.join(n).exists()).count(),
+                Ordering::Relaxed,
+            );
+            for name in items.iter() {
+                if !server::windows_component(name) {
+                    return Err(name.clone());
+                }
+                server.download_file(&join(remote_path, name), &dir.join(name), progress)?;
+                progress.completed.fetch_add(1, Ordering::Relaxed);
+            }
+        }
         Action::DownloadTree(parent) => {
             server.download_tree(account, remote_path, parent, progress)?;
         }
         Action::Upload(local) => server.upload_path(account, remote_path, local, progress)?,
         Action::UploadMany(files) => server.upload_many(account, remote_path, files, progress)?,
-        Action::SaveAs(Some(_), text, enc) => {
+        Action::Bridge(item) => {
+            let source = progress
+                .source
+                .as_deref()
+                .filter(|a| a.id == item.account && !a.needs_login())
+                .ok_or_else(|| {
+                    tr!("Connect to source first", "Önce kaynak sunucuya bağlanın").to_owned()
+                })?;
+            let Connection::Ready(mut input) = server::connect(source, progress)? else {
+                return Err(tr!(
+                    "Verify the source server first",
+                    "Önce kaynak sunucuyu doğrulayın"
+                )
+                .into());
+            };
+            let folder = tempfile::tempdir().map_err(err)?;
+            let name = item
+                .path
+                .rsplit('/')
+                .next()
+                .filter(|s| server::windows_component(s))
+                .ok_or("path")?;
+            let stage = folder.path().join(name);
+            if item.dir {
+                input.download_tree(source, &item.path, folder.path(), progress)?;
+            } else {
+                input.download_file(&item.path, &stage, progress)?;
+            }
+            drop(input);
+            progress.check()?;
+            server.upload_path(account, remote_path, &stage, progress)?;
+        }
+        Action::SaveAs(Some(_), text, enc, _) => {
             // Prepare the tab's private working file before publishing on the server.
             let (path, folder) = working_file(remote_path)?;
             crate::disk::io::atomic_write_text(&path, text, *enc).map_err(err)?;
-            let hash = server.publish(
+            let Some(hash) = server.publish_transfer(
                 remote_path,
                 fs::File::open(&path).map_err(err)?,
-                None,
+                tr!("Save to FTP/SFTP…", "FTP/SFTP’ye kaydet…"),
                 progress,
-            )?;
+            )?
+            else {
+                return Ok(Outcome::Done);
+            };
             return Ok(Outcome::Loaded(path, folder, hash));
         }
-        Action::SaveAs(None, text, enc) => {
+        Action::SaveAs(None, text, enc, _) => {
             let bytes = enc.checked(text).map_err(err)?;
-            server.publish(
+            server.publish_transfer(
                 remote_path,
                 std::io::Read::chain(enc.bom(), bytes.as_ref()),
-                None,
+                tr!("Save remote copy", "Sunucuda farklı kaydet"),
                 progress,
             )?;
         }
@@ -840,7 +1048,10 @@ fn execute(account: &Account, job: &Job, progress: &Progress) -> Result<Outcome>
             server.rename_new(remote_path, new, progress)?;
         }
         Action::New => {
-            server.publish(remote_path, std::io::empty(), None, progress)?;
+            let (path, folder) = working_file(remote_path)?;
+            fs::File::create(&path).map_err(err)?;
+            let hash = server.publish(remote_path, std::io::empty(), None, progress)?;
+            return Ok(Outcome::Loaded(path, folder, hash));
         }
     }
     Ok(Outcome::Done)
@@ -915,24 +1126,35 @@ impl RustdownApp {
                     ctx.request_repaint_after(Duration::from_millis(150));
                 }
                 other => {
-                    let j = r.job;
+                    let mut j = r.job;
+                    if matches!(j.action, Action::SaveAs(..))
+                        && let Some(actual) = r.progress.conflicts.renamed.get()
+                    {
+                        j.path.clone_from(actual);
+                    }
                     let id = &j.account;
                     let path = &j.path;
                     let Some(a) = self.remote.get(id).cloned() else {
                         return;
                     };
                     self.remote.message = format!("✓ {} · {}", a.name, path);
+                    let skipped = r.progress.conflicts.skipped.load(Ordering::Relaxed);
+                    if skipped != 0 {
+                        self.remote.message = format!(
+                            "{} · {} {skipped}",
+                            self.remote.message,
+                            tr!("Skipped", "Atlandı")
+                        );
+                    }
                     let outcome = other.unwrap_or_else(|_| {
                         Err(tr!("Connection failed", "Bağlantı kurulamadı").to_owned())
                     });
                     if !matches!(outcome, Ok(Outcome::Trust(_) | Outcome::Listed(_))) {
-                        self.remote.history.push_front(TransferLog {
-                            account: a.name.clone(),
-                            operation: j.action.label(),
-                            path: path.clone(),
-                            error: outcome.as_ref().err().cloned(),
-                        });
-                        self.remote.history.truncate(50);
+                        self.remote.log_transfer(
+                            &j,
+                            Some(&r.progress),
+                            outcome.as_ref().err().cloned(),
+                        );
                     }
                     match outcome {
                         Err(e) => {
@@ -954,15 +1176,26 @@ impl RustdownApp {
                             }
                         }
                         Ok(Outcome::Trust(pin)) => self.remote.trust = Some((j, pin)),
+                        Ok(Outcome::Compared(c)) => self.remote.comparison = Some(c),
                         Ok(Outcome::Listed(rows)) => {
+                            let restore = if matches!(j.action, Action::List)
+                                && !self.remote.views.contains_key(id)
+                            {
+                                self.remote
+                                    .desktop
+                                    .places
+                                    .sessions
+                                    .get(id)
+                                    .filter(|l| l.dir == *path)
+                                    .cloned()
+                            } else {
+                                None
+                            };
                             let v = self.remote.views.entry(id.clone()).or_default();
                             if matches!(j.action, Action::Expand) {
-                                if v.dir == *path {
-                                    v.rows = rows;
-                                } else if v.contains_directory(path) {
-                                    v.branches.insert(path.clone(), rows);
-                                }
+                                v.expanded(path, rows);
                             } else {
+                                v.visible.take();
                                 if v.dir != *path {
                                     // Entering a new directory sets a new search scope.
                                     v.filter.clear();
@@ -981,15 +1214,28 @@ impl RustdownApp {
                                         "{} artık mevcut değil",
                                         file
                                     ));
-                                    self.remote.failed = Some(j);
+                                    self.remote.failed = Some(j.clone());
+                                }
+                                if let Some(loc) = restore {
+                                    v.selected = loc.selected.unwrap_or_default();
+                                    v.offset = loc.offset as f32;
+                                    v.restore_offset = true;
+                                    for child in loc.expanded.into_iter().take(128).filter(|p| {
+                                        p.starts_with(&format!("{}/", path.trim_end_matches('/')))
+                                    }) {
+                                        self.remote.enqueue(&a.id, child, Action::Expand);
+                                    }
                                 }
                             }
                         }
                         Ok(Outcome::Loaded(local, folder, hash)) => {
+                            if matches!(j.action, Action::New) {
+                                self.remote.refresh_after_write(&j);
+                            }
                             if r.progress.cancel.load(Ordering::Acquire) {
                                 return;
                             }
-                            if let Action::SaveAs(Some(tab_id), text, enc) = &j.action {
+                            if let Action::SaveAs(Some(tab_id), text, enc, _) = &j.action {
                                 if let Some(tab) = self
                                     .tabs
                                     .iter_mut()
@@ -1090,8 +1336,12 @@ impl RustdownApp {
                         }
                         Ok(Outcome::Done) => {
                             let downloaded = match &j.action {
-                                Action::Download(file) => file.parent(),
-                                Action::DownloadTree(folder) => Some(folder.as_path()),
+                                Action::Download(file)
+                                | Action::Take(file)
+                                | Action::SendMove(file) => file.parent(),
+                                Action::DownloadTree(folder) | Action::DownloadMany(folder, _) => {
+                                    Some(folder.as_path())
+                                }
                                 _ => None,
                             };
                             if let Some(dir) = downloaded
@@ -1130,7 +1380,10 @@ impl RustdownApp {
         if let Some(local) = self.remote.paired.take() {
             self.open_path(local);
         }
-        if self.remote.exit_after_replace && self.remote.running.is_none() {
+        if self.remote.exit_after_replace
+            && self.remote.running.is_none()
+            && !self.remote.desktop.stopping()
+        {
             self.remote.exit_after_replace = false;
             self.request_exit();
             return;
@@ -1207,6 +1460,9 @@ impl Remote {
     }
 
     pub(crate) fn download_into(&mut self, item: &RemoteItem, dir: &Path) {
+        self.download_to(item, dir, false);
+    }
+    pub(crate) fn download_to(&mut self, item: &RemoteItem, dir: &Path, moving: bool) {
         let Some(name) = item
             .path
             .rsplit('/')
@@ -1219,6 +1475,8 @@ impl Remote {
         };
         let action = if item.dir {
             Action::DownloadTree(dir.to_path_buf())
+        } else if moving {
+            Action::Take(dir.join(name))
         } else {
             Action::Download(dir.join(name))
         };
@@ -1297,6 +1555,122 @@ impl RustdownApp {
 mod tests {
     use super::*;
     #[test]
+    fn new_file_save_is_a_single_action_and_opens_the_document() -> Result<()> {
+        let mut app = RustdownApp::default();
+        let account = Account::new();
+        let id = account.id.clone();
+        app.remote.accounts.push(account);
+        app.remote.checked = true;
+        app.remote.rename = Some((id.clone(), "/www".into(), NameMode::File));
+        app.remote.new_name = "app.php".into();
+        let driver = crate::test_harness::Harness::new();
+        let mut frame = |events| {
+            let mut raw = crate::diagnostics::diagnostics_raw_input();
+            raw.events = events;
+            driver.ctx.run(raw, |ctx| app.remote_dialogs(ctx))
+        };
+        let _ = frame(vec![]);
+        let _ = frame(vec![]);
+        let out = frame(vec![]);
+        let pos = crate::test_harness::find_text(&out, tr!("Save", "Kaydet"))
+            .ok_or("missing save button")?
+            .center();
+        let _ = frame(vec![egui::Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            let _ = frame(vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            }]);
+        }
+        assert!(app.remote.rename.is_none());
+        let job = app.remote.queue.pop_front().ok_or("no job")?;
+        assert!(matches!(job.action, Action::New) && !job.action.requires_confirmation());
+        assert_eq!(job.path, "/www/app.php");
+        let (local, folder) = working_file(&job.path)?;
+        fs::write(&local, []).map_err(err)?;
+        let (tx, rx) = mpsc::channel();
+        tx.send(Ok(Outcome::Loaded(local, folder, [42; 32])))
+            .map_err(err)?;
+        app.remote.running = Some(Running {
+            #[cfg(windows)]
+            worker: None,
+            job,
+            rx,
+            progress: Arc::default(),
+            start: Instant::now(),
+        });
+        app.remote_frame(&driver.ctx);
+        let origin = app.tab().remote.as_ref().ok_or("not opened")?;
+        assert_eq!(origin.account, id);
+        assert_eq!(origin.path, "/www/app.php");
+        assert!(!app.tab().doc.dirty && app.remote.confirm.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn closing_and_reopening_ftp_tab_preserves_the_active_tree() -> Result<()> {
+        let mut app = RustdownApp::default();
+        let mut h = crate::test_harness::Harness::with_sidebars();
+        app.explorer.pinned = true;
+        let account = Account::new();
+        let id = account.id.clone();
+        app.remote.accounts.push(account);
+        let mut view = View {
+            dir: "/site".into(),
+            filter: "www".into(),
+            selected: "/site/www/file40".into(),
+            rows: vec![Entry {
+                modified: None,
+                name: "www".into(),
+                dir: true,
+                size: 0,
+            }],
+            hidden: true,
+            offset: 220.,
+            restore_offset: true,
+            ..Default::default()
+        };
+        view.branches.insert(
+            "/site/www".into(),
+            (0..100)
+                .map(|n| Entry {
+                    modified: None,
+                    name: format!("file{n}"),
+                    dir: false,
+                    size: 0,
+                })
+                .collect(),
+        );
+        app.remote.views.insert(id.clone(), view);
+        app.remote.open_panel(id.clone());
+        app.show_remote_sidebar();
+        h.settle(&mut app);
+        let y = app.remote.views[&id].offset;
+        assert!(y > 0.);
+        for open in [false, true] {
+            let tab = h
+                .ctx
+                .read_response(egui::Id::new(("sidebar_tab", "ftp")))
+                .ok_or("no tab")?
+                .rect
+                .center();
+            h.click(&mut app, tab);
+            h.settle(&mut app);
+            assert_eq!(app.remote.panel_open(), open);
+        }
+        assert_eq!(app.remote.active.as_ref(), Some(&id));
+        let view = &app.remote.views[&id];
+        assert_eq!(view.filter, "www");
+        assert_eq!(view.selected, "/site/www/file40");
+        assert!(view.branches.contains_key("/site/www") && view.hidden);
+        assert!((view.offset - y).abs() < 1.);
+        assert!(app.remote.queue.is_empty());
+        Ok(())
+    }
+
+    #[test]
     fn sidebar_drop_copies_both_ways_without_changing_accounts() -> Result<()> {
         let folder = tempfile::tempdir().map_err(err)?;
         let file = folder.path().join("test.txt");
@@ -1316,11 +1690,13 @@ mod tests {
                 dir: "/www".into(),
                 rows: vec![
                     Entry {
+                        modified: None,
                         name: "inbox".into(),
                         dir: true,
                         size: 0,
                     },
                     Entry {
+                        modified: None,
                         name: "out.txt".into(),
                         dir: false,
                         size: 5,
@@ -1372,6 +1748,40 @@ mod tests {
             }
         }
         assert!(app.remote.queue.is_empty() && file.exists());
+        // Dwell without releasing the mouse, then drop onto a nested child.
+        let from = center(&h, remote("/www/out.txt"))?;
+        let to = center(&h, local(&dest))?;
+        let sub = dest.join("inner");
+        fs::create_dir(&sub).map_err(err)?;
+        h.hover(&mut app, from);
+        h.button(&mut app, from, egui::PointerButton::Primary, true);
+        h.hover(&mut app, to);
+        h.hover(&mut app, to);
+        h.wait(0.8);
+        h.hover(&mut app, to);
+        for _ in 0..50 {
+            h.settle(&mut app);
+            if h.ctx.read_response(local(&sub)).is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let inside = center(&h, local(&sub))?;
+        h.hover(&mut app, inside);
+        h.button(&mut app, inside, egui::PointerButton::Primary, false);
+        let j = app.remote.queue.pop_front().ok_or("nested drop")?;
+        assert!(matches!(j.action, Action::Download(p) if p==sub.join("out.txt")));
+        let from = center(&h, local(&file))?;
+        let to = center(&h, remote("/www/inbox"))?;
+        h.hover(&mut app, from);
+        h.button(&mut app, from, egui::PointerButton::Primary, true);
+        h.hover(&mut app, to);
+        h.hover(&mut app, to);
+        h.wait(0.8);
+        h.hover(&mut app, to);
+        let j = app.remote.queue.pop_front().ok_or("remote dwell")?;
+        assert!(matches!(j.action, Action::Expand) && j.path == "/www/inbox");
+        h.button(&mut app, to, egui::PointerButton::Primary, false);
         Ok(())
     }
 
@@ -1619,6 +2029,7 @@ mod tests {
                 View {
                     dir: "/".to_owned(),
                     rows: vec![Entry {
+                        modified: None,
                         name: name.into(),
                         dir: false,
                         size: 120,
@@ -1724,6 +2135,7 @@ mod tests {
             let mut view = View {
                 dir: "/".into(),
                 rows: vec![Entry {
+                    modified: None,
                     name: "src".into(),
                     dir: true,
                     size: 0,
@@ -1733,6 +2145,7 @@ mod tests {
             view.branches.insert(
                 "/src".into(),
                 vec![Entry {
+                    modified: None,
                     name: "demo2.txt".into(),
                     dir: false,
                     size: 100,
@@ -1788,14 +2201,93 @@ mod tests {
         }
     }
     #[test]
+    fn hidden_history_keeps_all_actual_routes_for_this_session() -> Result<()> {
+        let mut app = RustdownApp::default();
+        let remote = &mut app.remote;
+        remote.hide_transfers = true;
+        let mut a = Account::new();
+        a.name = "Site".into();
+        let job = Job {
+            account: a.id.clone(),
+            path: "/www".into(),
+            action: Action::Upload(PathBuf::from("source")),
+        };
+        remote.accounts.push(a);
+        let progress = Progress::default();
+        for n in 0..75 {
+            progress.transferred(
+                &format!("source/{n}.htm"),
+                &format!("/www/{n} (2).htm"),
+                n == 2,
+            );
+        }
+        remote.log_transfer(&job, Some(&progress), None);
+        assert_eq!(remote.history.len(), 75);
+        assert_eq!(remote.history[0].target, "/www/74 (2).htm");
+        assert_eq!(remote.history[74].source, "source/0.htm");
+        assert!(remote.history[72].skipped);
+        let down = Job {
+            account: job.account.clone(),
+            path: "/www/a.htm".into(),
+            action: Action::Download(PathBuf::from("saved.htm")),
+        };
+        remote.log_transfer(&down, None, Some("timeout".into()));
+        remote.queue.push_back(job);
+        remote.disconnect_all();
+        assert_eq!(remote.history.len(), 77);
+        assert_eq!(remote.history[1].source, "/www/a.htm");
+        assert_eq!(remote.history[1].target, "saved.htm");
+        assert!(remote.history[0].error.is_some());
+        assert_eq!(remote.problems.len(), 2);
+        remote.problems_only = true;
+        assert_eq!(
+            remote.history_row(0).map(|r| r.source.as_str()),
+            Some("source")
+        );
+        assert_eq!(
+            remote.history_row(1).map(|r| r.target.as_str()),
+            Some("saved.htm")
+        );
+        assert!(remote.history_row(2).is_none());
+        remote.hide_transfers = false;
+        remote.show_queue = true;
+        let h = crate::test_harness::Harness::new();
+        let frame = |app: &mut RustdownApp| {
+            h.ctx
+                .run(crate::diagnostics::diagnostics_raw_input(), |ctx| {
+                    app.remote_status(ctx);
+                })
+        };
+        let _ = frame(&mut app);
+        let out = frame(&mut app);
+        for label in [
+            tr!("Source", "Kaynak"),
+            tr!("Target", "Hedef"),
+            "saved.htm",
+            "/www/a.htm",
+        ] {
+            if crate::test_harness::find_text(&out, label).is_none() {
+                return Err(label.into());
+            }
+        }
+        app.remote.clear_history();
+        assert!(!app.remote.problems_only && app.remote.problems.is_empty());
+        assert!(app.remote.history.is_empty());
+        assert!(Remote::default().history.is_empty());
+        Ok(())
+    }
+    #[test]
     fn transfers_expand_and_reserve_no_space_when_closed() {
         use crate::test_harness::{Harness, SCREEN};
         let harness = Harness::new();
         let mut app = RustdownApp::default();
         app.remote.history.push_back(TransferLog {
+            time: "10:20".into(),
+            skipped: false,
+            source: "/Example.txt".into(),
             account: "Test".into(),
             operation: "Open",
-            path: "Example.txt".into(),
+            target: "Example.txt".into(),
             error: None,
         });
         let mut height = |expanded, hidden| {
@@ -1894,10 +2386,17 @@ mod tests {
             remote.accounts[0].readonly = false;
         }
         for action in [
+            Action::New,
+            Action::Mkdir,
+            Action::SaveAs(None, Arc::new(String::new()), Encoding::Utf8, "doc".into()),
             Action::Upload(PathBuf::from("new.txt")),
-            Action::SaveAs(None, Arc::new("copy".into()), Encoding::Utf8),
-            Action::Delete(false),
         ] {
+            assert!(!action.requires_confirmation());
+            remote.enqueue(&id, "/src/file.txt".into(), action);
+            remote.next(&ctx);
+            assert!(remote.confirm.is_none() && remote.login.take().is_some());
+        }
+        for action in [Action::Upload(PathBuf::from(".env")), Action::Delete(false)] {
             remote.enqueue(&id, "/src/file.txt".into(), action);
             remote.next(&ctx);
             assert!(remote.confirm.take().is_some());
@@ -1976,6 +2475,7 @@ mod tests {
             View {
                 dir: "/www".into(),
                 rows: vec![Entry {
+                    modified: None,
                     name: "src".into(),
                     dir: true,
                     size: 0,
@@ -2004,6 +2504,7 @@ mod tests {
         let mut view = View {
             dir: "/www".into(),
             rows: vec![Entry {
+                modified: None,
                 name: "src".into(),
                 dir: true,
                 size: 0,
@@ -2014,6 +2515,7 @@ mod tests {
         view.branches.insert(
             "/www/src".into(),
             vec![Entry {
+                modified: None,
                 name: ".env".into(),
                 dir: false,
                 size: 8,
@@ -2067,7 +2569,12 @@ mod tests {
         let job = Job {
             account: account.clone(),
             path: path.into(),
-            action: Action::SaveAs(Some(id), Arc::new("before".into()), Encoding::Utf8),
+            action: Action::SaveAs(
+                Some(id),
+                Arc::new("before".into()),
+                Encoding::Utf8,
+                "doc".into(),
+            ),
         };
         let (tx, rx) = mpsc::channel();
         tx.send(Ok(Outcome::Loaded(local, folder, [42; 32])))
@@ -2121,6 +2628,7 @@ mod tests {
         let mut view = View {
             dir: "/".into(),
             rows: vec![Entry {
+                modified: None,
                 name: "dest".into(),
                 dir: true,
                 size: 0,
@@ -2213,6 +2721,7 @@ mod tests {
                             attach,
                             Arc::new("İçerik\r\n".into()),
                             Encoding::Utf8,
+                            "doc".into(),
                         ),
                     };
                     let outcome = execute(&a, &job, &Progress::default())?;
@@ -2366,6 +2875,97 @@ mod tests {
                     .is_err()
             );
             assert!(client.remove_tree(&a, "/", &progress).is_err());
+            // Re-upload and re-download a populated folder. Keep unrelated
+            // children, cover both conflict choices and binary file replacement.
+            // Keep the connection's progress object so FTP data sockets are closed on EOF.
+
+            *progress.conflicts.policy.lock().map_err(err)? = Some(server::Decision::Skip);
+            let existing = dest.path().join("upload/note.txt");
+            fs::write(&existing, b"keep").map_err(err)?;
+            client.download_file(&note, &existing, &progress)?;
+            assert_eq!(fs::read(&existing).map_err(err)?, b"keep");
+            fs::write(folder.path().join("note.txt"), b"new bytes").map_err(err)?;
+            client.upload_path(&a, &nested, folder.path(), &progress)?;
+            assert_eq!(client.download(&note, std::io::sink(), &progress)?, first);
+            *progress.conflicts.policy.lock().map_err(err)? = Some(server::Decision::Replace);
+            client.upload_path(&a, &nested, folder.path(), &progress)?;
+            let other = dest.path().join("upload/local-only.txt");
+            fs::write(&other, b"safe").map_err(err)?;
+            client.download_tree(&a, &nested, dest.path(), &progress)?;
+            assert_eq!(fs::read(&existing).map_err(err)?, b"new bytes");
+            assert_eq!(fs::read(&other).map_err(err)?, b"safe");
+            assert_eq!(
+                fs::read(dest.path().join("upload/child/.hidden")).map_err(err)?,
+                b"sample"
+            );
+            let binary = join(&nested, "image.gif");
+            client.publish(&binary, &b"old"[..], None, &progress)?;
+            client.publish_transfer(&binary, &b"GIF89a\0\xff"[..], "image.gif", &progress)?;
+            let font = dest.path().join("font.woff");
+            fs::write(&font, b"old").map_err(err)?;
+            client.download_file(&binary, &font, &progress)?;
+            assert_eq!(fs::read(&font).map_err(err)?, b"GIF89a\0\xff");
+            assert!(
+                client
+                    .download_file(&binary, dest.path(), &progress)
+                    .is_err()
+            );
+            *progress.conflicts.policy.lock().map_err(err)? = Some(server::Decision::Both);
+            client.download_file(&note, &existing, &progress)?;
+            assert_eq!(
+                fs::read(existing.with_file_name("note (2).txt")).map_err(err)?,
+                b"new bytes"
+            );
+            client.upload_path(&a, &note, &existing, &progress)?;
+            assert_eq!(
+                client.download(&join(&nested, "note (2).txt"), std::io::sink(), &progress)?,
+                client.download(&note, std::io::sink(), &progress)?
+            );
+            *progress.conflicts.policy.lock().map_err(err)? = Some(server::Decision::Different);
+            let skipped = progress.conflicts.skipped.load(Ordering::Relaxed);
+            client.upload_path(&a, &note, &existing, &progress)?;
+            assert_eq!(
+                progress.conflicts.skipped.load(Ordering::Relaxed),
+                skipped + 1
+            );
+            *progress.conflicts.policy.lock().map_err(err)? = None;
+            let compared = compare::scan(
+                &mut client,
+                &a.id,
+                &nested,
+                &dest.path().join("upload"),
+                true,
+                &progress,
+            )?;
+            assert!(compared.identical("note.txt"));
+            if protocol != Protocol::Ftps {
+                let mut origin = a.clone();
+                origin.id = vault::unique();
+                let bridge = Job {
+                    account: a.id.clone(),
+                    path: join(&dir, "bridge.txt"),
+                    action: Action::Bridge(Arc::new(RemoteItem {
+                        account: origin.id.clone(),
+                        path: note.clone(),
+                        dir: false,
+                    })),
+                };
+                let mut stage = Progress::default();
+                stage.source = Some(Box::new(origin));
+                assert!(matches!(execute(&a, &bridge, &stage)?, Outcome::Done));
+                let dest_file = dest.path().join("verified.txt");
+                let take = Job {
+                    account: a.id.clone(),
+                    path: bridge.path,
+                    action: Action::Take(dest_file.clone()),
+                };
+                assert!(matches!(
+                    execute(&a, &take, &Progress::default())?,
+                    Outcome::Done
+                ));
+                assert_eq!(fs::read(dest_file).map_err(err)?, b"new bytes");
+                assert!(client.list(&dir)?.iter().all(|e| e.name != "bridge.txt"));
+            }
             client.remove_tree(&a, &nested, &progress)?;
             assert!(!client.list(&dir)?.iter().any(|e| e.name == "upload"));
             assert_eq!(client.download(&file, std::io::sink(), &progress)?, updated);

@@ -15,7 +15,15 @@ fn only_names_in_the_requested_subtree_match() -> std::io::Result<()> {
         scan(path, "index.php", &AtomicBool::new(false)).map_err(std::io::Error::other)
     };
     let results = run(root)?;
-    assert_eq!(results.rows.len(), 2);
+    assert_eq!(results.rows.len(), 3);
+    assert_eq!(
+        results
+            .rows
+            .iter()
+            .filter(|r| matches!(r.kind, RowKind::Folder { .. }))
+            .count(),
+        1
+    );
     let a = run(&root.join("a"))?;
     assert_eq!(a.rows.len(), 1);
     assert_eq!(a.rows[0].path, root.join("a/İndex.PHP"));
@@ -73,5 +81,59 @@ fn sidebar_search_clears_back_to_the_tree() -> Result<(), Box<dyn std::error::Er
     );
     assert!(!app.explorer.search.active());
     assert!(app.explorer.tree.is_some());
+    h.frame(&mut app, vec![egui::Event::Text("test".into())]);
+    for _ in 0..100 {
+        h.settle(&mut app);
+        if app.explorer.search.result.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let hit = &app
+        .explorer
+        .search
+        .result
+        .as_ref()
+        .ok_or("no folder response")?
+        .as_ref()
+        .map_err(Clone::clone)?
+        .rows
+        .first()
+        .ok_or("missing folder")?
+        .path;
+    let folder = hit.clone();
+    let center = h
+        .ctx
+        .read_response(egui::Id::new(("explorer_row", true, &folder)))
+        .ok_or("missing folder row")?
+        .rect
+        .center();
+    h.click(&mut app, center);
+    h.settle(&mut app);
+    let tree = app.explorer.tree.as_ref().ok_or("no tree")?;
+    assert!(!app.explorer.search.active());
+    assert_eq!(tree.selected(), Some(folder.as_path()));
+    assert!(tree.is_expanded(&folder));
     Ok(())
+}
+#[test]
+fn fast_search_preserves_turkish_and_mixed_case_matches() {
+    use crate::explorer_ui::{fold_name, name_matches};
+    for name in [
+        "INDEX.PHP",
+        "İstanbul.txt",
+        "test-Ğüş",
+        ".env",
+        "hello123",
+        "aBcABC",
+        "",
+    ] {
+        for query in ["", "İ", "ind", "pHp", "ğü", "ABC", ".en", "123", "xyz", "ı"] {
+            let needle = fold_name(query);
+            assert_eq!(
+                name_matches(name, &needle),
+                fold_name(name).contains(&needle)
+            );
+        }
+    }
 }

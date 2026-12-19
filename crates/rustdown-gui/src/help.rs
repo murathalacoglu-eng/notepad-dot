@@ -54,8 +54,8 @@ pub(crate) fn guide() -> [(&'static str, &'static str, AppCommand); 10] {
         (
             tr!("Search in folder", "Klasörde ara"),
             tr!(
-                "Search file names in subfolders. Click a result to open it. Esc clears the filter.",
-                "Alt klasörlerde dosya adı arayın. Açmak için sonuca tıklayın. Esc filtreyi temizler."
+                "Search file and folder names. Click a result to open it. Esc clears the filter.",
+                "Dosya ve klasörleri ada göre arayın. Açmak için sonuca tıklayın. Esc filtreyi temizler."
             ),
             C::Explorer(crate::explorer::ExplorerCommand::SearchInFolder(None)),
         ),

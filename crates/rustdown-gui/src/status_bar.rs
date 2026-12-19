@@ -1,5 +1,5 @@
 //! Notepad-style status bar:
-//! `Ln X, Col Y | N characters … Edit Raw Split Preview | 100% | Windows (CRLF) | UTF-8`.
+//! `Ln X, Col Y | N characters … Transfers Edit Raw Split Preview | 100% | Windows (CRLF) | UTF-8`.
 //!
 //! Disk / error notices for the active tab show in the middle; they stay
 //! visible (in a slim bar) even when View → Status bar is off.
@@ -99,6 +99,7 @@ impl RustdownApp {
 
         let mut cmds = Vec::new();
         let mut clear_error = false;
+        let mut open_transfers = false;
         let frame = egui::Frame::new()
             .fill(ctx.style().visuals.panel_fill)
             .inner_margin(egui::Margin::symmetric(10, 2));
@@ -166,6 +167,16 @@ impl RustdownApp {
                                     cmds.push(AppCommand::SetMode(candidate));
                                 }
                             }
+                            if !self.remote.panel_visible() {
+                                let label = tr!("Transfers", "Aktarımlar");
+                                open_transfers = ui
+                                    .selectable_label(false, label)
+                                    .on_hover_text(tr!(
+                                        "Open transfer history",
+                                        "Aktarım geçmişini aç"
+                                    ))
+                                    .clicked();
+                            }
                             ui.separator();
                             if let Some(hover) = &large_file_hint {
                                 ui.weak(tr!("Raw (large file)", LARGE_FILE_LABEL))
@@ -178,6 +189,11 @@ impl RustdownApp {
                 });
             });
 
+        if open_transfers {
+            self.remote.hide_transfers = false;
+            self.remote.show_queue = true;
+            self.save_preferences();
+        }
         if clear_error {
             self.tab_mut().error = None;
         }
@@ -301,6 +317,41 @@ mod app_tests {
         assert_eq!(app.status_info(&ctx).line_ending, new_doc);
     }
 
+    #[test]
+    fn transfers_button_left_of_edit_reopens_the_full_log() -> Result<(), &'static str> {
+        let driver = crate::test_harness::Harness::new();
+        let mut app = RustdownApp::default();
+        app.remote.hide_transfers = true;
+        let frame = |app: &mut RustdownApp, events| {
+            let mut raw = crate::diagnostics::diagnostics_raw_input();
+            raw.events = events;
+            driver.ctx.run(raw, |ctx| app.show_status_bar(ctx))
+        };
+        let _ = frame(&mut app, vec![]);
+        let out = frame(&mut app, vec![]);
+        let name = tr!("Transfers", "Aktarımlar");
+        let button = crate::test_harness::find_text(&out, name).ok_or("no transfer button")?;
+        let edit = crate::test_harness::find_text(&out, Mode::Edit.short_label())
+            .ok_or("no edit button")?;
+        assert!(button.right() < edit.left());
+        let pos = button.center();
+        let _ = frame(&mut app, vec![egui::Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            let _ = frame(
+                &mut app,
+                vec![egui::Event::PointerButton {
+                    pos,
+                    pressed,
+                    button: egui::PointerButton::Primary,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+        }
+        assert!(app.remote.panel_visible() && app.remote.show_queue);
+        let out = frame(&mut app, vec![]);
+        assert!(crate::test_harness::find_text(&out, name).is_none());
+        Ok(())
+    }
     #[test]
     fn status_bar_renders_and_hides_but_keeps_notices() {
         let ctx = egui::Context::default();

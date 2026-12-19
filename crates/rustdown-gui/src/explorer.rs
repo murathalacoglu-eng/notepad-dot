@@ -18,10 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     RustdownApp,
     commands::AppCommand,
-    explorer_fs::{
-        check_text_file, create_untitled_markdown, display_path, normalize_root,
-        reveal_in_file_explorer,
-    },
+    explorer_fs::{check_text_file, display_path, normalize_root, reveal_in_file_explorer},
     explorer_tree::ExplorerTree,
     explorer_ui, is_markdown_path,
     tab::TabId,
@@ -34,6 +31,10 @@ const PANEL_MAX_WIDTH: f32 = 600.0;
 /// Folder tree commands.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ExplorerCommand {
+    Handled,
+    Manage(crate::remote::desktop::Request),
+    Expand(PathBuf),
+    ScrollTo(PathBuf),
     /// File → Open folder… (folder picker).
     OpenFolderDialog,
     SearchInFolder(Option<PathBuf>),
@@ -54,9 +55,8 @@ pub(crate) enum ExplorerCommand {
     /// Open a file in a tab (or focus its tab).
     OpenFile(PathBuf),
     Download(std::sync::Arc<crate::remote::RemoteItem>, PathBuf),
+    Take(std::sync::Arc<crate::remote::RemoteItem>, PathBuf),
     FileAction(PathBuf, FileAction),
-    /// Create `Adsız.md` (`Adsız 2.md`, …) in a folder and open it.
-    NewMarkdownFile(PathBuf),
     CopyPath(PathBuf),
     RevealInFileExplorer(PathBuf),
     RevealTab(TabId),
@@ -263,6 +263,7 @@ pub(crate) enum SidebarEvent {
 #[serde(default)]
 #[allow(clippy::struct_excessive_bools)] // Independent settings in the existing TOML table.
 pub struct ExplorerPreferences {
+    pub(crate) places: crate::remote::desktop::Places,
     /// The panel is shown (View → Explorer).
     pub visible: bool,
     pub(crate) page: SidebarPage,
@@ -284,6 +285,7 @@ pub struct ExplorerPreferences {
 impl Default for ExplorerPreferences {
     fn default() -> Self {
         Self {
+            places: crate::remote::desktop::Places::default(),
             visible: false,
             page: SidebarPage::Folders,
             hidden_tabs: Vec::new(),
@@ -426,6 +428,18 @@ impl RustdownApp {
     /// Run an [`ExplorerCommand`].
     pub(crate) fn execute_explorer(&mut self, cmd: ExplorerCommand, ctx: &egui::Context) {
         match cmd {
+            ExplorerCommand::Handled => (),
+            ExplorerCommand::Manage(req) => self.manage(ctx, req),
+            ExplorerCommand::Expand(dir) => {
+                if let Some(tree) = self.explorer.tree.as_mut() {
+                    tree.expand(&dir);
+                }
+            }
+            ExplorerCommand::ScrollTo(path) => {
+                if let Some(tree) = self.explorer.tree.as_mut() {
+                    tree.scroll_row(path);
+                }
+            }
             ExplorerCommand::SearchInFolder(scope) => self.begin_folder_search(ctx, scope),
             ExplorerCommand::OpenFolderDialog => {
                 let mut dialog = rfd::FileDialog::new();
@@ -483,11 +497,18 @@ impl RustdownApp {
             }
             ExplorerCommand::ToggleExpanded(dir) => {
                 if let Some(tree) = self.explorer.tree.as_mut() {
-                    tree.toggle_expanded(&dir);
+                    if self.explorer.search.active() {
+                        self.explorer.search.reset();
+                        tree.expand(&dir);
+                        tree.reveal(Some(dir));
+                    } else {
+                        tree.toggle_expanded(&dir);
+                    }
                 }
             }
             ExplorerCommand::OpenFile(path) => self.open_from_explorer(path),
             ExplorerCommand::Download(item, dir) => self.remote.download_into(&item, &dir),
+            ExplorerCommand::Take(item, dir) => self.remote.download_to(&item, &dir, true),
             ExplorerCommand::FileAction(path, action) => {
                 let name = path
                     .file_name()
@@ -502,7 +523,6 @@ impl RustdownApp {
                     focus: true,
                 });
             }
-            ExplorerCommand::NewMarkdownFile(dir) => self.new_markdown_file(&dir),
             ExplorerCommand::CopyPath(path) => ctx.copy_text(display_path(&path)),
             ExplorerCommand::RevealTab(id) => self.reveal_tab(id),
             ExplorerCommand::RevealInFileExplorer(path) => {
@@ -619,6 +639,7 @@ impl RustdownApp {
     /// command line wins over the saved root and shows the panel; the saved
     /// root is reopened only if it still exists.
     pub(crate) fn restore_explorer(&mut self, prefs: &ExplorerPreferences, folder: Option<&Path>) {
+        self.remote.desktop.places.clone_from(&prefs.places);
         self.explorer.tab_order.clone_from(&prefs.tab_order);
         self.explorer.panel_widths = prefs
             .panel_widths
@@ -634,6 +655,13 @@ impl RustdownApp {
             self.show_explorer = prefs.visible;
         }
         if folder.is_none() {
+            if let Some(tree) = &mut self.explorer.tree {
+                for dir in &prefs.places.expanded {
+                    if dir.starts_with(tree.root()) {
+                        tree.expand(dir);
+                    }
+                }
+            }
             self.explorer.page = prefs.page;
             self.explorer.hidden_tabs.clone_from(&prefs.hidden_tabs);
             self.explorer.other_page = prefs.other_page.filter(|p| !prefs.hidden_tabs.contains(p));
@@ -648,7 +676,15 @@ impl RustdownApp {
 
     /// Current explorer settings, for `save_preferences`.
     pub(crate) fn explorer_preferences(&self) -> ExplorerPreferences {
+        let mut places = self.remote.locations();
+        places.expanded = self
+            .explorer
+            .tree
+            .as_ref()
+            .map(ExplorerTree::expanded_paths)
+            .unwrap_or_default();
         ExplorerPreferences {
+            places,
             visible: self.show_explorer,
             page: self.explorer.page,
             hidden_tabs: self.explorer.hidden_tabs.clone(),
@@ -712,26 +748,6 @@ impl RustdownApp {
         // Clicking the already active file also replaces a folder selection.
         self.explorer.synced = None;
         self.open_path(path);
-    }
-
-    fn new_markdown_file(&mut self, dir: &Path) {
-        match create_untitled_markdown(dir) {
-            Ok(path) => {
-                if let Some(tree) = self.explorer.tree.as_mut() {
-                    tree.expand(dir);
-                    tree.refresh_dir(dir);
-                }
-                self.open_path(path);
-            }
-            Err(err) => {
-                self.tab_mut().error = Some(tr_format!(
-                    [err],
-                    "Couldn't create a file in {}: {err}",
-                    "Dosya oluşturulamadı ({}): {err}",
-                    display_path(dir)
-                ));
-            }
-        }
     }
 
     /// Highlight the active tab's file in the tree (expanding its folders
@@ -970,7 +986,12 @@ impl RustdownApp {
                 self.remote.panel(ui);
             }
             SidebarTab::Page(SidebarPage::Folders) => {
-                explorer_ui::panel_contents(ui, &mut self.explorer, commands);
+                explorer_ui::panel_contents(
+                    ui,
+                    &mut self.explorer,
+                    &mut self.remote.desktop.places,
+                    commands,
+                );
             }
             #[cfg(windows)]
             SidebarTab::Page(SidebarPage::Ssh) => {
@@ -1083,7 +1104,6 @@ impl RustdownApp {
         match event {
             Some(SidebarEvent::Select(SidebarTab::Ftp)) => {
                 if active.contains(&Some(SidebarTab::Ftp)) {
-                    self.remote.disconnect_all();
                     self.hide_remote_sidebar();
                 } else {
                     self.show_sidebar_tab(SidebarTab::Ftp);
@@ -1118,6 +1138,9 @@ impl RustdownApp {
 
     /// The narrow tab strip remains available when the pane is closed.
     pub(crate) fn show_explorer_panel(&mut self, ctx: &egui::Context) {
+        crate::remote::drag::begin(ctx, self.remote.desktop.places.delay_ms);
+        explorer_ui::manager::external_position(ctx, self.remote.drag_pos);
+        self.desktop_frame(ctx);
         explorer_ui::clear_folder_rows(ctx);
         if let Some(id) = self.explorer.revealed
             && (id != self.tab().id
@@ -1933,41 +1956,26 @@ mod tests {
     }
 
     #[test]
-    fn new_markdown_file_creates_unique_names_and_opens_them() {
-        let dir = sample_dir("app-new");
+    fn favorites_track_the_selected_folder_and_parent_of_a_file() -> std::io::Result<()> {
+        use crate::explorer_ui::manager::favorite_dir;
+        let tmp = tempfile::tempdir()?;
+        let docs = tmp.path().join("docs");
+        fs::create_dir(&docs)?;
+        let file = docs.join("file.md");
+        fs::write(&file, "")?;
         let mut app = RustdownApp::default();
-        app.open_folder(&dir);
+        app.open_folder(tmp.path());
         wait_for_tree(&mut app);
-        let docs = dir.join("docs");
-        run(&mut app, ExplorerCommand::NewMarkdownFile(docs.clone()));
-        run(&mut app, ExplorerCommand::NewMarkdownFile(docs.clone()));
-        assert!(docs.join("Adsız.md").is_file());
-        assert!(docs.join("Adsız 2.md").is_file());
-        assert_eq!(
-            app.tab().doc.path.as_deref(),
-            Some(docs.join("Adsız 2.md").as_path())
-        );
-        assert!(
-            app.explorer
-                .tree
-                .as_ref()
-                .is_some_and(|tree| tree.is_expanded(&docs))
-        );
+        run(&mut app, ExplorerCommand::ToggleExpanded(docs.clone()));
         wait_for_tree(&mut app);
-        let names = row_names(&app);
-        assert!(names.contains(&"Adsız 2.md".to_owned()), "{names:?}");
-
-        run(
-            &mut app,
-            ExplorerCommand::NewMarkdownFile(dir.join("missing")),
-        );
-        assert!(
-            app.tab()
-                .error
-                .as_deref()
-                .is_some_and(|e| e.contains("Dosya oluşturulamadı"))
-        );
-        let _ = fs::remove_dir_all(&dir);
+        let tree = app
+            .explorer
+            .tree
+            .as_ref()
+            .ok_or_else(|| std::io::Error::other("missing tree"))?;
+        assert_eq!(favorite_dir(tree, None), docs);
+        assert_eq!(favorite_dir(tree, Some(&file)), docs);
+        Ok(())
     }
 
     #[test]
@@ -2113,6 +2121,7 @@ mod tests {
     fn preferences_restore_root_only_if_it_exists() {
         let dir = sample_dir("app-prefs");
         let prefs = ExplorerPreferences {
+            places: crate::remote::desktop::Places::default(),
             visible: false,
             page: SidebarPage::Recent,
             hidden_tabs: vec![SidebarPage::Drafts],
@@ -2132,6 +2141,7 @@ mod tests {
         assert_eq!(app.explorer_preferences(), prefs);
 
         let gone = ExplorerPreferences {
+            places: crate::remote::desktop::Places::default(),
             visible: true,
             page: SidebarPage::Folders,
             hidden_tabs: Vec::new(),

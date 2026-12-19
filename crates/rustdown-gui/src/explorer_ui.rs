@@ -94,6 +94,7 @@ pub(crate) fn row_height(font: &FontId) -> f32 {
 pub(crate) fn panel_contents(
     ui: &mut egui::Ui,
     state: &mut ExplorerState,
+    places: &mut crate::remote::desktop::Places,
     out: &mut Vec<ExplorerCommand>,
 ) {
     let font = tree_font(ui);
@@ -111,6 +112,7 @@ pub(crate) fn panel_contents(
         return;
     };
     header(ui, tree, show_all, state.pinned, &font, out);
+    manager::setup(ui, tree, places, out);
     if tree.root_missing() {
         root_missing(ui, tree, &font, out);
         return;
@@ -144,9 +146,29 @@ pub(crate) fn panel_contents(
 }
 
 pub(crate) fn fold_name(s: &str) -> String {
+    if s.is_ascii() {
+        return s.to_ascii_lowercase();
+    }
     s.chars()
         .flat_map(|c| if c == 'İ' { 'i' } else { c }.to_lowercase())
         .collect()
+}
+
+/// The query is folded once per search. Most source file names are ASCII.
+pub(crate) fn name_matches(name: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    if !name.is_ascii() {
+        return fold_name(name).contains(needle);
+    }
+    let first = needle.as_bytes()[0];
+    let bytes = name.as_bytes();
+    memchr::memchr2_iter(first, first.to_ascii_uppercase(), bytes).any(|i| {
+        bytes[i..]
+            .get(..needle.len())
+            .is_some_and(|s| s.eq_ignore_ascii_case(needle.as_bytes()))
+    })
 }
 
 pub(crate) fn name_filter(
@@ -203,7 +225,16 @@ pub(crate) fn name_results(
         .auto_shrink([false, false])
         .show_rows(ui, row_height(&font) + hint_h, rows.len(), |ui, range| {
             for row in rows.get(range).unwrap_or_default() {
-                tree_row(ui, row, false, true, &font, out, None);
+                tree_row(
+                    ui,
+                    row,
+                    rows,
+                    manager::selected(ui.ctx(), &row.path, false),
+                    true,
+                    &font,
+                    out,
+                    None,
+                );
                 let dir = row.path.parent().unwrap_or(root);
                 let relative = dir.strip_prefix(root).unwrap_or(dir);
                 let label = if relative.as_os_str().is_empty() {
@@ -216,13 +247,20 @@ pub(crate) fn name_results(
                     Sense::click_and_drag(),
                 );
                 if file_clicked(&response, &row.path) {
-                    out.push(ExplorerCommand::OpenFile(row.path.clone()));
+                    out.push(row.open_result());
                 }
                 if response.drag_started() {
                     response.dnd_set_drag_payload(row.path.clone());
                 }
-                download_target(ui, rect, dir, out);
-                menu::context_menu(&response, |ui| file_menu(ui, &row.path, out));
+                if matches!(row.kind, RowKind::Folder { .. }) {
+                    download_target(ui, rect, &row.path, out);
+                    menu::context_menu(&response, |ui| {
+                        folder_menu(ui, &row.path, Some(false), false, true, out);
+                    });
+                } else {
+                    download_target(ui, rect, dir, out);
+                    menu::context_menu(&response, |ui| file_menu(ui, &row.path, out));
+                }
                 ui.painter()
                     .with_clip_rect(rect.intersect(ui.clip_rect()))
                     .text(
@@ -369,30 +407,8 @@ fn root_missing(
         });
 }
 
-fn download_target(ui: &egui::Ui, rect: Rect, dir: &Path, out: &mut Vec<ExplorerCommand>) {
-    let Some(item) = egui::DragAndDrop::payload::<crate::remote::RemoteItem>(ui.ctx()) else {
-        return;
-    };
-    let target = rect.intersect(ui.clip_rect());
-    if !ui
-        .ctx()
-        .pointer_interact_pos()
-        .is_some_and(|pos| target.contains(pos))
-    {
-        return;
-    }
-    ui.ctx().set_cursor_icon(egui::CursorIcon::Copy);
-    ui.painter().rect_stroke(
-        target.shrink(1.),
-        3.,
-        ui.visuals().selection.stroke,
-        StrokeKind::Inside,
-    );
-    if ui.input(|input| input.pointer.primary_released()) {
-        egui::DragAndDrop::clear_payload(ui.ctx());
-        out.push(ExplorerCommand::Download(item, dir.to_path_buf()));
-    }
-}
+use manager::target as download_target;
+pub(crate) mod manager;
 
 fn tree_rows(
     ui: &mut egui::Ui,
@@ -404,7 +420,9 @@ fn tree_rows(
 ) {
     #[cfg(windows)]
     icons.prepare(ui.ctx());
-    tree.prepare_rows(show_all);
+    if tree.prepare_rows(show_all) {
+        manager::retain_visible(ui.ctx(), tree.rows());
+    }
     let row_h = row_height(font);
     let mut area = egui::ScrollArea::vertical()
         .id_salt("explorer_tree")
@@ -420,6 +438,7 @@ fn tree_rows(
     let rows = tree.rows();
     let selected = tree.selected();
     let output = area.show_rows(ui, row_h, rows.len(), |ui, range| {
+        crate::remote::drag::scroll(ui);
         for row in rows.get(range).unwrap_or_default() {
             let is_selected = selected == Some(row.path.as_path()) && row.is_entry();
             #[cfg(windows)]
@@ -430,20 +449,47 @@ fn tree_rows(
             };
             #[cfg(not(windows))]
             let icon = None;
-            tree_row(ui, row, is_selected, show_all, font, out, icon);
+            tree_row(
+                ui,
+                row,
+                rows,
+                manager::selected(ui.ctx(), &row.path, is_selected),
+                show_all,
+                font,
+                out,
+                icon,
+            );
         }
     });
     let mut blank = output.inner_rect;
     blank.min.y += (rows.len() as f32).mul_add(row_h, -output.state.offset.y);
     if blank.is_positive() {
         download_target(ui, blank, tree.root(), out);
+        let empty = ui.interact(
+            blank,
+            egui::Id::new("desktop_empty"),
+            egui::Sense::click_and_drag(),
+        );
+        menu::context_menu(&empty, |ui| {
+            folder_menu(ui, tree.root(), None, true, show_all, out);
+        });
+        manager::marquee(
+            ui,
+            &empty,
+            rows,
+            output.inner_rect,
+            row_h,
+            output.state.offset.y,
+        );
     }
     tree.viewport = (output.state.offset.y, output.inner_rect.height());
 }
 
+#[allow(clippy::too_many_arguments)]
 fn tree_row(
     ui: &mut egui::Ui,
     row: &Row,
+    rows: &[Row],
     selected: bool,
     show_all: bool,
     font: &FontId,
@@ -452,6 +498,7 @@ fn tree_row(
 ) {
     let id = egui::Id::new(("explorer_row", row.is_entry(), &row.path));
     let (response, elided) = paint_row(ui, row, selected, show_all, font, icon, id);
+    let multi = row.is_entry() && manager::interact(&response, row, rows);
     if row.is_entry() && response.drag_started() {
         response.dnd_set_drag_payload(row.path.clone());
     }
@@ -465,7 +512,12 @@ fn tree_row(
         RowKind::Folder { expanded } => {
             download_target(ui, response.rect, &row.path, out);
             folder_widget(&response, RefreshTarget::Local(row.path.clone()));
-            if response.clicked() {
+            if !expanded
+                && crate::remote::drag::dwell(ui, response.rect, &row.path.to_string_lossy())
+            {
+                out.push(ExplorerCommand::Expand(row.path.clone()));
+            }
+            if response.clicked() && !multi {
                 out.push(ExplorerCommand::ToggleExpanded(row.path.clone()));
             }
             menu::context_menu(&response, |ui| {
@@ -476,12 +528,13 @@ fn tree_row(
             if let Some(parent) = row.path.parent() {
                 download_target(ui, response.rect, parent, out);
             }
-            if file_clicked(&response, &row.path) {
+            if !multi && file_clicked(&response, &row.path) {
                 out.push(ExplorerCommand::OpenFile(row.path.clone()));
             }
             menu::context_menu(&response, |ui| file_menu(ui, &row.path, out));
         }
         _ => {
+            download_target(ui, response.rect, &row.path, out);
             menu::context_menu(&response, |ui| {
                 menu::hide_lead_column(ui);
                 if item(ui, tr!("Refresh", "Yenile")) {
@@ -513,6 +566,7 @@ fn file_menu(ui: &mut egui::Ui, path: &Path, out: &mut Vec<ExplorerCommand>) {
         out.push(ExplorerCommand::OpenFile(path.to_path_buf()));
     }
     menu::separator(ui);
+    manager::menu(ui, path, path.parent().unwrap_or(path), false, out);
     path_items(ui, path, out);
     file_actions(ui, path, out);
     menu::separator(ui);
@@ -549,10 +603,8 @@ fn folder_menu(
     if item(ui, tr!("Search in folder", "Klasörde ara")) {
         out.push(ExplorerCommand::SearchInFolder(Some(dir.to_path_buf())));
     }
-    if item(ui, tr!("New Markdown file", "Yeni Markdown dosyası")) {
-        out.push(ExplorerCommand::NewMarkdownFile(dir.to_path_buf()));
-    }
     menu::separator(ui);
+    manager::menu(ui, dir, dir, true, out);
     path_items(ui, dir, out);
     if !is_root {
         file_actions(ui, dir, out);
@@ -1059,8 +1111,8 @@ pub(crate) fn file_list_panel(
     #[cfg(windows)]
     state.icons.prepare(ui.ctx());
     let body = tree_font(ui);
-    let small = egui::TextStyle::Small.resolve(ui.style());
-    let height = ui.fonts_mut(|fonts| fonts.row_height(&body) + fonts.row_height(&small)) + 11.0;
+    let height = row_height(&body);
+    ui.spacing_mut().item_spacing.y = 0.;
     egui::ScrollArea::vertical()
         .id_salt(if drafts {
             "drafts_panel"
@@ -1110,11 +1162,9 @@ fn file_list_row(
     out: &mut Vec<ExplorerCommand>,
 ) {
     let body = tree_font(ui);
-    let small = egui::TextStyle::Small.resolve(ui.style());
     let line = ui.fonts_mut(|fonts| fonts.row_height(&body));
-    let sub = ui.fonts_mut(|fonts| fonts.row_height(&small));
     let (rect, _) = ui.allocate_exact_size(
-        vec2(ui.available_width(), line + sub + 11.0),
+        vec2(ui.available_width(), row_height(&body)),
         Sense::hover(),
     );
     let response = ui.interact(rect, ui.id().with(path), Sense::click());
@@ -1156,15 +1206,12 @@ fn file_list_row(
         );
     }
     let x = center.x + 15.0;
-    let folder = path.parent().map_or_else(String::new, folder_display_name);
-    for (text, font, color, y) in [
-        (name, body, visuals.text_color(), 5.0),
-        (folder, small, visuals.weak_text_color(), 6.0 + line),
-    ] {
-        let mut job = LayoutJob::simple_singleline(text, font, color);
-        job.wrap = TextWrapping::truncate_at_width((highlight.right() - x - 4.0).max(1.0));
-        painter.galley(Pos2::new(x, rect.top() + y), painter.layout_job(job), color);
-    }
+    let color = visuals.text_color();
+    let mut job = LayoutJob::simple_singleline(name, body, color);
+    job.wrap = TextWrapping::truncate_at_width((highlight.right() - x - 4.).max(1.));
+    let galley = painter.layout_job(job);
+    let y = galley.size().y.mul_add(-0.5, rect.center().y);
+    painter.galley(Pos2::new(x, y), galley, color);
     if file_clicked(&response, path) {
         out.push(ExplorerCommand::OpenFile(path.to_path_buf()));
     }

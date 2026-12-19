@@ -15,27 +15,49 @@ use crate::{
 use eframe::egui;
 use std::path::{Path, PathBuf};
 
-struct FileRow<'a> {
-    depth: usize,
-    parent: &'a str,
-    // An expanded folder with no visible children gets a non-interactive hint.
-    entry: Option<&'a Entry>,
-}
+use crate::remote::FileRow;
+use std::sync::Arc;
 
 impl View {
-    fn visible_rows(&self) -> Vec<FileRow<'_>> {
+    fn favorite_dir(&self) -> &str {
+        if self.selected.is_empty() {
+            return &self.dir;
+        }
+        let parent = parent_dir(&self.selected);
+        let rows = if parent == self.dir {
+            Some(&self.rows)
+        } else {
+            self.branches.get(parent)
+        };
+        match rows.and_then(|items| {
+            items
+                .iter()
+                .find(|e| Some(e.name.as_str()) == self.selected.rsplit('/').next())
+        }) {
+            Some(e) if e.dir => &self.selected,
+            Some(_) => parent,
+            None => &self.dir,
+        }
+    }
+    fn visible_rows(&self) -> Vec<FileRow> {
         let filter = explorer_ui::fold_name(self.filter.trim());
         // Keep the traversal iterative. A matching directory opens its whole
         // subtree. Other ancestors only survive if a descendant matches.
-        let mut stack = vec![(0, self.dir.as_str(), self.rows.iter(), filter.is_empty(), 0)];
+        let mut stack = vec![(
+            0,
+            Arc::<str>::from(self.dir.as_str()),
+            self.rows.iter().enumerate(),
+            filter.is_empty(),
+            0,
+        )];
         let mut rows = Vec::with_capacity(self.rows.len());
         while let Some((depth, dir, entries, show_all, start)) = stack.last_mut() {
-            let Some(entry) = entries.next() else {
+            let Some((index, entry)) = entries.next() else {
                 if *depth > 0 && rows.len() == *start {
                     if *show_all {
                         rows.push(FileRow {
                             depth: *depth,
-                            parent: dir,
+                            parent: Arc::clone(dir),
                             entry: None,
                         });
                     } else {
@@ -49,7 +71,7 @@ impl View {
                 continue;
             }
             let level = *depth;
-            let matched = *show_all || explorer_ui::fold_name(&entry.name).contains(&filter);
+            let matched = *show_all || explorer_ui::name_matches(&entry.name, &filter);
             let branch = if entry.dir && !self.branches.is_empty() {
                 self.branches.get_key_value(&join(dir, &entry.name))
             } else {
@@ -58,25 +80,33 @@ impl View {
             if matched || branch.is_some() {
                 rows.push(FileRow {
                     depth: level,
-                    parent: dir,
-                    entry: Some(entry),
+                    parent: Arc::clone(dir),
+                    entry: Some(index),
                 });
             }
             if let Some((child, items)) = branch {
-                stack.push((level + 1, child.as_str(), items.iter(), matched, rows.len()));
+                stack.push((
+                    level + 1,
+                    Arc::from(child.as_str()),
+                    items.iter().enumerate(),
+                    matched,
+                    rows.len(),
+                ));
             }
         }
         rows
     }
 
     fn filter_bar(&mut self, ui: &mut egui::Ui, account: &str) -> bool {
+        let hidden = self.hidden;
         let edit = explorer_ui::name_filter(
             ui,
             egui::Id::new(("ftp_search", account)),
             &mut self.filter,
             Some(&mut self.hidden),
         );
-        if edit.changed() {
+        if edit.changed() || hidden != self.hidden {
+            self.visible.take();
             self.scroll_to_selection = self.filter.is_empty();
         }
         edit.changed()
@@ -233,44 +263,55 @@ fn drop_into(
     dir: &str,
     command: &mut Option<Command>,
 ) {
+    use crate::remote::{desktop::Kind, drag};
+    if !response.contains_pointer() {
+        return;
+    }
     if let Some(path) = response.dnd_hover_payload::<PathBuf>() {
-        let Ok(name) = local_name(&path) else { return };
-        ui.ctx().set_cursor_icon(egui::CursorIcon::Copy);
-        ui.painter().rect_stroke(
-            response.rect.shrink(1.),
-            3.,
-            ui.visuals().selection.stroke,
-            egui::StrokeKind::Inside,
+        let Ok(name) = local_name(&path) else {
+            return;
+        };
+        let list = explorer_ui::manager::paths(ui.ctx(), &path);
+        let moving = list.len() == 1
+            && ui.input(|i| i.modifiers.shift && !i.modifiers.ctrl)
+            && path.is_file();
+        drag::hint(
+            ui,
+            response.rect,
+            if moving { Kind::Move } else { Kind::Upload },
+            dir,
+            list.len(),
         );
         if response.dnd_release_payload::<PathBuf>().is_some() {
-            *command = Some(Command::Request(
-                join(dir, name),
-                Action::Upload((*path).clone()),
-            ));
+            *command = Some(if list.len() > 1 {
+                Command::Request(dir.to_owned(), Action::UploadMany(Arc::new(list)))
+            } else if moving {
+                Command::Request(join(dir, name), Action::SendMove((*path).clone()))
+            } else {
+                Command::Request(join(dir, name), Action::Upload((*path).clone()))
+            });
         }
-        return;
-    }
-    let Some(item) = response.dnd_hover_payload::<RemoteItem>() else {
-        return;
-    };
-    let copy = ui.input(|i| i.modifiers.ctrl);
-    if item.account != id || destination(&item.path, dir).is_none() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::NotAllowed);
-        return;
-    }
-    ui.ctx().set_cursor_icon(if copy {
-        egui::CursorIcon::Copy
-    } else {
-        egui::CursorIcon::Move
-    });
-    ui.painter().rect_stroke(
-        response.rect.shrink(1.),
-        3.,
-        ui.visuals().selection.stroke,
-        egui::StrokeKind::Inside,
-    );
-    if response.dnd_release_payload::<RemoteItem>().is_some() {
-        *command = transfer_command(&item.path, dir, !copy);
+    } else if let Some(item) = response.dnd_hover_payload::<RemoteItem>() {
+        let bridge = item.account != id;
+        let copy = bridge || ui.input(|i| i.modifiers.ctrl);
+        let kind = if !bridge && destination(&item.path, dir).is_none() {
+            Kind::Invalid
+        } else if copy {
+            Kind::Copy
+        } else {
+            Kind::Move
+        };
+        drag::hint(ui, response.rect, kind, dir, 1);
+        if kind != Kind::Invalid && response.dnd_release_payload::<RemoteItem>().is_some() {
+            *command = if bridge {
+                Some(Command::Request(
+                    join(dir, item.path.rsplit('/').next().unwrap_or_default()),
+                    Action::Bridge(item),
+                ))
+            } else {
+                transfer_command(&item.path, dir, !copy)
+            };
+        }
     }
 }
 
@@ -442,10 +483,30 @@ impl Remote {
                     if response.clicked() {
                         picked = Some(id.clone());
                     }
-                    if let Some(path) = response.dnd_release_payload::<PathBuf>() {
-                        self.drop_local(&id, &path);
+                    let dest = self
+                        .views
+                        .get(&id)
+                        .map_or_else(|| self.last_dir(a), |v| v.dir.clone());
+                    if !a.readonly {
+                        let mut action = None;
+                        drop_into(ui, &response, &id, &dest, &mut action);
+                        if let Some(Command::Request(p, op)) = action {
+                            self.enqueue(&id, p, op);
+                        }
                     }
                     menu::context_menu(&response, |ui| {
+                        if !expanded
+                            && menu::plain_row(
+                                ui,
+                                tr!("Open in second pane", "İkinci panelde aç"),
+                                menu::Mark::None,
+                            )
+                        {
+                            if !self.views.contains_key(&id) && !self.busy(&id) {
+                                self.browse(&id, dest.clone());
+                            }
+                            self.peer = Some(id.clone());
+                        }
                         #[cfg(windows)]
                         if self
                             .get(&id)
@@ -491,6 +552,9 @@ impl Remote {
                 }
             });
         if let Some(id) = picked {
+            if self.peer.as_ref() == Some(&id) {
+                self.peer = None;
+            }
             self.open_panel(id);
         }
     }
@@ -505,7 +569,11 @@ impl Remote {
         let compact = !readonly && ui.available_width() < 185.;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.;
-            let up = icon_button(ui, Icon::Up, tr!("Parent folder", "Üst klasör")).clicked();
+            let parent = icon_button(ui, Icon::Up, tr!("Parent folder", "Üst klasör"));
+            if !readonly {
+                drop_into(ui, &parent, id, parent_dir(dir), &mut command);
+            }
+            let up = parent.clicked();
             // Keep the header and the scroll viewport fixed while the server responds.
             // The existing disconnect button also cancels pending work.
             let busy = self.busy(id);
@@ -569,6 +637,7 @@ impl Remote {
             }
             if fold && let Some(v) = self.views.get_mut(id) {
                 v.branches.clear();
+                v.visible.take();
             }
             ui.add_space((ui.available_width() - 26.).max(0.));
             let close = icon_button(ui, Icon::Close, tr!("Disconnect", "Bağlantıyı kes"));
@@ -581,13 +650,32 @@ impl Remote {
                 self.disconnect(id);
             }
         });
+        let favorite = self
+            .views
+            .get(id)
+            .map_or(dir, View::favorite_dir)
+            .to_owned();
         let path = ui
-            .add(
-                egui::Label::new(egui::RichText::new(dir).small().monospace())
-                    .truncate()
-                    .sense(egui::Sense::click()),
-            )
-            .on_hover_text(dir);
+            .horizontal(|ui| {
+                ui.menu_button("★", |ui| {
+                    let list = self.desktop.places.remote.entry(id.to_owned()).or_default();
+                    favorite_menu(ui, &favorite, list);
+                    for p in list.iter() {
+                        if menu::plain_row(ui, &format!("★ {p}"), menu::Mark::None) {
+                            command = Some(open(p, true));
+                        }
+                    }
+                })
+                .response
+                .on_hover_text(format!("{} · {favorite}", tr!("Favorites", "Favoriler")));
+                ui.add(
+                    egui::Label::new(egui::RichText::new(dir).small().monospace())
+                        .truncate()
+                        .sense(egui::Sense::click()),
+                )
+                .on_hover_text(dir)
+            })
+            .inner;
         if !readonly {
             folder_target(
                 ui,
@@ -603,6 +691,41 @@ impl Remote {
             explorer_ui::RefreshTarget::Remote(id.to_owned(), dir.to_owned()),
         );
         menu::context_menu(&path, |ui| {
+            if menu::plain_row(
+                ui,
+                tr!("Compare with local folder…", "Yerel klasörle karşılaştır…"),
+                menu::Mark::None,
+            ) {
+                let mut picker = rfd::FileDialog::new();
+                if let Some(a) = self.get(id)
+                    && !a.local.is_empty()
+                {
+                    picker = picker.set_directory(&a.local);
+                }
+                if let Some(folder) = picker.pick_folder() {
+                    command = Some(Command::Request(
+                        dir.to_owned(),
+                        Action::Compare(folder, false),
+                    ));
+                }
+            }
+            let list = self.desktop.places.remote.entry(id.to_owned()).or_default();
+            favorite_menu(ui, &favorite, list);
+            let address_id = egui::Id::new(("address", id, dir));
+            let mut address = ui
+                .data(|d| d.get_temp::<String>(address_id))
+                .unwrap_or_else(|| dir.to_owned());
+            let edit = ui.text_edit_singleline(&mut address);
+            if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                command = Some(open(&address, true));
+                ui.close();
+            }
+            ui.data_mut(|d| d.insert_temp(address_id, address));
+            for p in list.iter() {
+                if menu::plain_row(ui, &format!("★ {p}"), menu::Mark::None) {
+                    command = Some(open(p, true));
+                }
+            }
             #[cfg(windows)]
             if self
                 .get(id)
@@ -632,9 +755,29 @@ impl Remote {
     pub(crate) fn panel(&mut self, ui: &mut egui::Ui) {
         self.drop_target = None;
         self.account_rows(ui);
+        if let Some(peer) = self
+            .peer
+            .clone()
+            .filter(|p| Some(p) != self.active.as_ref())
+            && let Some(a) = self.get(&peer)
+        {
+            let title = format!("{} · {}", a.protocol.label(), a.name);
+            let mut visible = true;
+            egui::Window::new(title)
+                .id(egui::Id::new("remote_peer"))
+                .open(&mut visible)
+                .default_size([310., 490.])
+                .show(ui.ctx(), |ui| self.file_pane(ui, peer));
+            if !visible {
+                self.peer = None;
+            }
+        }
         let Some(id) = self.active.clone() else {
             return;
         };
+        self.file_pane(ui, id);
+    }
+    fn file_pane(&mut self, ui: &mut egui::Ui, id: String) {
         let Some(a) = self.get(&id) else {
             return;
         };
@@ -684,7 +827,8 @@ impl Remote {
             icons.prepare(ui.ctx());
             let font = explorer_ui::tree_font(ui);
             let scroll = std::mem::take(&mut view.scroll_to_selection);
-            let rows = view.visible_rows();
+            let restore_offset = std::mem::take(&mut view.restore_offset);
+            let rows = view.visible.get_or_init(|| view.visible_rows());
             let mut selection = None;
             let mut space = ui.available_rect_before_wrap();
             if rows.is_empty() {
@@ -712,8 +856,8 @@ impl Remote {
             let mut area = egui::ScrollArea::vertical();
             if scroll
                 && let Some(index) = rows.iter().position(|row| {
-                    row.parent == parent_dir(&view.selected)
-                        && row.entry.is_some_and(|e| {
+                    row.parent.as_ref() == parent_dir(&view.selected)
+                        && row.get(view).is_some_and(|e| {
                             view.selected.rsplit('/').next() == Some(e.name.as_str())
                         })
                 })
@@ -723,21 +867,22 @@ impl Remote {
                 area = area.vertical_scroll_offset(offset.max(0.));
             } else if changed {
                 area = area.vertical_scroll_offset(0.);
+            } else if restore_offset {
+                area = area.vertical_scroll_offset(view.offset);
             }
-            area.id_salt((&id, &dir))
+            let output = area
+                .id_salt((&id, &dir))
                 .auto_shrink([false, false])
                 .show_rows(
                     ui,
                     explorer_ui::row_height(&font),
                     rows.len(),
                     |ui, range| {
-                        for &FileRow {
-                            depth,
-                            parent,
-                            entry,
-                        } in rows.get(range).unwrap_or_default()
-                        {
-                            let Some(e) = entry else {
+                        crate::remote::drag::scroll(ui);
+                        for item in rows.get(range).unwrap_or_default() {
+                            let depth = item.depth;
+                            let parent = item.parent.as_ref();
+                            let Some(e) = item.get(view) else {
                                 let (rect, hint) = ui.allocate_exact_size(
                                     egui::vec2(ui.available_width(), height),
                                     egui::Sense::hover(),
@@ -785,6 +930,20 @@ impl Remote {
                                 widget,
                             );
                             let loading = e.dir && busy && expanding(&path);
+                            if !readonly
+                                && e.dir
+                                && !expanded
+                                && !loading
+                                && (response.contains_pointer()
+                                    || self.drag_pos.is_some_and(|pos| response.rect.contains(pos)))
+                                && crate::remote::drag::dwell(
+                                    ui,
+                                    response.rect,
+                                    &format!("{id}:{path}"),
+                                )
+                            {
+                                command = Some(Command::Request(path.clone(), Action::Expand));
+                            }
                             if loading {
                                 // Paint over the chevron without moving the rows below it.
                                 let center = response.rect.left_center()
@@ -826,9 +985,7 @@ impl Remote {
                                 ) {
                                     command = Some(op);
                                 }
-                                if e.dir
-                                    || egui::DragAndDrop::has_payload_of_type::<PathBuf>(ui.ctx())
-                                {
+                                if e.dir || egui::DragAndDrop::has_any_payload(ui.ctx()) {
                                     drop_into(
                                         ui,
                                         &response,
@@ -850,12 +1007,10 @@ impl Remote {
                                     Command::Request(path.clone(), Action::Expand)
                                 });
                             }
-                            if e.dir
-                                && self.drag_pos.map_or_else(
-                                    || response.hovered(),
-                                    |pos| response.rect.intersect(ui.clip_rect()).contains(pos),
-                                )
-                            {
+                            if self.drag_pos.map_or_else(
+                                || response.hovered(),
+                                |pos| response.rect.intersect(ui.clip_rect()).contains(pos),
+                            ) {
                                 if ui.input(|i| !i.raw.hovered_files.is_empty()) {
                                     ui.painter().rect_stroke(
                                         response.rect,
@@ -864,7 +1019,11 @@ impl Remote {
                                         egui::StrokeKind::Inside,
                                     );
                                 }
-                                target.clone_from(&path);
+                                target = if e.dir {
+                                    path.clone()
+                                } else {
+                                    parent.to_owned()
+                                };
                             }
                             menu::context_menu(&response, |ui| {
                                 let dest = local.as_ref().and_then(|p| {
@@ -892,6 +1051,7 @@ impl Remote {
                         }
                     },
                 );
+            view.offset = output.state.offset.y;
             if let Some(path) = selection {
                 view.selected = path;
             }
@@ -906,7 +1066,14 @@ impl Remote {
         }
         let mut rect = ui.max_rect();
         rect.min.y = top;
-        self.drop_target = Some((rect, id.clone(), target.clone()));
+        if self.drop_target.is_none()
+            || self
+                .drag_pos
+                .or_else(|| ui.ctx().pointer_hover_pos())
+                .is_some_and(|pos| rect.contains(pos))
+        {
+            self.drop_target = Some((rect, id.clone(), target.clone()));
+        }
         if !readonly
             && ui.input(|i| {
                 !i.raw.hovered_files.is_empty()
@@ -964,6 +1131,26 @@ impl Remote {
     }
 }
 
+fn favorite_menu(ui: &mut egui::Ui, dir: &str, list: &mut Vec<String>) {
+    let saved = list.iter().any(|p| p == dir);
+    ui.add(egui::Label::new(egui::RichText::new(dir).small()).truncate())
+        .on_hover_text(dir);
+    if menu::plain_row(
+        ui,
+        if saved {
+            tr!("Remove favorite", "Favorilerden kaldır")
+        } else {
+            tr!("Add favorite", "Favorilere ekle")
+        },
+        menu::Mark::None,
+    ) {
+        if saved {
+            list.retain(|p| p != dir);
+        } else {
+            list.push(dir.to_owned());
+        }
+    }
+}
 fn account_row(ui: &mut egui::Ui, text: &str, expanded: bool, listed: bool) -> egui::Response {
     use egui::{Rect, Stroke, StrokeKind, vec2};
     let (rect, response) =
@@ -1032,12 +1219,35 @@ mod toolbar_tests {
 
     fn entry(name: &str, dir: bool) -> Entry {
         Entry {
+            modified: None,
             name: name.into(),
             dir,
             size: 0,
         }
     }
 
+    #[test]
+    fn favorite_uses_current_selection_not_just_the_panel_root() {
+        let mut view = View {
+            dir: "/".into(),
+            rows: vec![entry("site", true)],
+            ..View::default()
+        };
+        view.branches.insert(
+            "/site".into(),
+            vec![entry("public", true), entry("index.php", false)],
+        );
+        for (selected, expected) in [
+            ("", "/"),
+            ("/site", "/site"),
+            ("/site/public", "/site/public"),
+            ("/site/index.php", "/site"),
+            ("/gone", "/"),
+        ] {
+            selected.clone_into(&mut view.selected);
+            assert_eq!(view.favorite_dir(), expected);
+        }
+    }
     #[test]
     fn matched_folders_show_their_subtrees_and_matching_leaves_keep_their_parents() {
         let mut view = View {
@@ -1068,7 +1278,7 @@ mod toolbar_tests {
                 .map(|r| {
                     (
                         r.depth,
-                        r.entry.map_or_else(String::new, |e| e.name.clone()),
+                        r.get(v).map_or_else(String::new, |e| e.name.clone()),
                     )
                 })
                 .collect::<Vec<_>>()
@@ -1130,11 +1340,7 @@ mod toolbar_tests {
             .views
             .get_mut(&id)
             .ok_or("no view")?
-            .branches
-            .insert(
-                path.into(),
-                vec![entry("www", true), entry("index.php", false)],
-            );
+            .expanded(path, vec![entry("www", true), entry("index.php", false)]);
         h.settle(&mut app);
         assert!(h.ctx.read_response(row("/akdiltercume.com/www")).is_some());
         assert!(
@@ -1177,6 +1383,7 @@ mod toolbar_tests {
                 View {
                     dir: "/www".into(),
                     rows: vec![Entry {
+                        modified: None,
                         name: "assets".into(),
                         dir: true,
                         size: 0,
@@ -1256,6 +1463,7 @@ mod toolbar_tests {
                 dir: "/www".into(),
                 rows: [("folder", true), ("dest", true), ("index.php", false)]
                     .map(|(name, dir)| Entry {
+                        modified: None,
                         name: name.into(),
                         dir,
                         size: 0,
@@ -1334,11 +1542,13 @@ mod toolbar_tests {
             ..Default::default()
         };
         view.rows.push(Entry {
+            modified: None,
             name: "assets".into(),
             dir: true,
             size: 0,
         });
         view.rows.push(Entry {
+            modified: None,
             name: "index.php".into(),
             dir: false,
             size: 100,

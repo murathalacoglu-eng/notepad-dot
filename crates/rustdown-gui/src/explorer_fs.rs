@@ -191,37 +191,13 @@ const fn is_hidden_or_system(_entry: &fs::DirEntry) -> bool {
     false
 }
 
-/// `Adsız.md`, `Adsız 2.md`, `Adsız 3.md`, …
-#[must_use]
-pub(crate) fn untitled_file_name(n: usize) -> String {
-    if n <= 1 {
-        tr!("Untitled.md", "Adsız.md").to_owned()
+/// Share the same no-overwrite behavior for all file extensions.
+pub(crate) fn create_named(path: &Path, folder: bool) -> io::Result<()> {
+    if folder {
+        fs::create_dir(path)
     } else {
-        tr_format!([n], "Untitled {n}.md", "Adsız {n}.md")
+        fs::File::create_new(path).map(|_| ())
     }
-}
-
-/// Create an empty, uniquely named `Adsız.md` (`Adsız 2.md`, …) in
-/// `dir` and return its path.  Uses create-new semantics, so an existing
-/// file is never overwritten (also on case-insensitive file systems).
-pub(crate) fn create_untitled_markdown(dir: &Path) -> io::Result<PathBuf> {
-    const MAX_ATTEMPTS: usize = 10_000;
-    for n in 1..=MAX_ATTEMPTS {
-        let path = dir.join(untitled_file_name(n));
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
-            Ok(_) => return Ok(path),
-            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(err) => return Err(err),
-        }
-    }
-    Err(io::Error::other(tr!(
-        "too many Untitled files in this folder",
-        "Bu klasörde çok fazla adsız dosya var"
-    )))
 }
 
 /// Strip a Windows verbatim prefix for display: `\\?\C:\x` → `C:\x`,
@@ -501,27 +477,17 @@ mod tests {
     }
 
     #[test]
-    fn untitled_names_are_unique() {
-        assert_eq!(untitled_file_name(0), "Adsız.md");
-        assert_eq!(untitled_file_name(1), "Adsız.md");
-        assert_eq!(untitled_file_name(2), "Adsız 2.md");
-        assert_eq!(untitled_file_name(12), "Adsız 12.md");
-
-        let dir = temp_dir("untitled");
-        let first = create_untitled_markdown(&dir).ok();
-        assert_eq!(first, Some(dir.join("Adsız.md")));
-        let _ = fs::write(dir.join("Adsız 3.md"), "keep");
-        let second = create_untitled_markdown(&dir).ok();
-        assert_eq!(second, Some(dir.join("Adsız 2.md")));
-        let fourth = create_untitled_markdown(&dir).ok();
-        assert_eq!(fourth, Some(dir.join("Adsız 4.md")));
-        // Existing files are never overwritten.
-        assert_eq!(
-            fs::read_to_string(dir.join("Adsız 3.md")).ok().as_deref(),
-            Some("keep")
-        );
-        assert!(create_untitled_markdown(&dir.join("missing")).is_err());
-        let _ = fs::remove_dir_all(&dir);
+    fn new_file_preserves_names_and_never_overwrites() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        for name in ["notes.md", "index.php", "README", ".env"] {
+            let file = dir.path().join(name);
+            create_named(&file, false)?;
+            fs::write(&file, "keep")?;
+            assert!(create_named(&file, false).is_err());
+            assert_eq!(fs::read(&file)?, b"keep");
+        }
+        assert!(create_named(&dir.path().join("missing/test.md"), false).is_err());
+        Ok(())
     }
 
     #[test]

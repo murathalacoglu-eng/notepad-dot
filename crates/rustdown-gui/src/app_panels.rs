@@ -84,7 +84,10 @@ impl RustdownApp {
         self.shortcuts.sync(ctx);
         let dialog_open = self.dialog_open();
         if !dialog_open && ctx.input(|i| !i.raw.dropped_files.is_empty()) {
-            if !self.remote.dropped(ctx) {
+            if let Some(req) = crate::explorer_ui::manager::external_drop(ctx, self.remote.drag_pos)
+            {
+                self.manage(ctx, req);
+            } else if !self.remote.dropped(ctx) {
                 let paths = ctx.input(|i| {
                     dropped_text_paths(i.raw.dropped_files.iter().filter_map(|f| f.path.as_deref()))
                 });
@@ -97,6 +100,14 @@ impl RustdownApp {
             return;
         }
         if !dialog_open && self.refresh_folder_shortcut(ctx) {
+            return;
+        }
+        if !dialog_open
+            && self.show_explorer
+            && let Some(tree) = &self.explorer.tree
+            && let Some(cmd) = crate::explorer_ui::manager::keys(ctx, tree, &self.explorer.search)
+        {
+            self.execute_explorer(cmd, ctx);
             return;
         }
         #[cfg(windows)]

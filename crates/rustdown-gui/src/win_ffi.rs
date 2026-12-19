@@ -620,6 +620,75 @@ pub(crate) fn set_clipboard_html_and_text(html: &str, text: &str) -> io::Result<
     Ok(())
 }
 
+#[allow(unsafe_code)]
+pub(crate) fn clipboard_sequence() -> u32 {
+    // SAFETY: reads a system counter with no arguments or borrowed memory.
+    unsafe { windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber() }
+}
+
+pub(crate) fn clipboard_paths() -> Option<(Vec<std::path::PathBuf>, bool)> {
+    use std::os::windows::ffi::OsStringExt as _;
+    let _open = OpenedClipboard::open()?;
+    let data = clipboard_bytes(15)?;
+    let offset = u32::from_le_bytes(data.get(..4)?.try_into().ok()?) as usize;
+    if offset < 20 || data.get(16..20)? == [0; 4] {
+        return None;
+    }
+    let units: Vec<_> = data
+        .get(offset..)?
+        .chunks_exact(2)
+        .map(|b| u16::from_le_bytes([b[0], b[1]]))
+        .collect();
+    let paths: Vec<_> = units
+        .split(|u| *u == 0)
+        .take_while(|s| !s.is_empty())
+        .map(|s| std::path::PathBuf::from(std::ffi::OsString::from_wide(s)))
+        .filter(|p| p.is_absolute())
+        .collect();
+    let cut = clipboard_bytes(clipboard_format("Preferred DropEffect"))
+        .is_some_and(|b| b.starts_with(&2u32.to_le_bytes()));
+    (!paths.is_empty()).then_some((paths, cut))
+}
+
+#[allow(unsafe_code)]
+pub(crate) fn set_clipboard_paths(paths: &[std::path::PathBuf], cut: bool) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt as _;
+    let mut data = vec![0; 20];
+    data[0] = 20;
+    data[16] = 1;
+    for p in paths {
+        data.extend(
+            p.as_os_str()
+                .encode_wide()
+                .chain(Some(0))
+                .flat_map(u16::to_le_bytes),
+        );
+    }
+    data.extend([0, 0]);
+    let effect = clipboard_format("Preferred DropEffect");
+    let Some(_open) = OpenedClipboard::open() else {
+        return Err(io::Error::last_os_error());
+    };
+    // SAFETY: we hold the clipboard open until both data blocks are published.
+    if effect == 0 || unsafe { EmptyClipboard() } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    for (format, bytes) in [
+        (15, data),
+        (effect, if cut { 2u32 } else { 1 }.to_le_bytes().to_vec()),
+    ] {
+        let handle = global_copy(&bytes).ok_or_else(io::Error::last_os_error)?;
+        // SAFETY: the handle is movable global memory. Only free on failed ownership transfer.
+        unsafe {
+            if SetClipboardData(format, handle).is_null() {
+                let _ = GlobalFree(handle);
+                return Err(io::Error::last_os_error());
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Whether Ctrl and V are held down right now.
 #[allow(unsafe_code)]
 pub(crate) fn ctrl_v_down() -> bool {

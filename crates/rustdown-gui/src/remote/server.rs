@@ -1,8 +1,10 @@
 //! All network operations run on a worker, never on the egui thread.
-mod batch;
+pub(super) mod batch;
+pub(super) mod conflict;
 use super::{Account, Protocol, Result, err, safe_name};
 use base64::{Engine as _, engine::general_purpose::STANDARD_NO_PAD};
 pub(super) use batch::windows_component;
+pub(super) use conflict::Decision;
 use sha2::{Digest as _, Sha256};
 use std::{
     io::{Read, Write},
@@ -18,7 +20,7 @@ struct Sockets {
     control: std::collections::HashMap<std::thread::ThreadId, TcpStream>,
     data: std::collections::HashMap<std::thread::ThreadId, TcpStream>,
     stopped: bool,
-    replacing: bool,
+    replacing: usize,
 }
 impl Sockets {
     fn watch(&mut self, stream: &TcpStream, data: bool) -> std::io::Result<()> {
@@ -36,11 +38,14 @@ impl Sockets {
 }
 #[derive(Default)]
 pub(super) struct Progress {
+    pub(super) files: super::activity::Files,
+    pub(super) source: Option<Box<Account>>,
     pub bytes: AtomicU64,
     pub completed: std::sync::atomic::AtomicUsize,
     pub total: std::sync::atomic::AtomicUsize,
     pub cancel: AtomicBool,
     pub paused: AtomicBool,
+    pub(super) conflicts: conflict::Conflicts,
     sockets: std::sync::Arc<std::sync::Mutex<Sockets>>,
 }
 impl Progress {
@@ -56,7 +61,7 @@ impl Progress {
         self.paused.store(false, Ordering::Release);
         let (control, data) = {
             let mut sockets = self.handles();
-            if sockets.replacing {
+            if sockets.replacing != 0 {
                 return false;
             }
             sockets.stopped = true;
@@ -79,7 +84,7 @@ impl Progress {
         }
         Ok(())
     }
-    fn copy(&self, mut src: impl Read, mut dst: impl Write) -> Result<Hash> {
+    pub(super) fn copy(&self, mut src: impl Read, mut dst: impl Write) -> Result<Hash> {
         let mut hash = Sha256::new();
         let mut buf = vec![0; 256 * 1024];
         loop {
@@ -99,6 +104,7 @@ impl Progress {
 }
 #[derive(Clone)]
 pub(super) struct Entry {
+    pub modified: Option<u64>,
     pub name: String,
     pub dir: bool,
     pub size: u64,
@@ -331,6 +337,7 @@ impl Server {
                         .filter(|n| safe_name(n))
                     {
                         items.push(Entry {
+                            modified: stat.mtime,
                             name: name.to_owned(),
                             dir: stat.is_dir(),
                             size: stat.size.unwrap_or(0),
@@ -367,6 +374,9 @@ impl Server {
                     {
                         continue;
                     }
+                    let precise = line
+                        .split_once(' ')
+                        .is_some_and(|(facts, _)| facts.to_ascii_lowercase().contains("modify="));
                     let item = suppaftp::list::File::try_from(line).map_err(|_| {
                         tr!(
                             "Unsupported directory listing",
@@ -382,6 +392,15 @@ impl Server {
                     }
                     if !item.is_symlink() && safe_name(item.name()) {
                         items.push(Entry {
+                            modified: if precise {
+                                item.modified()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .ok()
+                                    .map(|d| d.as_secs())
+                                    .filter(|&t| t > 0)
+                            } else {
+                                None
+                            },
                             name: item.name().to_string(),
                             dir: item.is_directory(),
                             size: item.size() as u64,
@@ -497,7 +516,7 @@ impl Server {
             if sockets.stopped {
                 return Err(tr!("Cancelled", "İptal edildi").into());
             }
-            sockets.replacing = true;
+            sockets.replacing += 1;
         }
         let result = (|| {
             self.rename(path, &backup, false)?;
@@ -510,9 +529,100 @@ impl Server {
             self.remove(&backup, false)
                 .map_err(|e| format!("{e} · {backup}"))
         })();
-        progress.handles().replacing = false;
+        progress.handles().replacing -= 1;
         result
     }
+    // Only a deliberate transfer can request replacement. Ctrl+S always uses
+    // the original hash, and creation never truncates an existing file.
+    pub(super) fn publish_transfer(
+        &mut self,
+        path: &str,
+        src: impl Read,
+        source: &str,
+        progress: &Progress,
+    ) -> Result<Option<Hash>> {
+        let entries = self.list(super::parent_dir(path))?;
+        self.publish_known(path, src, source, progress, &entries)
+    }
+    fn publish_known(
+        &mut self,
+        path: &str,
+        src: impl Read,
+        source: &str,
+        progress: &Progress,
+        entries: &[Entry],
+    ) -> Result<Option<Hash>> {
+        let name = path.rsplit('/').next().ok_or("path")?;
+        let expected = if let Some(entry) = entries.iter().find(|e| e.name == name) {
+            if entry.dir {
+                return Err(format!(
+                    "{path} · {}",
+                    tr!("Incompatible target", "Hedef türü uyumsuz")
+                ));
+            }
+            let local = Path::new(source);
+            let choice = progress.decide(
+                source,
+                path,
+                (conflict::local_time(local), entry.modified),
+                (
+                    std::fs::metadata(local).ok().map(|m| m.len()),
+                    Some(entry.size),
+                ),
+            )?;
+            match choice {
+                Decision::Skip => {
+                    progress.transferred(source, path, true);
+                    return Ok(None);
+                }
+                Decision::Both => {
+                    let new = (2..=entries.len() + 2)
+                        .map(|n| conflict::numbered(name, n))
+                        .find(|s| !entries.iter().any(|e| e.name.eq_ignore_ascii_case(s)))
+                        .ok_or("name")?;
+                    let _ = progress
+                        .conflicts
+                        .renamed
+                        .set(super::join(super::parent_dir(path), &new));
+                    let target = super::join(super::parent_dir(path), &new);
+                    let hash = self.publish(&target, src, None, progress)?;
+                    progress.transferred(source, &target, false);
+                    return Ok(Some(hash));
+                }
+                _ => (),
+            }
+            let base = if choice == Decision::Backup {
+                use std::io::Seek as _;
+                let mut cache = tempfile::tempfile().map_err(err)?;
+                let hash = self.download(path, &mut cache, progress)?;
+                cache.rewind().map_err(err)?;
+                conflict::backup(cache, path, progress)?;
+                hash
+            } else {
+                self.download(path, std::io::sink(), progress)?
+            };
+            if choice == Decision::Different {
+                use std::io::Seek as _;
+                let mut cache = tempfile::tempfile().map_err(err)?;
+                if progress.copy(src, &mut cache)? == base {
+                    progress.skip();
+                    progress.transferred(source, path, true);
+                    return Ok(None);
+                }
+                cache.rewind().map_err(err)?;
+                let hash = self.publish(path, cache, Some(base), progress)?;
+                progress.transferred(source, path, false);
+                return Ok(Some(hash));
+            }
+            Some(base)
+        } else {
+            None
+        };
+        let hash = self.publish(path, src, expected, progress)?;
+        progress.transferred(source, path, false);
+        Ok(Some(hash))
+    }
+
     pub fn publish(
         &mut self,
         path: &str,

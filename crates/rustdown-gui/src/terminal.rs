@@ -545,6 +545,12 @@ impl RustdownApp {
             self.focus_editor = true;
         } else {
             let dir = self.cmd_folder();
+            self.open_terminal_in(ctx, dir);
+        }
+    }
+    pub(crate) fn open_terminal_in(&mut self, ctx: &egui::Context, dir: std::path::PathBuf) {
+        self.remote.ssh.hide();
+        {
             self.terminal
                 .sessions
                 .retain(|_, s| !s.screen.lock().is_ok_and(|state| state.ended));

@@ -285,7 +285,10 @@ impl ExplorerTree {
                 self.start_watch(ctx);
             }
         }
-        while let Ok(result) = self.listing_rx.try_recv() {
+        for _ in 0..32 {
+            let Ok(result) = self.listing_rx.try_recv() else {
+                break;
+            };
             self.accept_listing(result);
         }
         self.drain_watch(now);
@@ -363,7 +366,8 @@ impl ExplorerTree {
         let mut rescan = false;
         let mut changed = false;
         let mut disconnected = false;
-        loop {
+        // A running copy or build must not monopolize the event loop.
+        for _ in 0..256 {
             match watch.events.try_recv() {
                 Ok(WatchMsg::Changed {
                     paths: event_paths,
@@ -501,6 +505,16 @@ impl ExplorerTree {
             self.rows_valid = false;
         }
     }
+    pub(crate) fn scroll_row(&mut self, path: PathBuf) {
+        self.scroll_target = Some(path.clone());
+        self.selected = Some(path);
+    }
+    pub(crate) fn expanded_paths(&self) -> Vec<PathBuf> {
+        let mut paths: Vec<_> = self.expanded.iter().cloned().collect();
+        paths.sort();
+        paths.truncate(256);
+        paths
+    }
 
     pub(crate) fn collapse_all(&mut self) {
         self.expanded.clear();
@@ -572,9 +586,9 @@ impl ExplorerTree {
 
     /// Rebuild the flattened rows if anything changed, and start reading
     /// any shown folder that has no listing yet.
-    pub(crate) fn prepare_rows(&mut self, show_all: bool) {
+    pub(crate) fn prepare_rows(&mut self, show_all: bool) -> bool {
         if self.rows_valid && self.rows_show_all == show_all {
-            return;
+            return false;
         }
         let mut rows = Vec::with_capacity(self.rows.len());
         let mut missing = Vec::new();
@@ -583,6 +597,7 @@ impl ExplorerTree {
         self.rows_valid = true;
         self.rows_show_all = show_all;
         self.request(missing);
+        true
     }
 
     fn push_rows(

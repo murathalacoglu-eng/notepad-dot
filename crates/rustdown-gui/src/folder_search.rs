@@ -17,18 +17,29 @@ use std::{
     time::{Duration, Instant},
 };
 
+type SearchBatch = (bool, Result<files::Report, String>);
 #[derive(Default)]
 pub(crate) struct Search {
     focus: bool,
     scope: Option<PathBuf>,
     query: String,
     due: Option<Instant>,
-    rx: Option<mpsc::Receiver<Result<files::Report, String>>>,
+    rx: Option<mpsc::Receiver<SearchBatch>>,
     cancel: Arc<AtomicBool>,
     result: Option<Result<files::Report, String>>,
 }
 
 const FIELD: &str = "folder_search_text";
+
+impl crate::explorer_tree::Row {
+    pub(crate) fn open_result(&self) -> ExplorerCommand {
+        if matches!(self.kind, crate::explorer_tree::RowKind::Folder { .. }) {
+            ExplorerCommand::ToggleExpanded(self.path.clone())
+        } else {
+            ExplorerCommand::OpenFile(self.path.clone())
+        }
+    }
+}
 
 pub(crate) fn input_focused(ctx: &egui::Context) -> bool {
     ctx.memory(|m| m.has_focus(egui::Id::new(FIELD)))
@@ -41,6 +52,16 @@ impl Drop for Search {
 }
 
 impl Search {
+    pub(crate) fn visible_rows(&self) -> Option<&[crate::explorer_tree::Row]> {
+        if self.query.trim().is_empty() {
+            return None;
+        }
+        Some(match &self.result {
+            Some(Ok(report)) => &report.rows,
+            _ => &[],
+        })
+    }
+
     pub(crate) const fn active(&self) -> bool {
         self.focus || !self.query.is_empty()
     }
@@ -71,19 +92,42 @@ impl Search {
             let cancel = self.cancel.clone();
             let wake = ctx.clone();
             std::thread::spawn(move || {
-                if tx.send(files::scan(&folder, &query, &cancel)).is_ok() {
+                let result = files::stream(&folder, &query, &cancel, |batch| {
+                    if tx.send((false, Ok(batch))).is_ok() {
+                        wake.request_repaint();
+                    }
+                });
+                if tx.send((true, result)).is_ok() {
                     wake.request_repaint();
                 }
             });
         }
         if let Some(rx) = &self.rx {
-            self.result = Some(match rx.try_recv() {
-                Ok(reply) => reply,
-                Err(mpsc::TryRecvError::Empty) => return,
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    Err(tr!("Operation failed", "İşlem başarısız").into())
+            loop {
+                match rx.try_recv() {
+                    Ok((done, Ok(batch))) => {
+                        if let Ok(r) = self
+                            .result
+                            .get_or_insert_with(|| Ok(files::Report::default()))
+                        {
+                            r.rows.extend(batch.rows);
+                            r.limited |= batch.limited;
+                        }
+                        if done {
+                            break;
+                        }
+                    }
+                    Ok((_, Err(e))) => {
+                        self.result = Some(Err(e));
+                        break;
+                    }
+                    Err(mpsc::TryRecvError::Empty) => return,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        self.result = Some(Err(tr!("Operation failed", "İşlem başarısız").into()));
+                        break;
+                    }
                 }
-            });
+            }
             self.rx = None;
         }
     }
@@ -100,6 +144,7 @@ impl Search {
             edit.request_focus();
         }
         if edit.changed() {
+            explorer_ui::manager::retain_visible(ui.ctx(), &[]);
             self.refresh();
             if self.due.is_some() {
                 self.due = Some(Instant::now() + Duration::from_millis(160));
@@ -111,6 +156,7 @@ impl Search {
             let label = display_path(scope.strip_prefix(root).unwrap_or(scope));
             ui.horizontal(|ui| {
                 if ui.small_button("×").clicked() {
+                    explorer_ui::manager::retain_visible(ui.ctx(), &[]);
                     self.scope = None;
                     self.refresh();
                 }
@@ -141,7 +187,7 @@ impl Search {
                     ui.weak(tr!("No results", "Sonuç yok"));
                 } else {
                     if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                        out.push(ExplorerCommand::OpenFile(report.rows[0].path.clone()));
+                        out.push(report.rows[0].open_result());
                     }
                     explorer_ui::name_results(ui, root, &report.rows, out);
                 }

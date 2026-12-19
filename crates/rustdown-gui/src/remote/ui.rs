@@ -12,16 +12,160 @@ pub(crate) mod ssh;
 mod text;
 mod transfers;
 use dialog::{Mark, actions, badge, caption, card, detail, field, identity, input, primary, sheet};
+pub(super) fn conflict_sheet(
+    ctx: &egui::Context,
+    progress: &super::Progress,
+    account: Option<&Account>,
+) -> bool {
+    use super::server::Decision;
+    use std::sync::atomic::Ordering::Relaxed;
+    let Some(mut prompt) = progress
+        .conflicts
+        .pending
+        .lock()
+        .ok()
+        .and_then(|mut p| p.take())
+    else {
+        return false;
+    };
+    let total = progress.total.load(Relaxed);
+    let bulk = total > 1 || progress.conflicts.bulk.load(Relaxed);
+    let mut choice = None;
+    let mut abort = false;
+    let closed = sheet(
+        ctx,
+        "transfer_conflict",
+        if bulk {
+            tr!("Files with matching names", "Aynı adlı dosyalar")
+        } else {
+            tr!("File already exists", "Dosya zaten var")
+        },
+        Mark::Transfer,
+        530.,
+        |ui| {
+            let count = progress.conflicts.count.load(Relaxed);
+            if bulk {
+                ui.strong(format!(
+                    "{} · {} {total}  ·  {} {}",
+                    tr!("This transfer only", "Sadece bu aktarım"),
+                    tr!("Files", "Dosya"),
+                    tr!("Conflicts", "Çakışma"),
+                    count.max(1)
+                ));
+                ui.weak(tr!(
+                    "New files are copied. Folders merge without deleting other files.",
+                    "Yeni dosyalar kopyalanır. Klasörler birleşir, diğer dosyalar korunur."
+                ));
+            }
+            card(ui, |ui| {
+                if let Some(a) = account {
+                    identity(ui, a);
+                }
+                let bytes =
+                    |n: Option<u64>| n.map_or_else(|| "—".to_string(), |n| format!("{n} B"));
+                for (title, path, len) in [
+                    (tr!("Source", "Kaynak"), &prompt.source, prompt.sizes.0),
+                    (tr!("Target", "Hedef"), &prompt.target, prompt.sizes.1),
+                ] {
+                    ui.strong(format!("{title}  ·  {}", bytes(len)));
+                    detail(ui, path);
+                }
+                ui.weak(match prompt.times {
+                    (Some(a), Some(b)) if a > b => tr!("Source is newer", "Kaynak daha yeni"),
+                    (Some(a), Some(b)) if b > a => tr!("Target is newer", "Hedef daha yeni"),
+                    (Some(_), Some(_)) => {
+                        tr!("Same modification time", "Değiştirme tarihleri eşit")
+                    }
+                    _ => tr!(
+                        "Unknown dates are skipped in newer-only mode",
+                        "Yalnızca daha yeniler seçilirse tarihi bilinmeyenler atlanır"
+                    ),
+                });
+            });
+            let button = |ui: &mut egui::Ui, option: Decision, all: bool| {
+                let mark = match option {
+                    Decision::Replace => Mark::Remove,
+                    Decision::Newer | Decision::Different => Mark::Server,
+                    Decision::Skip => Mark::File,
+                    Decision::Backup | Decision::Both => Mark::Key,
+                };
+                let color = dialog::ink(ui.visuals().dark_mode, mark);
+                let result = ui.add_sized(
+                    [ui.available_width(), 38.],
+                    egui::Button::new(egui::RichText::new(option.label(all)).strong().color(color))
+                        .fill(color.gamma_multiply(0.09))
+                        .stroke(egui::Stroke::new(1., color.gamma_multiply(0.5))),
+                );
+                result.clicked()
+            };
+            if bulk {
+                ui.strong(tr!(
+                    "Apply to ALL remaining conflicts",
+                    "Kalan TÜM çakışmalara uygula"
+                ));
+            }
+            for option in Decision::OPTIONS
+                .into_iter()
+                .take(if prompt.advanced { 6 } else { 3 })
+            {
+                if button(ui, option, bulk) {
+                    choice = Some((option, bulk));
+                }
+            }
+            if prompt.advanced {
+                if let Some(root) = crate::app_identity::local_data_dir() {
+                    ui.small(root.join("TransferBackups").display().to_string());
+                }
+            } else if ui
+                .link(tr!(
+                    "More options · Keep both, compare, back up",
+                    "Diğer seçenekler · İkisini sakla, karşılaştır, yedekle"
+                ))
+                .clicked()
+            {
+                prompt.advanced = true;
+            }
+            ui.separator();
+            ui.horizontal_wrapped(|ui| {
+                if bulk {
+                    ui.label(tr!("This file only", "Sadece bu dosya"));
+                    for option in [Decision::Replace, Decision::Skip, Decision::Both] {
+                        if ui.button(option.label(false)).clicked() {
+                            choice = Some((option, false));
+                        }
+                    }
+                }
+                abort = cancel(ui);
+            });
+        },
+    );
+    if closed || abort {
+        progress.stop();
+    } else if let Some(answer) = choice {
+        let _ = prompt.reply.send(answer);
+    } else if let Ok(mut p) = progress.conflicts.pending.lock() {
+        *p = Some(prompt);
+    }
+    true
+}
 fn cancel(ui: &mut egui::Ui) -> bool {
     ui.button(tr!("Cancel", "İptal")).clicked()
 }
 impl Remote {
-    pub(crate) const fn dialog_open(&self) -> bool {
+    pub(crate) fn dialog_open(&self) -> bool {
         #[cfg(windows)]
         if self.ssh.modal() {
             return true;
         }
-        self.manager
+        self.desktop.modal()
+            || self.manager
+            || self.running.as_ref().is_some_and(|run| {
+                run.progress
+                    .conflicts
+                    .pending
+                    .lock()
+                    .is_ok_and(|p| p.is_some())
+            })
             || self.save_as.is_some()
             || self.confirm.is_some()
             || self.login.is_some()
@@ -258,6 +402,23 @@ impl Remote {
                         caption(ui, tr!("Parallel transfers", "Eşzamanlı aktarım"));
                         ui.add(egui::Slider::new(&mut a.parallel, 1..=super::MAX_PARALLEL));
                     });
+                    for (label, policy) in [
+                        (tr!("Upload", "Yükleme"), &mut a.upload_policy),
+                        (tr!("Download", "İndirme"), &mut a.download_policy),
+                    ] {
+                        let ask = tr!("Ask once per transfer", "Her aktarımda bir kez sor");
+                        ui.horizontal_wrapped(|ui| {
+                            caption(ui, label);
+                            egui::ComboBox::from_id_salt(label)
+                                .selected_text(policy.map_or(ask, |p| p.label(true)))
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(policy, None, ask);
+                                    for p in super::server::Decision::OPTIONS {
+                                        ui.selectable_value(policy, Some(p), p.label(true));
+                                    }
+                                });
+                        });
+                    }
                     ui.weak(tr!(
                         "Fewer connections are used if the server limits them.",
                         "Sunucu sınır koyarsa daha az bağlantı kullanılır."
@@ -887,7 +1048,19 @@ impl RustdownApp {
         self.transfer_panel(ctx);
     }
     pub(crate) fn remote_dialogs(&mut self, ctx: &egui::Context) {
+        if self.remote.desktop.modal() {
+            if let Some(req) = self.remote.desktop.dialog(ctx) {
+                self.manage(ctx, req);
+            }
+            return;
+        }
         let r = &mut self.remote;
+        if r.conflict_dialog(ctx) {
+            return;
+        }
+        if !r.dialog_open() {
+            r.show_comparison(ctx);
+        }
         if r.manager {
             let open = self
                 .tabs
@@ -985,8 +1158,8 @@ impl RustdownApp {
                 });
                 actions(ui, |ui| {
                     let valid = safe_name(&r.new_name);
-                    let label = if mode == NameMode::Create {
-                        tr!("New file", "Yeni dosya")
+                    let label = if matches!(mode, NameMode::Create | NameMode::File) {
+                        tr!("Save", "Kaydet")
                     } else {
                         title
                     };
@@ -1137,12 +1310,25 @@ impl RustdownApp {
             let (title, mark) = match &j.action {
                 Action::Delete(_) => (tr!("Delete", "Sil"), Mark::Remove),
                 Action::Rename(_) => (tr!("Rename", "Yeniden adlandır"), Mark::File),
-                Action::Move(_) | Action::Copy(_) => (j.action.label(), Mark::Transfer),
+                Action::Move(_)
+                | Action::Copy(_)
+                | Action::Take(_)
+                | Action::SendMove(_)
+                | Action::Bridge(_) => (j.action.label(), Mark::Transfer),
                 Action::Mkdir => (tr!("New folder", "Yeni klasör"), Mark::File),
                 Action::New => (tr!("New file", "Yeni dosya"), Mark::File),
                 _ => (tr!("Upload", "Yükle"), Mark::Transfer),
             };
-            let blocked = matches!(
+            let blocked = self.tabs.iter().any(|tab| match &j.action {
+                Action::Take(path) | Action::SendMove(path) => {
+                    tab.doc.path.as_ref() == Some(path)
+                        || tab
+                            .remote
+                            .as_ref()
+                            .is_some_and(|o| j.affected_suffix(o).is_some())
+                }
+                _ => false,
+            }) || matches!(
                 j.action,
                 Action::Delete(_) | Action::Rename(_) | Action::Move(_)
             ) && self.tabs.iter().any(|tab| {
@@ -1169,6 +1355,25 @@ impl RustdownApp {
                         tr!("Delete folder and contents", "Klasörü ve içeriğini sil")
                     }
                     Action::Delete(false) => tr!("Delete", "Sil"),
+                    Action::Take(p) | Action::SendMove(p) => {
+                        detail(ui, &p.display().to_string());
+                        ui.colored_label(ui.visuals().warn_fg_color,if matches!(j.action,Action::Take(_)){
+                            tr!("After SHA-256 verification the server file will be deleted permanently.","SHA-256 doğrulamasından sonra sunucudaki dosya kalıcı olarak silinecek.")
+                        }else{
+                            tr!("After SHA-256 verification the local file will be removed.","SHA-256 doğrulamasından sonra yerel dosya kaldırılacak.")
+                        });
+                        j.action.label()
+                    }
+                    Action::Bridge(item) => {
+                        if let Some(source) = r.get(&item.account) {
+                            detail(ui, &format!("{} · {}", source.name, item.path));
+                        }
+                        ui.weak(tr!(
+                            "A temporary local copy is removed afterwards. The source is kept.",
+                            "Geçici yerel kopya işlem sonunda kaldırılır. Kaynak korunur."
+                        ));
+                        j.action.label()
+                    }
                     Action::UploadMany(files) => {
                         ui.label(format!(
                             "{} · {}",
@@ -1197,9 +1402,6 @@ impl RustdownApp {
                     Action::New => tr!("New file", "Yeni dosya"),
                     Action::Upload(p) => {
                         ui.label(p.display().to_string());
-                        if p.is_dir() {
-                            ui.small(tr!("Sensitive files excluded", "Hassas dosyalar hariç"));
-                        }
                         tr!("Upload", "Yükle")
                     }
                     _ => tr!("Upload", "Yükle"),
@@ -1241,7 +1443,23 @@ impl RustdownApp {
     }
 }
 impl Remote {
+    fn conflict_dialog(&self, ctx: &egui::Context) -> bool {
+        if let Some(run) = &self.running
+            && conflict_sheet(ctx, &run.progress, self.get(&run.job.account))
+        {
+            return true;
+        }
+        false
+    }
+
     pub(super) fn disconnect(&mut self, id: &str) {
+        if self.peer.as_deref() == Some(id) {
+            self.peer = None;
+        }
+        if self.views.contains_key(id) {
+            self.desktop.places = self.locations();
+        }
+        self.comparison = None;
         if self.parked_account.as_deref() == Some(id) {
             self.parked_account = None;
         }
@@ -1264,7 +1482,7 @@ impl Remote {
         }
         self.drop_target = None;
         self.views.remove(id);
-        self.queue.retain(|j| j.account != id);
+        self.cancel_queue(Some(id));
         if let Some(run) = &self.running
             && run.job.account == id
         {

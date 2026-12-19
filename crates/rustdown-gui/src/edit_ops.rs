@@ -370,9 +370,28 @@ pub(crate) fn paint_inactive_selection(
 /// Byte offset of char index `char_index` (clamped to the end).
 #[must_use]
 pub(crate) fn char_to_byte(text: &str, char_index: usize) -> usize {
-    text.char_indices()
-        .nth(char_index)
-        .map_or(text.len(), |(byte, _)| byte)
+    if char_index >= text.len() {
+        return text.len();
+    }
+    // No UTF-8 scalar takes less than one byte. Skip safe prefixes with
+    // str::chars().count() (word-at-a-time) instead of decoding every scalar.
+    let mut at: usize = 0;
+    let mut remaining = char_index;
+    while remaining >= 64 {
+        let end = text.floor_char_boundary(at.saturating_add(remaining).min(text.len()));
+        if end == text.len() {
+            return end;
+        }
+        remaining -= text[at..end].chars().count();
+        at = end;
+    }
+    if remaining == 0 {
+        return at;
+    }
+    text[at..]
+        .char_indices()
+        .nth(remaining)
+        .map_or(text.len(), |(byte, _)| at + byte)
 }
 
 /// Char index of byte offset `byte` (clamped; must be a char boundary).
@@ -611,6 +630,22 @@ mod tests {
         assert_eq!(line_col(text, 6), (2, 3));
         assert_eq!(line_col(text, 8), (3, 1));
         assert_eq!(line_count(text), 3);
+    }
+
+    #[test]
+    fn fast_offsets_match_utf8_boundaries_and_clamp() {
+        for text in [
+            "a".repeat(1200),
+            "ğİı\r\n🦀中".repeat(185),
+            "🦀".repeat(256),
+        ] {
+            for (i, (byte, _)) in text.char_indices().enumerate() {
+                assert_eq!(char_to_byte(&text, i), byte);
+            }
+            for i in [text.chars().count(), text.chars().count() + 1, usize::MAX] {
+                assert_eq!(char_to_byte(&text, i), text.len());
+            }
+        }
     }
 
     #[test]

@@ -730,7 +730,9 @@ impl eframe::App for RustdownApp {
         if self.search.visible && self.tab().text_editor() {
             self.show_search_bar(ctx);
         }
-        if !self.focus_mode {
+        if self.focus_mode {
+            self.desktop_frame(ctx);
+        } else {
             self.show_explorer_panel(ctx);
         }
         #[cfg(windows)]

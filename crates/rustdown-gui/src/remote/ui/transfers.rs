@@ -14,11 +14,15 @@ impl Action {
         match self {
             Self::List | Self::Reveal(_) | Self::Expand => tr!("Folder", "Klasör"),
             Self::Open => tr!("Open", "Aç"),
-            Self::Download(_) | Self::DownloadTree(_) => tr!("Download", "İndir"),
+            Self::Download(_) | Self::DownloadTree(_) | Self::DownloadMany(..) => {
+                tr!("Download", "İndir")
+            }
+            Self::Compare(..) => tr!("Compare folders", "Klasörleri karşılaştır"),
             Self::Delete(_) => tr!("Delete", "Sil"),
             Self::Rename(_) => tr!("Rename", "Yeniden adlandır"),
-            Self::Move(_) => tr!("Move", "Taşı"),
+            Self::Move(_) | Self::Take(_) | Self::SendMove(_) => tr!("Move", "Taşı"),
             Self::Copy(_) => tr!("Copy", "Kopyala"),
+            Self::Bridge(_) => tr!("Copy between servers", "Sunucular arası kopyala"),
             Self::Mkdir => tr!("New folder", "Yeni klasör"),
             Self::New => tr!("New file", "Yeni dosya"),
             Self::Save(..)
@@ -45,7 +49,7 @@ impl Remote {
             || self.failed.is_some()
             || !self.history.is_empty()
     }
-    pub(in crate::remote) fn panel_visible(&self) -> bool {
+    pub(crate) fn panel_visible(&self) -> bool {
         !self.hide_transfers && (self.show_queue || self.has_activity())
     }
     fn running_row(&mut self, ui: &mut egui::Ui) {
@@ -77,18 +81,41 @@ impl Remote {
             }
             let total = progress.total.load(Ordering::Relaxed);
             if total > 1 {
+                let done = progress.completed.load(Ordering::Relaxed);
+                if done > 0 && done < total && !paused {
+                    let eta = run
+                        .start
+                        .elapsed()
+                        .as_secs()
+                        .saturating_mul((total - done) as u64)
+                        / done as u64;
+                    ui.weak(format!("≈ {eta} s"));
+                }
                 ui.strong(format!(
                     "{}/{total}",
                     progress.completed.load(Ordering::Relaxed)
                 ));
             }
             ui.weak(format!("{kb} KiB   {speed} KiB/s"));
-            ui.add(egui::Label::new(&run.job.path).truncate())
-                .on_hover_text(&run.job.path);
+            let (from, to) = self.endpoints(&run.job);
+            let route = format!("{from} → {to}");
+            ui.add(egui::Label::new(&route).truncate())
+                .on_hover_text(route);
         } else if !self.show_queue
             && let Some(item) = self.history.front()
         {
-            let text = format!("{}  ·  {}  ·  {}", item.account, item.operation, item.path);
+            let text = format!(
+                "{}  ·  {}  ·  {}  ·  {}  →  {}",
+                item.time,
+                item.account,
+                if item.skipped {
+                    tr!("Skipped", "Atlandı")
+                } else {
+                    item.operation
+                },
+                item.source,
+                item.target
+            );
             let label = egui::RichText::new(&text).small();
             if let Some(e) = &item.error {
                 ui.add(
@@ -104,86 +131,129 @@ impl Remote {
     }
     fn transfer_rows(&mut self, ui: &mut egui::Ui) {
         ui.separator();
+        let mut remove = None;
+        let mut promote = None;
+        let queued = self.queue.len();
+        let logged = if self.problems_only {
+            self.problems.len()
+        } else {
+            self.history.len()
+        };
+        if queued == 0 && self.history.is_empty() {
+            ui.weak(tr!("No transfers", "Aktarım yok"));
+            return;
+        }
+        let width = (ui.available_width() - 55.).max(240.);
+        let account = (width * 0.15).clamp(45., 146.);
+        let op = (width * 0.13).clamp(44., 125.);
+        let time = if width > 520. { 54. } else { 0. };
+        let endpoint = ((width - account - op - time - 28.) / 2.).max(50.);
+        ui.spacing_mut().item_spacing = egui::vec2(4., 1.);
+        let cell = |ui: &mut egui::Ui, text: &str, size: f32, header: bool| {
+            let title = if header {
+                egui::RichText::new(text).strong()
+            } else {
+                egui::RichText::new(text)
+            };
+            let r = ui.add_sized(
+                [size, 24.],
+                egui::Label::new(title)
+                    .truncate()
+                    .sense(egui::Sense::click()),
+            );
+            if !header && r.clicked() {
+                ui.ctx().copy_text(text.to_owned());
+            }
+            r.on_hover_text(text);
+        };
+        ui.horizontal(|ui| {
+            ui.add_space(28.);
+            if time > 0. {
+                cell(ui, tr!("Time", "Saat"), time, true);
+            }
+            cell(ui, tr!("Account", "Hesap"), account, true);
+            cell(ui, tr!("Operation", "İşlem"), op, true);
+            cell(ui, tr!("Source", "Kaynak"), endpoint, true);
+            ui.add_space(20.);
+            cell(ui, tr!("Target", "Hedef"), endpoint, true);
+        });
         egui::ScrollArea::vertical()
-            .id_salt("transfer_rows")
+            .id_salt(("transfer_rows", self.problems_only))
             .auto_shrink([false, false])
-            .show(ui, |ui| {
-                let mut remove = None;
-                for (index, job) in self.queue.iter().enumerate() {
+            .show_rows(ui, 25., queued + logged, |ui, range| {
+                for index in range {
                     ui.horizontal(|ui| {
-                        if icon_button(ui, Icon::Close, tr!("Cancel", "İptal")).clicked() {
-                            remove = Some(index);
-                        }
-                        ui.strong(job.action.label());
-                        if let Some(a) = self.get(&job.account) {
-                            ui.weak(&a.name);
-                        }
-                        ui.add(egui::Label::new(&job.path).truncate())
-                            .on_hover_text(&job.path);
-                    });
-                }
-                if let Some(index) = remove {
-                    self.queue.remove(index);
-                }
-                if !self.has_activity() {
-                    ui.centered_and_justified(|ui| {
-                        ui.weak(tr!("No transfers", "Aktarım yok"));
-                    });
-                }
-                for record in &self.history {
-                    ui.horizontal(|ui| {
-                        let width = ui.available_width();
-                        let (symbol, mark, tip) = record.error.as_deref().map_or_else(
-                            || ("✓", Mark::Key, tr!("Completed", "Tamamlandı")),
-                            |e| ("!", Mark::Alert, e),
-                        );
-                        let color = dialog::ink(ui.visuals().dark_mode, mark);
-                        let (rect, status) =
-                            ui.allocate_exact_size(egui::vec2(24., 24.), egui::Sense::hover());
-                        ui.painter()
-                            .circle_filled(rect.center(), 9., color.gamma_multiply(0.12));
-                        ui.painter().text(
-                            rect.center(),
-                            egui::Align2::CENTER_CENTER,
-                            symbol,
-                            egui::FontId::proportional(13.),
-                            color,
-                        );
-                        status.on_hover_text(tip);
-                        let col = (width * 0.22).clamp(52., 144.);
-                        ui.allocate_ui(egui::vec2(col, 24.), |ui| {
-                            ui.set_min_width(col);
-                            ui.add(
-                                egui::Label::new(egui::RichText::new(&record.account).strong())
-                                    .truncate(),
-                            )
-                            .on_hover_text(&record.account);
-                        });
-                        ui.allocate_ui(egui::vec2(col.min(114.), 24.), |ui| {
-                            ui.set_min_width(col.min(114.));
-                            ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(record.operation)
-                                        .color(dialog::ink(ui.visuals().dark_mode, Mark::Server)),
-                                )
-                                .truncate(),
-                            )
-                            .on_hover_text(record.operation);
-                        });
-                        ui.add(egui::Label::new(&record.path).truncate())
-                            .on_hover_text(&record.path);
-                    });
-                    if let Some(error) = &record.error {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.add_space(32.);
-                            ui.colored_label(
-                                dialog::ink(ui.visuals().dark_mode, Mark::Alert),
-                                error,
+                        if let Some(job) = self.queue.get(index) {
+                            if icon_button(ui, Icon::Close, tr!("Cancel", "İptal")).clicked() {
+                                remove = Some(index);
+                            }
+                            if time > 0.
+                                && ui
+                                    .add_enabled(
+                                        index > 0,
+                                        egui::Button::new("↑").min_size(egui::vec2(time, 22.)),
+                                    )
+                                    .on_hover_text(tr!("Move to front", "Öne al"))
+                                    .clicked()
+                            {
+                                promote = Some(index);
+                            }
+                            let (from, to) = self.endpoints(job);
+                            cell(
+                                ui,
+                                self.get(&job.account).map_or("—", |a| a.name.as_str()),
+                                account,
+                                false,
                             );
-                        });
-                    }
+                            cell(ui, job.action.label(), op, false);
+                            cell(ui, &from, endpoint, false);
+                            ui.add_sized([16., 24.], egui::Label::new("→"));
+                            cell(ui, &to, endpoint, false);
+                        } else if let Some(row) = self.history_row(index - queued) {
+                            let (symbol, mark, hint) = if let Some(error) = &row.error {
+                                ("!", Mark::Alert, error.as_str())
+                            } else if row.skipped {
+                                ("–", Mark::Transfer, tr!("Skipped", "Atlandı"))
+                            } else {
+                                ("✓", Mark::Key, tr!("Completed", "Tamamlandı"))
+                            };
+                            let color = dialog::ink(ui.visuals().dark_mode, mark);
+                            let status = ui.add_sized(
+                                [24., 24.],
+                                egui::Button::new(
+                                    egui::RichText::new(symbol).strong().color(color),
+                                )
+                                .fill(color.gamma_multiply(0.11)),
+                            );
+                            if status.clicked() {
+                                ui.ctx().copy_text(format!(
+                                    "{} · {} · {} · {} → {} · {hint}",
+                                    row.time, row.account, row.operation, row.source, row.target
+                                ));
+                            }
+                            status.on_hover_text(hint);
+                            if time > 0. {
+                                cell(ui, &row.time, time, false);
+                            }
+                            cell(ui, &row.account, account, false);
+                            cell(ui, row.operation, op, false);
+                            cell(ui, &row.source, endpoint, false);
+                            ui.add_sized([16., 24.], egui::Label::new("→"));
+                            cell(ui, &row.target, endpoint, false);
+                        }
+                    });
                 }
             });
+        if let Some(n) = remove
+            && let Some(job) = self.queue.remove(n)
+        {
+            self.log_cancelled(&job);
+        }
+        if let Some(n) = promote
+            && let Some(job) = self.queue.remove(n)
+        {
+            self.queue.push_front(job);
+        }
     }
 }
 impl RustdownApp {
@@ -194,10 +264,8 @@ impl RustdownApp {
             tr!("Transfers", "Aktarımlar"),
             menu::Mark::Check(visible),
         ) {
-            if visible {
-                self.remote.accounts_panel = self.remote.panel_open();
-                self.remote.disconnect_all();
-            }
+            // Hiding from View leaves the queue and the session log running.
+            // The explicit close-and-disconnect button is a separate action.
             self.remote.hide_transfers = visible;
             self.remote.show_queue = !visible;
             self.save_preferences();
@@ -260,6 +328,19 @@ impl RustdownApp {
                         if r.failed.is_some() {
                             retry = ui.small_button(tr!("Retry", "Yeniden dene")).clicked();
                         }
+                        if expanded
+                            && !r.history.is_empty()
+                            && ui
+                                .small_button(tr!("Clear history", "Geçmişi temizle"))
+                                .clicked()
+                        {
+                            r.clear_history();
+                        }
+                        if expanded && !r.problems.is_empty() {
+                            let label =
+                                format!("{} ({})", tr!("Problems", "Sorunlar"), r.problems.len());
+                            ui.toggle_value(&mut r.problems_only, label);
+                        }
                         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                             r.running_row(ui);
                         });
@@ -293,7 +374,12 @@ impl RustdownApp {
             };
             if matches!(job.action, Action::SaveAs(..)) {
                 if tab.remote.is_none() && tab.text_editor() && !self.remote.writing(id) {
-                    job.action = Action::SaveAs(Some(id), tab.doc.text.clone(), tab.encoding);
+                    job.action = Action::SaveAs(
+                        Some(id),
+                        tab.doc.text.clone(),
+                        tab.encoding,
+                        crate::remote::activity::document(tab),
+                    );
                     self.remote.queue.push_front(job);
                 }
                 return;

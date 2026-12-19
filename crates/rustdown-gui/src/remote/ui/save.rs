@@ -240,7 +240,12 @@ impl RustdownApp {
                         self.remote.enqueue(
                             &target.account,
                             path,
-                            Action::SaveAs(attach, tab.doc.text.clone(), tab.encoding),
+                            Action::SaveAs(
+                                attach,
+                                tab.doc.text.clone(),
+                                tab.encoding,
+                                crate::remote::activity::document(tab),
+                            ),
                         );
                         keep = false;
                     }
@@ -281,6 +286,7 @@ mod tests {
         view.branches.insert(
             "/www/src".into(),
             vec![Entry {
+                modified: None,
                 name: "lib".into(),
                 dir: true,
                 size: 0,
@@ -368,7 +374,7 @@ mod tests {
             assert_eq!(job.account, account);
             assert_eq!(job.path, "/public/test.php");
             assert!(
-                matches!(&job.action, Action::SaveAs(attach, text, _) if *attach == (!local).then_some(id) && text.as_str()=="Gönderilecek veri")
+                matches!(&job.action, Action::SaveAs(attach, text, _,source) if *attach == (!local).then_some(id) && text.as_str()=="Gönderilecek veri"&&!source.is_empty())
             );
             assert!(app.tab().remote.is_none() && app.tab().doc.dirty);
         }

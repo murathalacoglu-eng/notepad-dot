@@ -320,7 +320,11 @@ fn tab_button(
         }
         if crate::menu::menu_row(
             ui,
-            tr!("Show in folder", "Klasörde göster"),
+            if tab.remote.is_some() {
+                tr!("Show on server", "Sunucuda göster")
+            } else {
+                tr!("Show in folder", "Klasörde göster")
+            },
             crate::menu::Mark::None,
             &crate::menu::Trailing::Nothing,
             tab.remote.is_some() || tab.doc.path.is_some(),
@@ -328,7 +332,9 @@ fn tab_button(
         .clicked()
         {
             ui.close();
-            cmds.push(reveal());
+            if let Some(cmd) = context_reveal(tab) {
+                cmds.push(AppCommand::Explorer(cmd));
+            }
         }
     });
 
@@ -746,6 +752,18 @@ mod tests {
     }
 }
 
+fn context_reveal(tab: &crate::tab::Tab) -> Option<crate::explorer::ExplorerCommand> {
+    use crate::explorer::ExplorerCommand;
+    if tab.remote.is_some() {
+        Some(ExplorerCommand::RevealTab(tab.id))
+    } else {
+        tab.doc
+            .path
+            .as_deref()
+            .map(|p| ExplorerCommand::RevealInFileExplorer(crate::explorer_fs::normalize_root(p)))
+    }
+}
+
 #[cfg(test)]
 mod draft_tests {
     use super::*;
@@ -770,12 +788,17 @@ mod draft_tests {
         );
         assert_eq!(app.tab().id, active);
         assert!(app.rename_tab.is_none());
-        let _ = driver.click_text(&mut app, tr!("Show in folder", "Klasörde göster"));
-        assert_ne!(app.tab().id, active);
-        assert!(app.show_explorer);
+        // Inspect the exact dispatched command without launching explorer.exe during CI.
+        let command = app
+            .tabs
+            .iter()
+            .find(|t| t.id != active && t.doc.path.is_some())
+            .and_then(context_reveal);
         assert_eq!(
-            app.explorer.tree.as_ref().and_then(|tree| tree.selected()),
-            Some(path.as_path())
+            command,
+            Some(crate::explorer::ExplorerCommand::RevealInFileExplorer(
+                crate::explorer_fs::normalize_root(&path)
+            ))
         );
     }
 
