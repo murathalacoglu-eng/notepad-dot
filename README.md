@@ -12,23 +12,31 @@ Edit PHP, JavaScript, Python, SQL and Markdown in one native Windows app. Search
 
 **Windows 10 / 11 x64** · **12 languages** · **Portable ZIP or installer** · **MIT**
 
-| Download 1.7.0 | Choose this if you want to… |
+| Download 1.8.0 | Choose this if you want to… |
 | --- | --- |
-| **[Windows installer · Kurulum EXE](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.7.0/NotepadDot-1.7.0-setup.exe)** | Add a Start menu entry, register file types or enable Markdown preview in File Explorer. |
-| **[Portable edition · Taşınabilir ZIP](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.7.0/NotepadDot-1.7.0-portable.zip)** | Extract the ZIP and run `NotepadDot.exe`. Settings stay in the adjacent `data` folder. |
+| **[Windows installer · Kurulum EXE](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.8.0/NotepadDot-1.8.0-setup.exe)** | Add a Start menu entry, register file types or enable Markdown preview in File Explorer. |
+| **[Portable edition · Taşınabilir ZIP](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.8.0/NotepadDot-1.8.0-portable.zip)** | Extract the ZIP and run `NotepadDot.exe`. Settings stay in the adjacent `data` folder. |
 
 **Verify your download · İndirmeyi doğrulayın** — [GitHub Artifact Attestations](https://github.com/murathalacoglu-eng/notepad-dot/attestations) link the packages to the release workflow and source revision. Windows Authenticode signatures are not included. Run the matching [GitHub CLI](https://cli.github.com/) command in your download folder.
 
 ```powershell
-gh attestation verify .\NotepadDot-1.7.0-setup.exe --repo murathalacoglu-eng/notepad-dot --source-ref refs/tags/v1.7.0 --signer-workflow murathalacoglu-eng/notepad-dot/.github/workflows/release.yml
-gh attestation verify .\NotepadDot-1.7.0-portable.zip --repo murathalacoglu-eng/notepad-dot --source-ref refs/tags/v1.7.0 --signer-workflow murathalacoglu-eng/notepad-dot/.github/workflows/release.yml
+gh attestation verify .\NotepadDot-1.8.0-setup.exe --repo murathalacoglu-eng/notepad-dot --source-ref refs/tags/v1.8.0 --signer-workflow murathalacoglu-eng/notepad-dot/.github/workflows/release.yml
+gh attestation verify .\NotepadDot-1.8.0-portable.zip --repo murathalacoglu-eng/notepad-dot --source-ref refs/tags/v1.8.0 --signer-workflow murathalacoglu-eng/notepad-dot/.github/workflows/release.yml
 ```
 
-İndirdiğiniz dosyaya uygun komutu PowerShell’de çalıştırın. GitHub kaydı dosyanın hangi kaynak koddan ve iş akışından üretildiğini doğrular. Windows yayıncı imzası (Authenticode) bulunmadığı için Windows yayıncı uyarısı gösterebilir. [Sürüm sayfasında](https://github.com/murathalacoglu-eng/notepad-dot/releases/tag/v1.7.0) SHA-256 dosyaları da bulunur.
+İndirdiğiniz dosyaya uygun komutu PowerShell’de çalıştırın. GitHub kaydı dosyanın hangi kaynak koddan ve iş akışından üretildiğini doğrular. Windows yayıncı imzası (Authenticode) bulunmadığı için Windows yayıncı uyarısı gösterebilir. [Sürüm sayfasında](https://github.com/murathalacoglu-eng/notepad-dot/releases/tag/v1.8.0) SHA-256 dosyaları da bulunur.
 
-**[What’s new in 1.7.0 · Yenilikler](docs/releases/1.7.0.md)** · [Code](#code-editor) · [Large files](#large-file-editor-for-windows) · [File transfers](#ftp-ftps-and-sftp-editor-for-windows) · [SSH](#ssh-terminal--ssh-terminali) · [Markdown](#markdown-logs-and-everyday-text) · [Build](#build-from-source)
+**[What’s new in 1.8.0 · Yenilikler](docs/releases/1.8.0.md)** · [Code](#code-editor) · [Large files](#large-file-editor-for-windows) · [File transfers](#ftp-ftps-and-sftp-editor-for-windows) · [SSH](#ssh-terminal--ssh-terminali) · [Markdown](#markdown-logs-and-everyday-text) · [Build](#build-from-source)
 
-## New in 1.7.0 · Yenilikler
+## New in 1.8.0 · Yenilikler
+
+- **Offline PHP completion.** Type `file_` to see `file_get_contents`, `file_put_contents` and `file_exists`. Press **Tab** to accept a function and move between its required arguments. The built-in PHP 8.4 catalog includes 1,751 functions.
+- **Format code with Alt+F6.** Select a block or format the whole document. Continue typing to discard a pending result. Use **Ctrl+Z** to undo a completed edit.
+- **Faster typing.** The editor reuses unchanged line layouts and builds the project index on demand. Open a second view on the right or below to consult another file while editing.
+
+**Türkçe** · PHP dosyasında `file_p` yazıp **Tab** ile `file_put_contents` işlevini ekleyin. **Alt+F6** ile seçimi veya belgenin tamamını biçimlendirin. Uzun kod dosyalarında yazma hızlandı. Proje taraması ilk arama isteğiyle başlar. [Kullanım kılavuzu](docs/editor-kilavuzu.md) · [Ölçümler ve sınırlar](docs/kod-editoru-performans.md)
+
+### 1.7.0
 
 - **Manage files in the sidebar.** Select several items with Ctrl or Shift. Copy, cut, paste or duplicate with Ctrl+D. Hover over a folder while dragging to expand it. Use ★ to bookmark the selected folder.
 - **Resolve conflicts once.** Merge folders, keep both versions or apply a decision to the remaining conflicts. Compare a server directory with a local folder before copying.
@@ -64,9 +72,13 @@ gh attestation verify .\NotepadDot-1.7.0-portable.zip --repo murathalacoglu-eng/
 
 ## Code editor
 
-**1.8.0 development build** · Press **Alt+F6**, **Shift+Alt+F** or **Ctrl+Alt+F** to format the current selection or document. The **{ }** button does the same. The built-in formatters work offline and the whole edit takes one Undo. For mixed PHP pages the formatter handles complete HTML sections, including embedded JavaScript and CSS. **Settings → Code formatting** controls per-language indentation, snippets and optional formatting on save.
+**Format code.** Press **Alt+F6**, **Shift+Alt+F** or **Ctrl+Alt+F** to format the current selection or document. The **{ }** button does the same. The built-in formatters work offline and the whole edit takes one Undo. For mixed PHP pages the formatter handles complete HTML sections, including embedded JavaScript and CSS. **Settings → Code formatting** controls per-language indentation, snippets and optional formatting on save.
 
-**1.8.0 geliştirme sürümü** · **Alt+F6** veya kod çubuğundaki **{ }** ile seçimi ya da tüm dosyayı biçimlendirin. HTML’de `ul.menu>li*3>a` yazıp **Tab** ile liste oluşturun. **Ctrl+Alt+O** dosyadaki, **Ctrl+Alt+T** projedeki sembolleri açar. [Dil desteği, sınırlar ve örnekler](docs/editor-kilavuzu.md#tek-tuşla-kodu-biçimlendir)
+**Kodu biçimlendirin.** **Alt+F6** veya kod çubuğundaki **{ }** ile seçimi ya da tüm dosyayı biçimlendirin. HTML’de `ul.menu>li*3>a` yazıp **Tab** ile liste oluşturun. **Ctrl+Alt+O** dosyadaki, **Ctrl+Alt+T** projedeki sembolleri açar. [Dil desteği, sınırlar ve örnekler](docs/editor-kilavuzu.md#tek-tuşla-kodu-biçimlendir)
+
+**PHP shortcuts.** Type `file_p` and press **Tab** to insert `file_put_contents`. Replace the selected filename with `'report.txt'`, press **Tab** to enter the data argument and press **Tab** again to leave the call. Suggestions work offline. The server’s PHP version and installed extensions determine which functions you can run.
+
+**Formatting options.** Project settings in `.editorconfig` and JSON `.prettierrc` files can control indentation and line width. For supported languages, choose a trusted rustfmt, Ruff, gofmt or clang-format executable for this session. External tools apply to whole local documents. Built-in whole-document code formatting is limited to 4 MiB. In larger documents open in the regular editor, supported parsers accept selections of complete blocks totaling up to 256 KiB. Section editing has no formatter.
 
 **Try a project in five minutes.** Open the [sample files](docs/kod-ornekleri/) in a folder. Press **Ctrl+P** and type `@toplam` in `index.php` to find a symbol in the file, or `#toplam` to search the project. In `hesap.py`, type `de` on a new line and press **Tab** to accept the first suggestion. The missing parenthesis in `hata.py` is intentional. Press **F8** to find it.
 
@@ -266,6 +278,7 @@ Dosyanın tamamında arama yapın, ardından değiştirmek istediğiniz bölümd
 
 ## Türkçe
 
+- **Kod biçimlendirme ve PHP** · **Alt+F6** ile seçimi veya belgeyi biçimlendirin. PHP’de `file_` yazın, oklarla bir öneri seçin. **Tab** ile işlevi ekleyin ve gerekli parametrelerde ilerleyin.
 - **Klasörde dosya bul** · **Ctrl+Shift+F** ile dosya adının bir bölümünü yazın. Aynı adlı sonuçları altlarında görünen klasör yolundan ayırt edin. İçerik araması için **Ctrl+Alt+F3** kullanın.
 - **Komut satırı** · Yeni CMD oturumu seçili yerel klasörde veya etkin belgenin dizininde başlar. Metin seçip **Ctrl+C** ile kopyalayın. **Ctrl+V** ile yapıştırdığınız çok satırlı komutları çalıştırmadan önce gözden geçirin.
 - **Ses ve video** · MP3 veya MP4 dosyasına yerel klasörde tek, uzak klasörde çift tıklayın. Windows’un varsayılan oynatıcısı açılır. Uzaktaki dosya önce geçici olarak indirilir.
@@ -308,6 +321,7 @@ Choose Light, Dark, Paper or Neon, or follow Windows. Use **Settings → Keyboar
 | F1 | Shortcuts and quick guide | Ctrl+Shift+P | Command palette |
 | Ctrl+F2, Ctrl+Shift+L | Select all matches | Ctrl+Shift+J | Toggle SSH terminal |
 | Ctrl+Space | Suggestions | F12 | Go to definition |
+| Alt+F6, Shift+Alt+F, Ctrl+Alt+F | Format code | Ctrl+Alt+O, Ctrl+Alt+T | Search file or project symbols |
 | F8, Shift+F8 | Next or previous problem | Ctrl+Alt+F3 | Advanced search |
 | Ctrl+O | Open | Ctrl+H | Replace |
 | Ctrl+Shift+F | Find local files by name | Shift+Insert | Paste into CMD |

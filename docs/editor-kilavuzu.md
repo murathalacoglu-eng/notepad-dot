@@ -18,7 +18,7 @@ PHP dosyasında `file_` yaz. İlk üç öneri `file_get_contents`, `file_put_con
 
 ## Tek tuşla kodu biçimlendir
 
-1.8.0 geliştirme sürümünde yeni bir sekme aç. `{"ürün":"Çay","adet":2}` yapıştır ve **Alt+F6** tuşlarına bas. Dosyayı kaydetmeden JSON düzenini görürsün. Dil algılanmazsa durum çubuğundan dili seç.
+Yeni bir sekme aç. `{"ürün":"Çay","adet":2}` yapıştır ve **Alt+F6** tuşlarına bas. Dosyayı kaydetmeden JSON düzenini görürsün. Dil algılanmazsa durum çubuğundan dili seç.
 
 - **Alt+F6**, **Shift+Alt+F**, **Ctrl+Alt+F** ve kod çubuğundaki **{ }** aynı işlemi başlatır. Seçim varsa yalnızca seçili blokları, yoksa tüm belgeyi düzenler. Eksiksiz ifadeleri seç. **Ctrl+Z** tek adımda geri alır.
 - **Ayarlar → Kod biçimlendirme** bölümünde tüm diller veya açık dosyanın dili için girintiyi belirle. Destekleyen biçimlendiricilerde hedef satır genişliğini ayarla. Projede bulunan `.editorconfig` ve JSON biçimindeki `.prettierrc` veya `.prettierrc.json` dosyalarının girinti ve genişlik seçenekleri okunabilir. Sekmede açıkça seçilen girinti önceliklidir.
@@ -125,6 +125,8 @@ Geçmiş pencere başına 20 sekmeyle sınırlıdır. Kayıtlı dosyalar diskten
 | Alt+← / → | Düzenleme konumları arasında gezin |
 | Ctrl+Alt+J | Son düzenlemeye git |
 | Ctrl+Alt+B | Bloğu katla veya aç |
+| Alt+F6 / Shift+Alt+F / Ctrl+Alt+F | Kodu biçimlendir |
+| Ctrl+Alt+O / Ctrl+Alt+T | Dosyada veya projede simge ara |
 | Ctrl+Shift+V / Ctrl+Alt+V | Girintiyi değiştirmeden yapıştır / pano geçmişini aç |
 | Ctrl+Shift+P / Ctrl+Alt+P | Komut paleti / Markdown paragrafı |
 | Ctrl+Alt+F3 | Gelişmiş arama |

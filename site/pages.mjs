@@ -52,7 +52,7 @@ function waves(){
 }
 export function renderHome({t,home,guide,download,repo,v,exe,zip,profiles,icon}){
   const features=[
-    ['braces','code',t('Kod düzenleme','Code editing'),t('Tab ile öneriyi tamamlayın, F12 ile tanıma gidin. İç içe blokları katlayın, F8 ile sonraki sorunu bulun.','Accept a suggestion with Tab, jump to a definition with F12, fold nested code and find the next issue with F8.')],
+    ['braces','code',t('Kod düzenleme','Code editing'),t('PHP’de file_ yazıp Tab ile işlevi tamamlayın. Alt+F6 ile kodu biçimlendirin, F12 ile tanıma gidin.','Type file_ in PHP and press Tab to complete a function offline. Format code with Alt+F6 and jump to definitions with F12.')],
     ['folder-search','folder-search',t('Klasörde dosya bul','Find files by name'),t('Ctrl+Shift+F ile alt klasörlerde dosya adı arayın. Aynı adlı dosyaları altlarında görünen klasör yollarıyla ayırt edin.','Press Ctrl+Shift+F to search file names in subfolders. Each result shows its folder path.')],
     ['file-search','large',t('Büyük dosyalar','Large files'),t('1 GB günlükte bir hata arayın. Yalnızca ilgili bölümü açıp düzeltin ve Ctrl+S ile dosyaya kaydedin.','Search a 1 GB log for an error. Edit just the section you need and save the file with Ctrl+S.')],
     ['text-cursor-input','text',t('Çoklu imleç','Multiple cursors'),t('Ctrl+Shift+L ile eşleşmeleri seçin. Tümünü birlikte değiştirin. Geri aldığınızda seçimleriniz de geri gelir.','Press Ctrl+Shift+L to select matches. Replace them together. Undo restores your selections too.')],
@@ -92,6 +92,9 @@ export function renderHome({t,home,guide,download,repo,v,exe,zip,profiles,icon})
 
 export function renderGuide({t,tr,docs,md,download,icon,repo,home}) {
   const textDocs=docs.editor.split('## Varsayılan kısayollar')
+  const phpTitle='## PHP işlevlerini yazarken tamamla'
+  const codeHelp=textDocs[0].slice(textDocs[0].indexOf(phpTitle),textDocs[0].indexOf('## Yazım, yardım ve görünüm'))
+  const textHelp=textDocs[0].replace(codeHelp,'')
   const [shortcuts,settings]=textDocs[1].split('## Kendi düzenini kur')
   const part=(title,next)=>docs.editor.split('## '+title+'\n')[1].split('## '+next+'\n')[0].trim()
   const sections=[
@@ -104,7 +107,7 @@ export function renderGuide({t,tr,docs,md,download,icon,repo,home}) {
       'Klasörleri sol panelden açın ve iğne simgesiyle sabitleyin. **Ctrl+P** ile ad ve yola bakarak dosyayı bulun. Kayıtlı sekmeye çift tıklayarak dosyayı yan panelde seçin. Yerel sekmeye sağ tıklayıp **Klasörde göster** ile Windows Gezgini’ni açın. Uzak dosyalarda **Sunucuda göster** ilgili hesaba gider. Yerel veya uzak klasörün üzerindeyken **F5** ile klasörü yenileyin. Son dosyalar listesi 50 dosya tutar.\n\nAdsız sekmenin başlığına çift tıklayın ve bir ad yazın. Taslaklar **%TEMP%\\NotepadDot\\Drafts** konumunda tutulur. Kalıcı kopya için **Ctrl+Shift+S** kullanın. Görünüm menüsünden panelleri açıp kapatabilirsiniz. Resim ve PDF dosyaları Windows görüntüleyicisinde açılır.',
       docs.everyday+'\n\nDouble-click a saved tab to select it in the sidebar. Choose **Show in folder** from a local tab’s context menu to select it in Windows Explorer. For a remote file, use **Show on server**. Hover over a folder and press **F5** to refresh it.'))],
     ['text',t('Metin ve çoklu imleç','Text and multiple cursors'),
-      md(t(textDocs[0].replace('## İki dakikada dene',''),`Select a word and press **Ctrl+Shift+L** or **Ctrl+F2**. Use Shift+Left or Shift+Right to adjust all selections. **Alt+click** adds another caret and **Alt+Shift+I** places one at each selected line end. The status bar shows the count. Type once to replace every match. Undo with **Ctrl+Z** to recover the selections. Use **Ctrl+Y** to redo. **Esc** returns to a single caret.
+      md(t(textHelp.replace('## İki dakikada dene',''),`Select a word and press **Ctrl+Shift+L** or **Ctrl+F2**. Use Shift+Left or Shift+Right to adjust all selections. **Alt+click** adds another caret and **Alt+Shift+I** places one at each selected line end. The status bar shows the count. Type once to replace every match. Undo with **Ctrl+Z** to recover the selections. Use **Ctrl+Y** to redo. **Esc** returns to a single caret.
 
 Use **Tab** or **Shift+Tab** to change the indentation of selected lines. **Ctrl+D** duplicates a selection or the current line. Search with **Ctrl+F**, replace with **Ctrl+H** or use **Ctrl+Alt+F3** for regex searches across a folder. Use **Ctrl+Shift+F** to find local files by name.
 
@@ -125,8 +128,8 @@ Open **Transfers** from the status bar. Click **Problems** to filter errors and 
     ['media',t('Ses ve video','Audio and video'),md(t(part('Ses ve video oynatma','Klasörde dosya bul'),`Click a local audio or video file such as MP3 or MP4, or double-click a file on FTP, FTPS or SFTP. Windows opens the default player for that format. Playback depends on the installed player and codecs.
 
 A remote file downloads to a temporary folder first. Keep the tab open while playing. Choose **Play in Windows** to play it again or **Save local copy** to keep the file.`))],
-    ['code',t('Kod düzenleme ve katlama','Code and folding'),
-      md(t(docs.code,docs.coding+`
+    ['code',t('Kod tamamlama, biçimlendirme ve katlama','Code completion, formatting and folding'),
+      md(t(docs.code.replace('## İlk beş dakika',codeHelp+'## İlk beş dakika'),docs.coding+`
 Click the arrow in the gutter or press **Ctrl+Alt+B** inside a multiline block. Curly braces, parentheses and square brackets can be folded. **Ctrl+Shift+P → Unfold all** opens all folds. A search result reveals the required lines. Reopening an outer block preserves its inner folds.
 
 Use **F2** to preview a symbol or paired tag rename. Click a CSS color swatch to pick another color. Preview changes in a code draft before applying them. Configure an installed language server or a run command for a trusted project. Inspect the working directory before starting a command.

@@ -6,7 +6,7 @@
 
 1. **Ctrl+O** ile `index.php` ve `fiyatlar.js` dosyalarını birlikte aç. Açma penceresi tüm dosyalarla başlar. PHP dosyasındaki HTML, CSS ve JavaScript parçalarının renklerini incele.
 2. Tüm dillerde değişken veya fonksiyon adına bir kez tıklayınca imleç yerleşir. Çift tıklayınca adın tamamı seçilir. PHP’de `$tutar` için dolar işareti de seçime dahildir. `toplam` çağrısına Ctrl ile tıkla veya F12 kullan. Alt+Sol ile önceki konuma dön.
-3. Üstteki **ƒ** düğmesiyle sembolleri aç. **Ctrl+P** kutusuna `@toplam` yaz. Açık proje klasöründe tanım aramak için `#toplam` kullan. Proje araması yerel klasörü tarar.
+3. **Ctrl+Alt+O** ile dosyadaki, **Ctrl+Alt+T** ile projedeki simgeleri ara. **Ctrl+P** kutusuna `@toplam` yazarak dosyada, `#toplam` yazarak proje klasöründe tanım arayabilirsin.
 4. `hata.py` dosyasında bir kapanış parantezi bilerek eksik bırakıldı. Alttaki sorun sayısına tıkla. F8 ile hataya git. `oran` sonrasına `)` ekle ve çizginin kalktığını kontrol et. Ctrl+. yalnızca düzenleyicinin veya dil sunucusunun önerebildiği düzeltmeleri sunar.
 5. Python dosyasında boş satıra `de` yaz. İlk öneri olan `def` şablonunu Tab ile kabul et. İsim ve parametre alanları arasında Tab ve Shift+Tab ile dolaş. Öneri listesi kapalıyken Tab girinti uygular.
 6. `etiketler.html` dosyasında `section` adına tıkla, F2’ye bas, `article` yaz. Önizlemede iki etiketi kontrol et ve uygula. `renkler.css` içinde renk altındaki şeride tıkla veya komut paletinden **Renk seç** komutunu çalıştır.
@@ -18,6 +18,8 @@
 | --- | --- |
 | Ctrl+Shift+P | Komut paleti. Yeni komutlar Klavye kısayolları penceresinden atanabilir. |
 | Ctrl+Boşluk | Önerileri aç. Oklarla seç, Tab veya Enter ile uygula, Esc ile kapat. |
+| Alt+F6, Shift+Alt+F veya Ctrl+Alt+F | Seçili bloğu veya belgenin tamamını biçimlendir. Ctrl+Z ile geri al. |
+| Ctrl+Alt+O / Ctrl+Alt+T | Dosyadaki veya projedeki simgeleri ara. |
 | F12 veya Ctrl+tıklama | Yerel tanıma git. Belirsizlik varsa proje sembollerini ara. |
 | F2 | Kod odağında sembolü, dosya ağacında dosyayı yeniden adlandır. |
 | Ctrl+. | Uygun öneri varsa hızlı düzeltmeyi önizle. |
@@ -35,7 +37,7 @@ Alt çubuktaki dil menüsünden otomatik önerileri, satır numaralarını ve ü
 
 | Dil veya profil | Yerleşik sözdizimi denetimi | Ek özellikler |
 | --- | --- | --- |
-| PHP | Tree-sitter | Dolar işaretli adlar, fonksiyonlar, şablonlar ve karma HTML görünümü |
+| PHP | Tree-sitter | Çevrimdışı PHP 8.4 kataloğu, parametre ipuçları, dolar işaretli adlar ve karma HTML görünümü |
 | JavaScript ve JSX, TypeScript, TSX | Tree-sitter | Fonksiyonlar, sınıflar ve kod şablonları |
 | Python | Tree-sitter | Tanımlar, sınıflar, girintili şablonlar |
 | SQL | Tree-sitter, genel SQL | MySQL, PostgreSQL, SQLite ve T-SQL seçimi öneri sözlüğünü değiştirir. Veritabanı bağlantısı kurulmaz. |
