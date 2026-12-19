@@ -759,6 +759,7 @@ impl RustdownApp {
     fn settings_menu(&mut self, ui: &mut egui::Ui) {
         let tool = crate::editing::Tool::Settings;
         self.menu_item(ui, tool.label(), AppCommand::Tool(tool));
+        self.format_settings_item(ui);
         if menu_row(
             ui,
             tr!("Keyboard shortcuts", "Klavye kısayolları"),

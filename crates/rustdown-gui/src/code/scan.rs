@@ -22,6 +22,7 @@ pub(crate) enum Kind {
     Property,
     Add,
     Remove,
+    Bracket(u8),
 }
 #[derive(Clone, Debug)]
 pub(crate) struct Token {
@@ -105,7 +106,7 @@ fn edit(old: &str, new: &str) -> InputEdit {
         new_end_position: position(new, c),
     }
 }
-fn parse(lang: &str, text: &str, previous: Option<&Report>) -> Option<Tree> {
+pub(super) fn parse(lang: &str, text: &str, previous: Option<&Report>) -> Option<Tree> {
     let mut parser = Parser::new();
     parser.set_language(&language::grammar(lang)?).ok()?;
     let tree = previous.filter(|s| s.lang == lang).and_then(|s| {
@@ -486,6 +487,7 @@ impl Report {
         let markup = matches!(lang, "HTML" | "XML");
         let mut in_tag = false;
         let mut prev = "";
+        let mut nesting = Vec::new();
         let mut offset = range.start;
         let mut iter = re.find_iter(&text[range.clone()]);
         while let Some(m) = iter.next() {
@@ -513,6 +515,19 @@ impl Report {
                 kind = Kind::Comment;
             } else if matches!(first, b'"' | b'\'' | b'`') {
                 kind = Kind::String;
+            } else if !markup && b"{[(".contains(&first) {
+                kind = Kind::Bracket((nesting.len() % 3) as u8);
+                nesting.push(first);
+            } else if !markup && b"}])".contains(&first) {
+                kind = if matches!(
+                    (nesting.last(), first),
+                    (Some(b'{'), b'}') | (Some(b'['), b']') | (Some(b'('), b')')
+                ) {
+                    nesting.pop();
+                    Kind::Bracket((nesting.len() % 3) as u8)
+                } else {
+                    Kind::Bracket(3)
+                };
             } else if first.is_ascii_digit() {
                 kind = Kind::Number;
             } else if markup && word == "<" {

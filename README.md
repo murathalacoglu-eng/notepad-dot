@@ -64,6 +64,10 @@ gh attestation verify .\NotepadDot-1.7.0-portable.zip --repo murathalacoglu-eng/
 
 ## Code editor
 
+**1.8.0 development build** · Press **Alt+F6**, **Shift+Alt+F** or **Ctrl+Alt+F** to format the current selection or document. The **{ }** button does the same. The built-in formatters work offline and the whole edit takes one Undo. For mixed PHP pages the formatter handles complete HTML sections, including embedded JavaScript and CSS. **Settings → Code formatting** controls per-language indentation, snippets and optional formatting on save.
+
+**1.8.0 geliştirme sürümü** · **Alt+F6** veya kod çubuğundaki **{ }** ile seçimi ya da tüm dosyayı biçimlendirin. HTML’de `ul.menu>li*3>a` yazıp **Tab** ile liste oluşturun. **Ctrl+Alt+O** dosyadaki, **Ctrl+Alt+T** projedeki sembolleri açar. [Dil desteği, sınırlar ve örnekler](docs/editor-kilavuzu.md#tek-tuşla-kodu-biçimlendir)
+
 **Try a project in five minutes.** Open the [sample files](docs/kod-ornekleri/) in a folder. Press **Ctrl+P** and type `@toplam` in `index.php` to find a symbol in the file, or `#toplam` to search the project. In `hesap.py`, type `de` on a new line and press **Tab** to accept the first suggestion. The missing parenthesis in `hata.py` is intentional. Press **F8** to find it.
 
 | Task | How to do it |

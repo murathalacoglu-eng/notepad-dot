@@ -224,7 +224,8 @@ impl Shortcuts {
                 && !pending.iter().any(|(a, b)| *a == key || *b == base)
                 && defaults.iter().any(|(k, c)| {
                     *k == key
-                        && matches!(c,AppCommand::Tool(t) if (*t as usize)<Tool::Palette as usize)
+                        && (matches!(c,AppCommand::Tool(t) if (*t as usize)<Tool::Palette as usize)
+                            || matches!(c, AppCommand::FormatDocument))
                 })
                 && !result
                     .bindings

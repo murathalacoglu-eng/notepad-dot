@@ -74,7 +74,7 @@ impl Default for Options {
 #[derive(Default)]
 pub(crate) struct Local {
     detected: Option<Indent>,
-    custom: Option<Indent>,
+    pub(crate) custom: Option<Indent>,
     marks: Vec<usize>,
     stack: Vec<CCursorRange>,
     last_edit: Option<usize>,
@@ -116,7 +116,7 @@ pub(crate) struct Desk {
     plain: bool,
     job: Option<tools::Job>,
 }
-fn cursor(ctx: &egui::Context, tab: &Tab) -> CCursorRange {
+pub(crate) fn cursor(ctx: &egui::Context, tab: &Tab) -> CCursorRange {
     egui::TextEdit::load_state(ctx, tab.editor_id())
         .and_then(|s| s.cursor.char_range())
         .unwrap_or_default()

@@ -1067,6 +1067,15 @@ pub(crate) fn sidebar_tabs(
     event
 }
 
+struct FileListLayout {
+    body: FontId,
+    small: FontId,
+    line: f32,
+    height: f32,
+}
+
+const FILE_LIST_PADDING: f32 = 3.0;
+
 pub(crate) fn file_list_panel(
     ui: &mut egui::Ui,
     state: &mut ExplorerState,
@@ -1111,7 +1120,14 @@ pub(crate) fn file_list_panel(
     #[cfg(windows)]
     state.icons.prepare(ui.ctx());
     let body = tree_font(ui);
-    let height = row_height(&body);
+    let small = egui::TextStyle::Small.resolve(ui.style());
+    let (line, sub) = ui.fonts_mut(|fonts| (fonts.row_height(&body), fonts.row_height(&small)));
+    let layout = FileListLayout {
+        body,
+        small,
+        line,
+        height: 2.0_f32.mul_add(FILE_LIST_PADDING, line + sub),
+    };
     ui.spacing_mut().item_spacing.y = 0.;
     egui::ScrollArea::vertical()
         .id_salt(if drafts {
@@ -1122,7 +1138,7 @@ pub(crate) fn file_list_panel(
         .auto_shrink([false, false])
         .show_rows(
             ui,
-            height,
+            layout.height,
             files.len() + usize::from(!drafts),
             |ui, range| {
                 for index in range {
@@ -1148,7 +1164,7 @@ pub(crate) fn file_list_panel(
                             || (cfg!(windows)
                                 && display_path(current).eq_ignore_ascii_case(&display_path(path)))
                     });
-                    file_list_row(ui, path, selected, icon, out);
+                    file_list_row(ui, path, selected, icon, &layout, out);
                 }
             },
         );
@@ -1159,14 +1175,12 @@ fn file_list_row(
     path: &Path,
     selected: bool,
     icon: Option<egui::TextureId>,
+    layout: &FileListLayout,
     out: &mut Vec<ExplorerCommand>,
 ) {
-    let body = tree_font(ui);
-    let line = ui.fonts_mut(|fonts| fonts.row_height(&body));
-    let (rect, _) = ui.allocate_exact_size(
-        vec2(ui.available_width(), row_height(&body)),
-        Sense::hover(),
-    );
+    let line = layout.line;
+    let (rect, _) =
+        ui.allocate_exact_size(vec2(ui.available_width(), layout.height), Sense::hover());
     let response = ui.interact(rect, ui.id().with(path), Sense::click());
     let name = folder_display_name(path);
     response.widget_info(|| {
@@ -1206,12 +1220,16 @@ fn file_list_row(
         );
     }
     let x = center.x + 15.0;
-    let color = visuals.text_color();
-    let mut job = LayoutJob::simple_singleline(name, body, color);
-    job.wrap = TextWrapping::truncate_at_width((highlight.right() - x - 4.).max(1.));
-    let galley = painter.layout_job(job);
-    let y = galley.size().y.mul_add(-0.5, rect.center().y);
-    painter.galley(Pos2::new(x, y), galley, color);
+    let top = rect.top() + FILE_LIST_PADDING;
+    let folder = path.parent().map_or_else(String::new, folder_display_name);
+    for (text, font, color, y) in [
+        (name, &layout.body, visuals.text_color(), top),
+        (folder, &layout.small, visuals.weak_text_color(), top + line),
+    ] {
+        let mut job = LayoutJob::simple_singleline(text, font.clone(), color);
+        job.wrap = TextWrapping::truncate_at_width((highlight.right() - x - 4.0).max(1.0));
+        painter.galley(Pos2::new(x, y), painter.layout_job(job), color);
+    }
     if file_clicked(&response, path) {
         out.push(ExplorerCommand::OpenFile(path.to_path_buf()));
     }

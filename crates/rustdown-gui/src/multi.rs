@@ -72,6 +72,25 @@ fn selections(text: &str, selection: Range<usize>, lines: bool) -> Vec<Range<usi
 
 const MAX_CURSORS: usize = 10_000;
 
+#[test]
+fn formatting_ranges_require_the_original_buffer() {
+    let mut multi = Multi::default();
+    let text = Arc::new("a b".to_owned());
+    let ranges = vec![(0..1, true), (2..3, false)];
+    multi.set_directed(
+        &egui::Context::default(),
+        egui::Id::NULL,
+        &text,
+        ranges.clone(),
+    );
+    assert_eq!(multi.directed_selections(&text), ranges);
+    assert!(
+        multi
+            .directed_selections(&Arc::new("a b".to_owned()))
+            .is_empty()
+    );
+}
+
 enum Input {
     Insert(String),
     Paste(String),
@@ -168,7 +187,22 @@ impl Multi {
         );
     }
 
-    fn set_directed(
+    pub(crate) fn directed_selections(&self, text: &Arc<String>) -> Vec<(Range<usize>, bool)> {
+        if !self.source.ptr_eq(&Arc::downgrade(text)) {
+            return Vec::new();
+        }
+        self.ranges
+            .iter()
+            .cloned()
+            .zip(
+                self.cursors
+                    .iter()
+                    .map(|c| c.primary.index < c.secondary.index),
+            )
+            .collect()
+    }
+
+    pub(crate) fn set_directed(
         &mut self,
         ctx: &egui::Context,
         id: egui::Id,

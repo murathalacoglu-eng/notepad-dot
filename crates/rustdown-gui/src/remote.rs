@@ -488,6 +488,9 @@ impl Remote {
             }
         }
     }
+    pub(crate) fn read_only_account(&self, id: &str) -> bool {
+        self.get(id).is_some_and(|a| a.readonly)
+    }
     pub(crate) fn writing(&self, tab: u64) -> bool {
         self.running
             .as_ref()
@@ -1714,8 +1717,6 @@ mod tests {
                 .map(|r| r.rect.center())
                 .ok_or_else(|| format!("missing {widget:?}"))
         };
-        let tab = center(&h, egui::Id::new(("sidebar_tab", "folders")))?;
-        h.drag(&mut app, tab, egui::pos2(1008., 130.) - tab);
         let local = |path: &Path| egui::Id::new(("explorer_row", true, path));
         let remote = |path: &str| egui::Id::new(("ftp_entry", &id, path));
         for _ in 0..60 {
@@ -1727,7 +1728,7 @@ mod tests {
         }
         let source = center(&h, local(&file))?;
         let inbox = center(&h, remote("/www/inbox"))?;
-        assert!(source.x > inbox.x);
+        assert!(source.x < inbox.x);
         h.drag(&mut app, source, inbox - source);
         let up = app.remote.queue.pop_front().ok_or("missing upload")?;
         assert_eq!(up.account, id);

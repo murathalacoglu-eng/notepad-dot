@@ -49,7 +49,11 @@ pub(crate) fn description() -> &'static str {
 
 /// The license and the third-party notices, shown from the About box.
 pub(crate) const LICENSE_TEXT: &str = include_str!("../../../LICENSE");
-pub(crate) const THIRD_PARTY_NOTICES: &str = include_str!("../../../THIRD-PARTY-NOTICES.md");
+pub(crate) const THIRD_PARTY_NOTICES: &str = concat!(
+    include_str!("../../../THIRD-PARTY-NOTICES.md"),
+    "\n\n",
+    include_str!("../../../assets/formatter/LICENSES.txt")
+);
 
 /// `--version` output, e.g. `rustdown 1.0.0`.
 #[must_use]

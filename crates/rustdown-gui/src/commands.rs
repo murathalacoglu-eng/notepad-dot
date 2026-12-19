@@ -152,6 +152,36 @@ pub(crate) fn shortcut_table() -> Vec<(KeyboardShortcut, AppCommand)> {
 pub(crate) fn bound_shortcuts() -> Vec<(KeyboardShortcut, AppCommand)> {
     core_shortcuts()
         .into_iter()
+        .chain([
+            (
+                KeyboardShortcut::new(Modifiers::ALT, Key::F6),
+                AppCommand::FormatDocument,
+            ),
+            (
+                KeyboardShortcut::new(Modifiers::SHIFT | Modifiers::ALT, Key::F),
+                AppCommand::FormatDocument,
+            ),
+            (
+                KeyboardShortcut::new(Modifiers::ALT, Key::F12),
+                AppCommand::Tool(crate::editing::Tool::Peek),
+            ),
+            (
+                KeyboardShortcut::new(CMD_ALT, Key::O),
+                AppCommand::Tool(crate::editing::Tool::Symbols),
+            ),
+            (
+                KeyboardShortcut::new(CMD_ALT, Key::T),
+                AppCommand::Tool(crate::editing::Tool::Workspace),
+            ),
+            (
+                KeyboardShortcut::new(Modifiers::SHIFT, Key::F12),
+                AppCommand::Tool(crate::editing::Tool::References),
+            ),
+            (
+                KeyboardShortcut::new(CMD_SHIFT, Key::M),
+                AppCommand::Tool(crate::editing::Tool::Problems),
+            ),
+        ])
         .chain(crate::format_toolbar::format_shortcuts())
         .chain(crate::explorer::explorer_shortcuts())
         .chain(crate::windows_integration::windows_shortcuts())
@@ -362,6 +392,7 @@ impl RustdownApp {
             AppCommand::OpenDialog => self.open_file_dialog(),
             AppCommand::Tool(tool) => self.run_tool(ctx, tool),
             AppCommand::OpenPath(path) => self.open_drop(path),
+            AppCommand::Save if self.format_before_save(ctx) => {}
             AppCommand::Save if self.tab().remote.is_some() => self.remote_save(self.active),
             AppCommand::Save => {
                 if self.tab_mut().save_doc(false) {
@@ -431,7 +462,7 @@ impl RustdownApp {
             AppCommand::FindPrevious => self.find_in_editor(ctx, false),
             AppCommand::CloseSearch => self.close_search(),
             AppCommand::GoToLine => self.open_goto_dialog(ctx),
-            AppCommand::FormatDocument => self.tab_mut().format_document(),
+            AppCommand::FormatDocument => self.smart_format(ctx, false),
             AppCommand::SetMode(mode) => self.set_mode(mode, ctx),
             AppCommand::CycleMode => self.set_mode(self.mode.cycle(), ctx),
             AppCommand::ReopenClosedTab => self.reopen_closed_tab(),

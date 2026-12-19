@@ -84,7 +84,8 @@ impl Group {
                 | T::Match
                 | T::Palette,
             ) => Self::Search,
-            C::Format(_) | C::FormatDocument | C::CopyFormatted => Self::Markdown,
+            C::FormatDocument => Self::Code,
+            C::Format(_) | C::CopyFormatted => Self::Markdown,
             C::Help
             | C::ZoomIn
             | C::ZoomOut
@@ -106,6 +107,7 @@ impl Group {
                 | T::Problems
                 | T::Symbols
                 | T::Workspace
+                | T::References
                 | T::Changes
                 | T::Extract
                 | T::Apply

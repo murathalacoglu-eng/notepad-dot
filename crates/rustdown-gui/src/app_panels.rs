@@ -489,6 +489,9 @@ impl RustdownApp {
         }
 
         // Split: the raw editor (central panel) and the preview on the right.
+        if !focus_mode && matches!(mode, Mode::Raw | Mode::Edit) && self.code.pair_visible() {
+            self.show_code_pair(ctx, panel_frame);
+        }
         if mode == Mode::SideBySide {
             egui::SidePanel::right("preview")
                 .resizable(true)

@@ -144,31 +144,40 @@ struct StoredOrder {
 impl Default for SidebarOrder {
     fn default() -> Self {
         Self {
-            left: SidebarPage::ALL
-                .into_iter()
-                .map(SidebarTab::Page)
-                .chain([SidebarTab::Ftp])
-                .collect(),
-            right: Vec::new(),
+            left: vec![
+                SidebarTab::Page(SidebarPage::Folders),
+                SidebarTab::Page(SidebarPage::Recent),
+                SidebarTab::Page(SidebarPage::Drafts),
+            ],
+            right: vec![
+                SidebarTab::Ftp,
+                #[cfg(windows)]
+                SidebarTab::Page(SidebarPage::Ssh),
+            ],
         }
     }
 }
 
 impl From<StoredOrder> for SidebarOrder {
     fn from(saved: StoredOrder) -> Self {
-        // Read each known tab once. New tabs default to the left.
-        let mut remaining = Self::default().left;
+        // Respect saved positions on either side. Only missing tabs use their default side.
+        let mut remaining = Self::default();
         let mut take = |keys: Vec<String>| {
             keys.into_iter()
                 .filter_map(|key| {
-                    let index = remaining.iter().position(|tab| tab.key() == key)?;
-                    Some(remaining.remove(index))
+                    [&mut remaining.left, &mut remaining.right]
+                        .into_iter()
+                        .find_map(|tabs| {
+                            let index = tabs.iter().position(|tab| tab.key() == key)?;
+                            Some(tabs.remove(index))
+                        })
                 })
                 .collect::<Vec<_>>()
         };
         let mut left = take(saved.left);
-        let right = take(saved.right);
-        left.extend(remaining);
+        let mut right = take(saved.right);
+        left.extend(remaining.left);
+        right.extend(remaining.right);
         Self { left, right }
     }
 }
@@ -1600,9 +1609,42 @@ mod tests {
     }
 
     #[test]
+    fn new_layout_keeps_remote_tabs_on_the_right_and_respects_saved_positions()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let fresh: ExplorerPreferences = toml::from_str("")?;
+        assert_eq!(fresh.tab_order.side(SidebarTab::Ftp), Side::Right);
+        #[cfg(windows)]
+        assert_eq!(
+            fresh.tab_order.side(SidebarTab::Page(SidebarPage::Ssh)),
+            Side::Right
+        );
+        let custom: SidebarOrder = toml::from_str(
+            r#"left = ["ftp", "drafts"]
+               right = ["folders", "ftp"]"#,
+        )?;
+        assert_eq!(
+            custom.left,
+            [
+                SidebarTab::Ftp,
+                SidebarTab::Page(SidebarPage::Drafts),
+                SidebarTab::Page(SidebarPage::Recent),
+            ]
+        );
+        assert_eq!(custom.right[0], SidebarTab::Page(SidebarPage::Folders));
+        #[cfg(windows)]
+        assert_eq!(custom.right[1], SidebarTab::Page(SidebarPage::Ssh));
+        let restored: SidebarOrder = toml::from_str(&toml::to_string(&custom)?)?;
+        assert_eq!(restored, custom);
+        Ok(())
+    }
+
+    #[test]
     fn sidebar_drag_resize_and_restore() -> Result<(), Box<dyn std::error::Error>> {
         let mut h = crate::test_harness::Harness::with_sidebars();
         let mut app = RustdownApp::default();
+        // Exercise the original all-left layout and a drop on an empty edge.
+        app.explorer.tab_order =
+            toml::from_str(r#"left = ["folders", "recent", "drafts", "ssh", "ftp"]"#)?;
         app.explorer.pinned = true;
         app.show_sidebar_page(SidebarPage::Folders);
         h.settle(&mut app);

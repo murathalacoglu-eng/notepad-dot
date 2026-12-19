@@ -85,7 +85,7 @@ fn extensions_bare_names_and_unicode() {
     let s = "🌎 $ürün.test";
     assert_eq!(&s[input::word(s, 8)], "$ürün");
 }
-fn editor(lang: &'static str, s: &str) -> (RustdownApp, egui::Context) {
+pub(super) fn editor(lang: &'static str, s: &str) -> (RustdownApp, egui::Context) {
     let ctx = egui::Context::default();
     assert!(crate::ui_style::configure_fonts(&ctx).is_ok());
     let mut app = RustdownApp {
@@ -100,7 +100,7 @@ fn editor(lang: &'static str, s: &str) -> (RustdownApp, egui::Context) {
     frame(&mut app, &ctx, vec![]);
     (app, ctx)
 }
-fn frame(app: &mut RustdownApp, ctx: &egui::Context, events: Vec<Event>) {
+pub(super) fn frame(app: &mut RustdownApp, ctx: &egui::Context, events: Vec<Event>) {
     let mut raw = crate::diagnostics::diagnostics_raw_input();
     raw.events = events;
     let _ = ctx.run(raw, |ctx| {

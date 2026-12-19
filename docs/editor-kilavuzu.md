@@ -8,6 +8,30 @@
 4. Ctrl+Shift+P ile komut paletini aç. “Doğal sıralama” veya “JSON” ara. Oklarla seçip Enter ile çalıştır. Metin işlemleri seçim varsa seçime, yoksa belgenin tamamına uygulanır.
 5. Ctrl+Alt+F3 ile gelişmiş aramayı aç. Örneğin Regex seçiliyken `ürün-(\d+)` ara ve değiştirme alanına `stok-$1` yaz. Aramayı çalıştır. Önizlemeyi kontrol ettikten sonra Tümünü değiştir’i kullan.
 
+## Tek tuşla kodu biçimlendir
+
+1.8.0 geliştirme sürümünde yeni bir sekme aç. `{"ürün":"Çay","adet":2}` yapıştır ve **Alt+F6** tuşlarına bas. Dosyayı kaydetmeden JSON düzenini görürsün. Dil algılanmazsa durum çubuğundan dili seç.
+
+- **Alt+F6**, **Shift+Alt+F**, **Ctrl+Alt+F** ve kod çubuğundaki **{ }** aynı işlemi başlatır. Seçim varsa yalnızca seçili blokları, yoksa tüm belgeyi düzenler. Eksiksiz ifadeleri seç. **Ctrl+Z** tek adımda geri alır.
+- **Ayarlar → Kod biçimlendirme** bölümünde tüm diller veya açık dosyanın dili için girintiyi belirle. Destekleyen biçimlendiricilerde hedef satır genişliğini ayarla. Projede bulunan `.editorconfig` ve JSON biçimindeki `.prettierrc` veya `.prettierrc.json` dosyalarının girinti ve genişlik seçenekleri okunabilir. Sekmede açıkça seçilen girinti önceliklidir.
+- **Kaydederken biçimlendir** başlangıçta kapalıdır. Açtığında desteklenen kod dosyalarında **Ctrl+S** önce belgenin tamamını düzenler. İşlem başarısız olursa kaydetmeden önce uyarıyı kontrol et. Biçimlendirmeden kaydetmek için ayarı kapat. Uzak dosyalar da normal kaydetme ve çakışma denetimlerinden geçer.
+- **Tab** ile HTML’de `ul.menu>li*3>a`, CSS’te `p20` gibi kısaltmaları aç. **Kod parçacıklarım** bölümüne ad ve şablon yaz. Örneğin JavaScript’te `yazdir` adına `console.log(«değer»);` kaydet. İsmi yazmaya başlayıp öneriyi seç, Tab ile alanlar arasında ilerle.
+- **Ctrl+Alt+O** dosyadaki, **Ctrl+Alt+T** açık klasördeki sembolleri gösterir. **Shift+F12** sözcüğün geçtiği satırları arar. Yorumlar ve aynı adlı başka değişkenler de eşleşebilir. **Alt+F12** tanım önizlemesi, **Ctrl+Shift+M** sorun listesidir.
+- **</> → Böl** menüsünden sağa veya aşağıya ikinci görünüm aç. Listeden bir sekme seç. Bir satıra tıklayınca o dosyada düzenlemeye geçersin. **×** yalnızca ek görünümü kapatır.
+
+### Hangi diller nasıl düzenlenir?
+
+| Dosya türü | Yerleşik işlem |
+| --- | --- |
+| JavaScript / JSX, TypeScript / TSX, PHP, HTML, Vue, CSS, SCSS, Less, XML, JSONC, YAML, Kubernetes, GraphQL | Prettier ve eklentileri. PHP içindeki eksiksiz HTML bölümlerinin script ve style içerikleri de işlenir. |
+| SQL | SQL Formatter. Kod çubuğundan SQL, MySQL, PostgreSQL, SQLite veya T-SQL seçilebilir. |
+| JSON, C, C++, C#, Java, Rust, Go, Python | Sözdizimi ağacına göre boşluk ve girinti düzeni. Özel biçimlendiricilerin tüm stil kurallarını uygulamaz. JSON’da yinelenen alanlar ve büyük sayılar korunur. |
+| Kotlin, Swift, Dart, R, Perl, Scala, PowerShell, Nginx, Groovy, Zig, Bash, Ruby, Lua, Elixir, Julia, CMake, Apache, LaTeX, Pascal, Visual Basic, Clojure, Batch | Çok satırlı yapılarda yalnızca blok girintisi. Karmaşık dizgilerde veya eşleşmeyen bloklarda işlem durabilir. |
+| Markdown | Mevcut Markdown biçimlendiricisi. |
+| Diğer kod dilleri | Biçimlendirme destekleyen etkin bir dil sunucusu gerekir. |
+
+Yerleşik kod biçimlendirme 4 MiB ve 256 seçimle sınırlıdır. Büyük dosya modunda kapalıdır. İşlem sırasında yazmaya devam edersen eski sonuç uygulanmaz. Esc ile iptal edebilirsin. Otomatik düzenleme sözdizimi denetiminin veya projenin testlerinin yerini tutmaz.
+
 ## Yazım, yardım ve görünüm
 
 **F1** veya Ayarlar yanındaki klavye simgesiyle kısayol penceresini aç. Komut adını veya tuşları yaz. Örneğin Ctrl Shift L yazınca tüm eşleşmeleri seçme komutunu bulursun. Dar pencerede kategorileri açılır listeden seç.
@@ -28,11 +52,13 @@ Kurulumda metin ve kod dosyaları seçeneğini işaretle. Kurulu veya taşınabi
 
 Yerel bir dosyanın sekmesine sağ tıklayıp **Klasörde göster** seçeneğini kullanırsan Windows Dosya Gezgini dosyayı seçerek açılır. Sekmeye çift tıklarsan Notepad. içindeki **Klasörler** paneli dosyaya kadar genişler. Uzak dosyalarda **Sunucuda göster** ilgili hesaptaki konuma gider. Adsız sekmenin adına çift tıklayarak taslağa ad verebilirsin.
 
-**Son dosyalar** ve **Taslaklar** her dosyayı tek satırda gösterir. Tam yolu okumak için fareyi dosyanın üzerinde beklet. Klasörün sağ tık menüsündeki **Yeni dosya** ile `notlar.md`, `index.php` veya uzantısız bir dosya oluşturabilirsin.
+**Son dosyalar** ve **Taslaklar** panellerinde dosya adının altında klasör adı küçük, gri yazıyla görünür. Tam yolu okumak için fareyi dosyanın üzerinde beklet. Klasörün sağ tık menüsündeki **Yeni dosya** ile `notlar.md`, `index.php` veya uzantısız bir dosya oluşturabilirsin.
 
 Yerel veya uzak bir klasörün üzerine gel ve **F5** tuşuna bas. Fare başka bir klasörün üzerinde değilse klavye odağındaki klasör yenilenir. Metin düzenlerken **F5** tarih ve saat ekler.
 
 ## Yan panelleri yerleştir ve dosya aktar
+
+İlk açılışta **Klasörler**, **Son dosyalar** ve **Taslaklar** solda, **FTP/SFTP** ve **SSH** sağda yer alır. Daha önce kaydettiğin düzen korunur.
 
 Sekmeleri sıralamak için yukarı veya aşağı sürükle. Karşı tarafa geçirmek için sekmeyi pencerenin diğer kenarındaki mavi alana bırak veya sağ tıklayıp **Sağa taşı** ya da **Sola taşı** seçeneğini kullan. Örneğin solda **FTP/SFTP**, sağda **Klasörler** açık kalabilir. İğne iki paneli birlikte sabitler.
 

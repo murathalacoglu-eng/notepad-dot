@@ -256,6 +256,7 @@ impl RustdownApp {
                             .strong()
                             .color(ui.visuals().hyperlink_color),
                         |ui| {
+                            self.pane_menu(ui);
                             for &t in &Tool::ALL[..Tool::Palette as usize] {
                                 let hint = self
                                     .shortcuts
@@ -272,6 +273,18 @@ impl RustdownApp {
                             }
                         },
                     );
+                    let shortcut = self
+                        .shortcuts
+                        .shortcut_for(&crate::AppCommand::FormatDocument)
+                        .map(|key| crate::shortcuts::display(ctx, key))
+                        .unwrap_or_default();
+                    if ui
+                        .button("{ }")
+                        .on_hover_text(format!("{}   {shortcut}", Tool::FormatCode.label()))
+                        .clicked()
+                    {
+                        action = Some(Tool::FormatCode);
+                    }
                     if ui
                         .selectable_label(self.code.symbols, "ƒ")
                         .on_hover_text(Tool::Symbols.label())
@@ -409,6 +422,10 @@ impl RustdownApp {
         self.open_symbols(ctx, true, name.to_owned());
     }
     pub(crate) fn code_tool(&mut self, ctx: &egui::Context, tool: Tool) {
+        if tool == Tool::FormatCode {
+            self.smart_format(ctx, false);
+            return;
+        }
         if !self.coding() && !matches!(tool, Tool::Workspace | Tool::SqlView) {
             return;
         }
@@ -420,6 +437,7 @@ impl RustdownApp {
             Tool::Symbols | Tool::Workspace => {
                 self.open_symbols(ctx, tool == Tool::Workspace, String::new());
             }
+            Tool::References => self.open_references(ctx, at),
             Tool::Definition | Tool::Peek => self.definition(ctx, at, tool == Tool::Peek),
             Tool::Complete => {
                 self.suggest(ctx, true);
@@ -487,15 +505,6 @@ impl RustdownApp {
                     self.review(id, old, r, self.tab().doc.text.as_ref().clone());
                 }
             }
-            Tool::FormatCode => match self.language() {
-                "JSON" => self.run_tool(ctx, Tool::Pretty),
-                "XML" => self.run_tool(ctx, Tool::Xml),
-                _ => {
-                    if !self.ask_service(ctx, tool, at) {
-                        self.code_tool(ctx, Tool::Service);
-                    }
-                }
-            },
             Tool::Color | Tool::Rename | Tool::SqlView | Tool::Service | Tool::Runner => {
                 let s = &self.tabs[self.active].doc.text;
                 let mut r = self.span_at_caret(ctx);
@@ -549,6 +558,7 @@ impl RustdownApp {
                     Tool::Symbols | Tool::Workspace => {
                         done |= self.symbols_window(ui, tool == Tool::Workspace);
                     }
+                    Tool::References => done |= self.symbols_window(ui, true),
                     Tool::Changes => {
                         if let Some(review) = &self.code.review {
                             let batch = std::iter::once(review).chain(self.code.related.iter());

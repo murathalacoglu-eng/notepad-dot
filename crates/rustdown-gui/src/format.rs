@@ -166,7 +166,7 @@ fn parse_eol(value: &str) -> Option<EndOfLine> {
         })
 }
 
-fn section_match(pattern: &str, file: &str) -> bool {
+pub(crate) fn section_match(pattern: &str, file: &str) -> bool {
     let pattern = pattern.trim();
     let ext_matches = || {
         let path = Path::new(file);

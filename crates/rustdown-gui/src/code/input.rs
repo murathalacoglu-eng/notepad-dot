@@ -359,6 +359,39 @@ impl RustdownApp {
                 add(name, name, "");
             }
         }
+        if let Some(list) = self.code.settings.formatting.snippets.get(lang) {
+            for (name, body) in list {
+                add(name, body, "{ … }");
+            }
+        }
+        if !query.is_empty()
+            && let Some(root) = self
+                .explorer
+                .tree
+                .as_ref()
+                .map(crate::explorer_tree::ExplorerTree::root)
+            && tab.remote.is_none()
+            && self.code.project.root.as_deref() == Some(root)
+            && self.code.window != Some(Tool::References)
+        {
+            for symbol in self.code.project.entries.iter().take(12000) {
+                if symbol
+                    .name
+                    .get(..query.len())
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case(&query))
+                {
+                    add(
+                        &symbol.name,
+                        &symbol.name,
+                        symbol
+                            .path
+                            .file_name()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or(""),
+                    );
+                }
+            }
+        }
         for (name, body) in snippets(lang) {
             if !body.starts_with('<') || !s[..r.start].ends_with('<') {
                 add(name, body, "{ … }");
@@ -389,7 +422,7 @@ impl RustdownApp {
         });
         self.ask_service(ctx, Tool::Complete, at);
     }
-    fn accept(&mut self, ctx: &egui::Context, index: usize) {
+    pub(super) fn accept(&mut self, ctx: &egui::Context, index: usize) {
         let Some(p) = self.code.completion.take() else {
             return;
         };
@@ -405,12 +438,18 @@ impl RustdownApp {
                 .next()
                 .unwrap_or_default(),
         );
-        let unit = self.tab().local.indent(self.desk.prefs).step("");
+        let unit = self
+            .tab()
+            .local
+            .custom
+            .unwrap_or_else(|| self.default_code_indent(self.language()))
+            .step("");
         let eol = self.tab().doc.line_ending.as_str();
-        let template = item
-            .text
-            .replace("\n    ", &format!("\n{unit}"))
-            .replace('\n', &format!("{eol}{prefix}"));
+        let mut template = item.text.replace("\r\n", "\n");
+        if item.label != "Emmet" {
+            template = template.replace("\n    ", &format!("\n{unit}"));
+        }
+        let template = template.replace('\n', &format!("{eol}{prefix}"));
         let (value, fields) = expand(&template, p.r.start);
         let end = p.r.start + value.len();
         self.change(
@@ -431,6 +470,9 @@ impl RustdownApp {
         {
             self.code.completion = None;
             return false;
+        }
+        if self.emmet_key(ctx) {
+            return true;
         }
         let key = |m, k| ctx.input_mut(|i| i.consume_key(m, k));
         if let Some(p) = &mut self.code.completion

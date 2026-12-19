@@ -32,7 +32,7 @@ pub(crate) fn contextual() -> [(&'static str, &'static str); 8] {
     ]
 }
 
-pub(crate) fn guide() -> [(&'static str, &'static str, AppCommand); 10] {
+pub(crate) fn guide() -> [(&'static str, &'static str, AppCommand); 11] {
     use AppCommand as C;
     [
         (
@@ -93,6 +93,14 @@ pub(crate) fn guide() -> [(&'static str, &'static str, AppCommand); 10] {
                 "Tab vurgulanan öneriyi kabul eder. Yolunu eklemek için dosyayı kodun üzerine bırakın."
             ),
             C::Tool(crate::editing::Tool::Complete),
+        ),
+        (
+            tr!("Code formatting", "Kod biçimlendirme"),
+            tr!(
+                "Format the selection or the whole file. Undo once to restore it.",
+                "Seçimi veya dosyanın tamamını biçimlendirin. Tek seferde geri alabilirsiniz."
+            ),
+            C::FormatDocument,
         ),
         (
             tr!("Spelling languages", "Yazım denetimi dilleri"),

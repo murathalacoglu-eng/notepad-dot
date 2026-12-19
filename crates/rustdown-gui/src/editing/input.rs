@@ -45,6 +45,33 @@ const fn closer(c: char) -> Option<char> {
         _ => None,
     }
 }
+fn opening_tag(prefix: &str) -> Option<&str> {
+    let (_, tag) = prefix.trim_end().strip_suffix('>')?.rsplit_once('<')?;
+    let name = tag.split_ascii_whitespace().next()?;
+    if tag.ends_with('/')
+        || !name.starts_with(|c: char| c.is_alphabetic())
+        || matches!(
+            name.to_ascii_lowercase().as_str(),
+            "area"
+                | "base"
+                | "br"
+                | "col"
+                | "embed"
+                | "hr"
+                | "img"
+                | "input"
+                | "link"
+                | "meta"
+                | "param"
+                | "source"
+                | "track"
+                | "wbr"
+        )
+    {
+        return None;
+    }
+    Some(name)
+}
 fn paste_lines(s: &str, base: &str, eol: &str) -> String {
     let mut lines = s.split(eol);
     let first = lines.next().unwrap_or_default();
@@ -125,7 +152,18 @@ impl RustdownApp {
         let line = start(s, selected.start);
         let prefix = &s[line..selected.start];
         let eol = tab.doc.line_ending.as_str();
-        let indent = tab.local.indent(prefs);
+        let lang = tab
+            .analysis()
+            .map_or_else(|| self.language(), |r| r.mode(at));
+        let indent = if self.coding()
+            && tab.local.custom.is_none()
+            && prefs.detect
+            && tab.local.detected.is_none()
+        {
+            self.default_code_indent(lang)
+        } else {
+            tab.local.indent(prefs)
+        };
         let mut value = String::new();
         let mut range = selected.clone();
         let mut target = None;
@@ -181,14 +219,43 @@ impl RustdownApp {
                     .chars()
                     .next_back()
                     .filter(|ch| matches!(ch, '{' | '[' | '('));
-                if open.is_none() && base.is_empty() {
+                let tag = matches!(lang, "HTML" | "Vue" | "Svelte" | "XML" | "PHP")
+                    .then(|| opening_tag(prefix))
+                    .flatten();
+                let suite = matches!(lang, "Python" | "YAML" | "Kubernetes")
+                    && prefix
+                        .split('#')
+                        .next()
+                        .is_some_and(|p| p.trim_end().ends_with(':'))
+                    || lang == "SQL"
+                        && matches!(
+                            prefix.trim().to_ascii_uppercase().as_str(),
+                            "SELECT"
+                                | "FROM"
+                                | "WHERE"
+                                | "SET"
+                                | "ORDER BY"
+                                | "GROUP BY"
+                                | "HAVING"
+                                | "BEGIN"
+                                | "CASE"
+                                | "ELSE"
+                                | "WITH"
+                        );
+                if open.is_none() && base.is_empty() && tag.is_none() && !suite {
                     return;
                 }
                 value.push_str(eol);
                 value.push_str(base);
-                if let Some(close) = open.and_then(closer) {
+                if open.is_some() || tag.is_some() || suite {
                     value.push_str(&indent.step(base));
-                    if s[selected.end..].starts_with(close) {
+                    if open
+                        .and_then(closer)
+                        .is_some_and(|close| s[selected.end..].starts_with(close))
+                        || tag.is_some_and(|name| {
+                            s[selected.end..].starts_with(&format!("</{name}>"))
+                        })
+                    {
                         let p = selected.start + value.len();
                         target = Some(p..p);
                         value.push_str(eol);

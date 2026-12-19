@@ -121,6 +121,12 @@ pub(super) fn grammar(lang: &str) -> Option<tree_sitter::Language> {
             "CSS" => tree_sitter_css::LANGUAGE,
             "XML" => tree_sitter_xml::LANGUAGE_XML,
             "JSON" => tree_sitter_json::LANGUAGE,
+            "Rust" => tree_sitter_rust::LANGUAGE,
+            "C" => tree_sitter_c::LANGUAGE,
+            "C++" => tree_sitter_cpp::LANGUAGE,
+            "C#" => tree_sitter_c_sharp::LANGUAGE,
+            "Java" => tree_sitter_java::LANGUAGE,
+            "Go" => tree_sitter_go::LANGUAGE,
             _ => return None,
         }
         .into(),

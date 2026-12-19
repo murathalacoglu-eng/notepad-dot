@@ -1,10 +1,12 @@
 //! Code documents keep editor history, encodings, storage and remote saves on the
 //! existing tab. Analysis only reads immutable versions and never writes files.
+mod beautify;
 mod colors;
 pub(crate) mod input;
 mod language;
 mod lsp;
 mod panels;
+mod panes;
 mod project;
 pub(crate) mod scan;
 #[cfg(test)]
@@ -28,6 +30,7 @@ type Span = std::ops::Range<usize>;
 #[derive(Default, Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub(crate) struct Settings {
+    pub(crate) formatting: beautify::Preferences,
     pub associations: BTreeMap<String, String>,
     pub hide_numbers: bool,
     pub disable_auto: bool,
@@ -45,6 +48,8 @@ pub(crate) struct Local {
 }
 #[derive(Default)]
 pub(crate) struct Code {
+    pair: Option<panes::Pair>,
+    formatter: beautify::State,
     pub(crate) settings: Settings,
     pending: Option<mpsc::Receiver<(u64, Report)>>,
     active: Option<u64>,
@@ -121,6 +126,7 @@ impl RustdownApp {
         char_to_byte(s, r.start)..char_to_byte(s, r.end)
     }
     pub(crate) fn code_tick(&mut self, ctx: &egui::Context) {
+        self.format_tick(ctx);
         let id = self.tab().id;
         if self.code.active != Some(id) {
             self.code.active = Some(id);
@@ -130,7 +136,6 @@ impl RustdownApp {
             self.code.review = None;
             self.code.related.clear();
             self.code.sql = None;
-            self.code.project = project::Index::default();
             self.code.value.clear();
             self.code.info.clear();
 
@@ -166,6 +171,7 @@ impl RustdownApp {
         if !self.coding() {
             return;
         }
+        self.index_project(ctx, false);
         self.service_tick(ctx);
         let tab = self.tab();
         let lang = self.language();
@@ -233,6 +239,10 @@ pub(crate) fn colorize(
             }
             let (light, night) = match t.kind {
                 Kind::Key => (0x81_29_9b, 0xd9_95_e7),
+                Kind::Bracket(0) => (0x86_53_00, 0xff_d7_62),
+                Kind::Bracket(1) => (0x91_37_97, 0xe6_94_f8),
+                Kind::Bracket(2) => (0x00_62_aa, 0x68_d6_ff),
+                Kind::Bracket(_) => (0xbb_1f_22, 0xff_80_76),
                 Kind::String => (0x9b_36_1b, 0xe8_ae_89),
                 Kind::Comment => (0x36_70_44, 0x86_b8_79),
                 Kind::Number => (0x08_78_63, 0xb5_ce_a8),
