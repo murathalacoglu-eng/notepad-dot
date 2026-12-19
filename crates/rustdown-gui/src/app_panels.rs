@@ -685,6 +685,7 @@ impl RustdownApp {
                             formatted_analysis,
                             &tab.local.folds,
                             report.as_deref(),
+                            coding.then_some(&mut tab.code.chunks),
                         )
                     };
                 let editor = egui::TextEdit::multiline(&mut buffer)

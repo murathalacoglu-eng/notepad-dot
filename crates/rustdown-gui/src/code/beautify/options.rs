@@ -9,13 +9,28 @@ pub(crate) struct Preferences {
     languages: BTreeMap<String, Style>,
     pub(crate) snippets: BTreeMap<String, BTreeMap<String, String>>,
 }
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct Style {
     pub(super) width: u8,
     pub(super) tabs: bool,
     pub(super) columns: u16,
-    config: bool,
+    pub(super) config: bool,
+    pub(super) prettier: Prettier,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(super) struct Prettier {
+    pub(super) semi: bool,
+    pub(super) single_quote: bool,
+}
+impl Default for Prettier {
+    fn default() -> Self {
+        Self {
+            semi: true,
+            single_quote: false,
+        }
+    }
 }
 impl Default for Style {
     fn default() -> Self {
@@ -24,6 +39,7 @@ impl Default for Style {
             tabs: false,
             columns: 100,
             config: true,
+            prettier: Prettier::default(),
         }
     }
 }
@@ -100,6 +116,10 @@ impl Style {
                 }
             }
             if let Some(p) = prettier {
+                self.prettier.semi = p["semi"].as_bool().unwrap_or(self.prettier.semi);
+                self.prettier.single_quote = p["singleQuote"]
+                    .as_bool()
+                    .unwrap_or(self.prettier.single_quote);
                 if let Some(w) = p["tabWidth"].as_u64() {
                     self.width = w.min(16) as u8;
                 }
@@ -144,6 +164,7 @@ impl RustdownApp {
         let lang = self.language();
         let mut open = true;
         let mut update = false;
+        let local = self.tab().remote.is_none();
         egui::Window::new(tr!("Code formatting", "Kod biçimlendirme"))
             .id(egui::Id::new("code-format-settings"))
             .open(&mut open)
@@ -161,6 +182,36 @@ impl RustdownApp {
                 });
                 ui.separator();
                 let scoped = self.code.formatter.per_language;
+                if local
+                    && scoped
+                    && let Some(exe) = super::tool::tool(lang)
+                {
+                    let tools = &mut self.code.formatter.external;
+                    ui.horizontal(|ui| {
+                        let active = tools.contains_key(lang);
+                        if ui
+                            .selectable_label(!active, tr!("Default", "Varsayılan"))
+                            .clicked()
+                        {
+                            tools.remove(lang);
+                        }
+                        if ui
+                            .selectable_label(active, format!("{exe} …"))
+                            .on_hover_text(tr!(
+                                "Choose a trusted formatter for this session",
+                                "Bu oturum için güvendiğiniz bir biçimlendirici seçin"
+                            ))
+                            .clicked()
+                            && let Some(path) = rfd::FileDialog::new()
+                                .set_file_name(exe)
+                                .add_filter(exe, &["exe"])
+                                .pick_file()
+                            && super::tool::valid(&path, lang)
+                        {
+                            tools.insert(lang.into(), path);
+                        }
+                    });
+                }
                 let mut style = if scoped {
                     prefs.languages.get(lang).copied().unwrap_or(prefs.default)
                 } else {
@@ -288,6 +339,11 @@ impl RustdownApp {
                         Some(_) => "Prettier",
                         None if lang == "Markdown" => "Markdown",
                         None => Tool::Service.label(),
+                    };
+                    let provider = if local && self.code.formatter.external.contains_key(lang) {
+                        super::tool::tool(lang).unwrap_or(provider)
+                    } else {
+                        provider
                     };
                     ui.weak(format!("{lang} · {provider}"));
                     if ui.button(tr!("Reset", "Sıfırla")).clicked() {

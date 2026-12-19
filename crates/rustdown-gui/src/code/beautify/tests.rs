@@ -1,6 +1,22 @@
 #![allow(clippy::unwrap_used, clippy::literal_string_with_formatting_args)]
 use super::*;
 #[test]
+fn native_sql_preserves_identifiers_and_strings() {
+    let style = Preferences::default().for_lang("SQL");
+    for query in [
+        "select a,b from c;",
+        "select id,name from users where name='Ä  İ'",
+        "select id from users;\nselect id,name from c;",
+    ] {
+        let output = structural::sql(query, style, "sql").unwrap();
+        assert!(output.starts_with("SELECT"), "{output}");
+        assert_eq!(
+            structural::sql(&output, style, "sql").as_deref(),
+            Some(output.as_str())
+        );
+    }
+}
+#[test]
 fn native_languages() {
     for (lang, s) in [
         ("C#", "class C{void Test(){int n=1;}}"),
@@ -251,4 +267,123 @@ fn user_snippet_accepts_tab_and_restores_fields() {
         loaded.formatting.snippets["JavaScript"]["yazdir"],
         "console.log(«değer»);"
     );
+}
+
+impl RustdownApp {
+    pub(in crate::code) fn wait_format_for_bench(&mut self, ctx: &egui::Context) {
+        while self.code.formatter.job.is_some() {
+            std::thread::sleep(Duration::from_millis(1));
+            let _ = ctx.run(crate::diagnostics::diagnostics_raw_input(), |ctx| {
+                self.format_tick(ctx);
+                egui::CentralPanel::default().show(ctx, |ui| self.show_editor(ui));
+            });
+        }
+    }
+}
+
+#[test]
+fn project_style_and_warm_cache_are_isolated() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = dir.path().join(".prettierrc");
+    let original = "const a = \"merhaba\";";
+    let (mut app, ctx) = editor("JavaScript", original);
+    app.tab_mut().doc.path = Some(dir.path().join("örnek.js"));
+    for single in [true, false, true] {
+        std::fs::write(
+            &cfg,
+            format!(r#"{{"singleQuote":{single},"semi":{}}}"#, !single),
+        )
+        .unwrap();
+        app.smart_format(&ctx, false);
+        finish(&mut app, &ctx);
+        assert_eq!(
+            app.tab().doc.text.as_str(),
+            if single {
+                "const a = 'merhaba'"
+            } else {
+                original
+            }
+        );
+        if single {
+            frame(&mut app, &ctx, vec![press(Key::Z, M::COMMAND)]);
+        }
+    }
+}
+#[test]
+fn switching_tabs_discards_formatting() {
+    let original = "const x=1;";
+    let (mut app, ctx) = editor("JavaScript", original);
+    app.smart_format(&ctx, false);
+    app.new_tab();
+    finish(&mut app, &ctx);
+    assert!(app.tab().doc.text.is_empty());
+    assert_eq!(app.tabs[0].doc.text.as_str(), original);
+}
+#[test]
+fn changing_format_options_invalidates_pending_work() {
+    let original = "const x=1;";
+    let (mut app, ctx) = editor("JavaScript", original);
+    app.smart_format(&ctx, false);
+    app.tab_mut().local.custom = Some(crate::editing::Indent {
+        width: 3,
+        tabs: false,
+    });
+    finish(&mut app, &ctx);
+    assert_eq!(app.tab().doc.text.as_str(), original);
+    app.smart_format(&ctx, false);
+    finish(&mut app, &ctx);
+    assert_eq!(app.tab().doc.text.as_str(), "const x = 1;");
+}
+#[test]
+fn code_format_cancellation_uses_latest_request() {
+    let (mut app, ctx) = editor("JavaScript", "function eski(){ return 1; }");
+    for i in 0..20 {
+        app.tab_mut().doc.text = Arc::new(format!("const a={i};"));
+        app.tab_mut().bump_edit_seq();
+        app.smart_format(&ctx, false);
+    }
+    finish(&mut app, &ctx);
+    assert_eq!(app.tab().doc.text.as_str(), "const a = 19;");
+}
+#[test]
+fn large_file_selection_keeps_rest_exact() {
+    let prefix = "let n=1;";
+    let src = Arc::new(format!("{prefix}\n/*{}*/", "ş".repeat(2_100_000)));
+    let mut session = worker::Session::default();
+    let work = Work {
+        id: 12,
+        lang: "JavaScript",
+        path: None,
+        external: None,
+        parser: "babel",
+        source: src.clone(),
+        selection: vec![(0..prefix.len(), false)],
+        style: Preferences::default().for_lang("JavaScript"),
+        custom: None,
+        eol: EndOfLine::Lf,
+        dialect: "sql",
+        cancel: Arc::default(),
+    };
+    assert!(
+        session
+            .run(work, false)
+            .is_ok_and(|out| out.text.strip_prefix("let n = 1;") == src.strip_prefix(prefix))
+    );
+}
+#[test]
+fn trusted_tool_selection() {
+    assert!(!tool::valid(std::path::Path::new("rustfmt.exe"), "Rust"));
+    if let Some(path) = std::env::var_os("NOTEPAD_TEST_RUSTFMT") {
+        let exe = PathBuf::from(path);
+        assert!(!tool::valid(&exe, "Python"));
+        let out = tool::run(
+            &exe,
+            "Rust",
+            Preferences::default().for_lang("Rust"),
+            "fn main(){let x=2;}",
+            &AtomicBool::default(),
+        )
+        .unwrap();
+        assert!(out.contains("let x = 2;"));
+    }
 }

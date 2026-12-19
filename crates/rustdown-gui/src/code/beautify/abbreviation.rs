@@ -84,14 +84,8 @@ impl RustdownApp {
         let at = self.caret(ctx);
         let tab = self.tab();
         let text = &tab.doc.text;
-        let lang = tab
-            .analysis()
-            .map_or_else(|| self.language(), |r| r.mode(at));
-        if lang == "PHP"
-            && text[..at]
-                .rfind("<?")
-                .is_some_and(|i| !text[i..at].contains("?>"))
-        {
+        let lang = crate::code::php::context(self.language(), text, at, tab.code.report.as_deref());
+        if lang == "PHP" {
             return false;
         }
         let Some((input, engine)) =
@@ -153,6 +147,7 @@ impl RustdownApp {
                         text,
                     }],
                     index: None,
+                    follow: true,
                 });
                 self.accept(ctx, 0);
             }

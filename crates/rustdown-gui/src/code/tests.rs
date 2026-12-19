@@ -220,7 +220,6 @@ fn syntax_colors_stay_on_utf8_boundaries_and_markup_pairs_are_scoped() {
 #[test]
 fn code_chrome_problems_and_review_render_in_one_window() {
     let (mut app, ctx) = editor("JavaScript", "const x = ;");
-    app.code.symbols = true;
     app.code.dock = Some(Tool::Problems);
     for tool in [
         Tool::Symbols,
@@ -331,4 +330,319 @@ fn code_typing_timing() {
         "100 KiB JS, editor input+layout (no OS/GPU): median {:?}, p95 {:?}",
         samples[12], samples[22]
     );
+}
+
+#[test]
+#[ignore = "Run in optimized builds without concurrent workloads"]
+fn latency_suite() {
+    use std::time::Instant;
+    let root = tempfile::tempdir().unwrap_or_else(|_| unreachable!());
+    for (lang, head, line) in [
+        ("PHP", "<?php\n", "$cost = 1.18 * $amount;\n"),
+        ("JavaScript", "", "const cost = (n) => n * 1.18;\n"),
+    ] {
+        for size in [102_400, 1_048_576] {
+            let mut text = format!(
+                "{head}{}\n",
+                line.repeat((size - head.len() - 1) / line.len())
+            );
+            text.push_str(&" ".repeat(size - text.len()));
+            let (mut app, ctx) = editor(lang, &text);
+            app.select_in_editor(&ctx, head.len()..head.len());
+            frame(&mut app, &ctx, vec![]);
+            if std::env::var_os("NOTEPAD_BENCH_STAGES").is_some() && size == 102_400 {
+                let t = Instant::now();
+                let mut changed = text.clone();
+                changed.insert(size / 2, 'x');
+                let copy = t.elapsed();
+                let t = Instant::now();
+                let change = scan::edit(&text, &changed);
+                let _ = std::hint::black_box((
+                    lsp::position(&text, change.start_byte),
+                    lsp::position(&text, change.old_end_byte),
+                ));
+                let sync = t.elapsed();
+                let t = Instant::now();
+                let _ =
+                    std::hint::black_box(byte_to_char(&changed, char_to_byte(&changed, size / 2)));
+                let position = t.elapsed();
+                let t = Instant::now();
+                let _ = std::hint::black_box(scan::diff(&text, &changed));
+                let diff = t.elapsed();
+                let old = app.tab().code.report.as_deref();
+                let t = Instant::now();
+                let _ = std::hint::black_box(old.map(|r| r.shifted(&changed)));
+                let shift = t.elapsed();
+                let t = Instant::now();
+                let _ = std::hint::black_box(Report::build(
+                    Arc::new(changed),
+                    app.tab().doc.base_text.clone(),
+                    lang,
+                    old,
+                ));
+                eprintln!(
+                    "STAGE {lang} copy {copy:?} sync {sync:?} position {position:?} diff {diff:?} shift {shift:?} report {:?}",
+                    t.elapsed()
+                );
+            }
+            let mut samples = Vec::new();
+            for _ in 0..200 {
+                let now = Instant::now();
+                frame(&mut app, &ctx, vec![Event::Text("k".into())]);
+                samples.push(now.elapsed());
+            }
+            assert_eq!(app.tab().doc.text.len(), size + 200);
+            samples.sort_unstable();
+            eprintln!(
+                "INPUT {lang} {size} median {:?} p95 {:?}",
+                samples[99], samples[189]
+            );
+        }
+    }
+    let (mut app, ctx) = editor("PHP", "<?php file_");
+    app.select_in_editor(&ctx, 11..11);
+    let path = Arc::new(root.path().to_owned());
+    app.explorer.tree = Some(crate::explorer_tree::ExplorerTree::new((*path).clone()));
+    app.code.project.root = Some((*path).clone());
+    app.code.project.entries = (0..12000)
+        .map(|n| project::Entry {
+            path: path.clone(),
+            line: n,
+            name: format!("symbol_{n:05}"),
+        })
+        .collect();
+    let mut times = Vec::new();
+    for _ in 0..200 {
+        let start = Instant::now();
+        app.suggest(&ctx, false);
+        frame(&mut app, &ctx, vec![]);
+        times.push(start.elapsed());
+        assert_eq!(
+            app.code
+                .completion
+                .as_ref()
+                .and_then(|c| c.items.first())
+                .map(|s| s.label.as_str()),
+            Some("file_get_contents")
+        );
+    }
+    times.sort_unstable();
+    eprintln!("SUGGEST file_ (12k) p95 {:?}", times[189]);
+    times.clear();
+    for _ in 0..200 {
+        frame(&mut app, &ctx, vec![key(Key::Backspace)]);
+        assert_eq!(app.tab().doc.text.as_str(), "<?php file");
+        let start = Instant::now();
+        frame(&mut app, &ctx, vec![Event::Text("_".into())]);
+        times.push(start.elapsed());
+        assert_eq!(
+            app.code
+                .completion
+                .as_ref()
+                .and_then(|c| c.items.first())
+                .map(|s| s.label.as_str()),
+            Some("file_get_contents")
+        );
+    }
+    times.sort_unstable();
+    eprintln!("INPUT underscore file_ (12k) p95 {:?}", times[189]);
+    if std::env::var_os("NOTEPAD_BENCH_INPUT_ONLY").is_some() {
+        return;
+    }
+    for (lang, head, line) in [
+        ("PHP", "<?php\n", "$a=1;\n"),
+        ("JavaScript", "", "a=1;\n"),
+        ("JSON", "", "[1,2,3]"),
+        ("CSS", "", "a{color:red}\n"),
+        ("SQL", "", "select a,b from c;\n"),
+    ] {
+        let text = if lang == "JSON" {
+            format!("[{}0]", "1234,".repeat(2048))
+        } else {
+            format!("{head}{}", line.repeat(10240 / line.len()))
+        };
+        let (mut app, ctx) = editor(lang, &text);
+        let mut times = Vec::new();
+        for i in 0..21 {
+            let s = Instant::now();
+            app.smart_format(&ctx, false);
+            app.wait_format_for_bench(&ctx);
+            assert_ne!(app.tab().doc.text.as_str(), text, "{lang}");
+            if i == 0 {
+                eprintln!("FORMAT {lang} first {:?}", s.elapsed());
+            } else {
+                times.push(s.elapsed());
+            }
+            frame(
+                &mut app,
+                &ctx,
+                vec![Event::Key {
+                    key: Key::Z,
+                    modifiers: M::COMMAND,
+                    pressed: true,
+                    repeat: false,
+                    physical_key: None,
+                }],
+            );
+            assert_eq!(app.tab().doc.text.len(), text.len());
+        }
+        times.sort_unstable();
+        eprintln!("FORMAT {lang} repeated input p95 {:?}", times[18]);
+        times.clear();
+        for i in 0..20 {
+            let modified = match lang {
+                "JSON" => text.replacen("1234", &(4000 + i).to_string(), 1),
+                "SQL" => text.replacen("from c", &format!("from t{i}"), 1),
+                "CSS" => text.replacen("red", &format!("#ff00{i:02}"), 1),
+                _ => text.replacen('1', &(10 + i).to_string(), 1),
+            };
+            app.tab_mut().doc.text = Arc::new(modified.clone());
+            app.tab_mut().bump_edit_seq();
+            app.select_in_editor(&ctx, 0..0);
+            let s = Instant::now();
+            app.smart_format(&ctx, false);
+            app.wait_format_for_bench(&ctx);
+            assert_ne!(*app.tab().doc.text, modified);
+            times.push(s.elapsed());
+        }
+        times.sort_unstable();
+        eprintln!("FORMAT {lang} changed input p95 {:?}", times[18]);
+    }
+    let mut php = String::from("<?php\n");
+    for n in 0..140 {
+        use std::fmt::Write as _;
+        assert!(
+            writeln!(
+                php,
+                "function fiyat{n}($tutar,$adet){{return round($tutar*$adet*1.20,2);}}"
+            )
+            .is_ok()
+        );
+    }
+    let (mut app, ctx) = editor("PHP", &php);
+    for i in 0..3 {
+        let src = php.replacen("1.20", &format!("1.2{i}"), 1);
+        app.tab_mut().doc.text = Arc::new(src.clone());
+        app.tab_mut().bump_edit_seq();
+        app.select_in_editor(&ctx, 0..0);
+        let start = Instant::now();
+        app.smart_format(&ctx, false);
+        app.wait_format_for_bench(&ctx);
+        assert_ne!(*app.tab().doc.text, src);
+        eprintln!(
+            "FORMAT PHP functions {} bytes run {i} {:?}",
+            src.len(),
+            start.elapsed()
+        );
+    }
+}
+
+#[test]
+fn php_file_templates_and_utf8_fields() {
+    let (mut app, ctx) = editor("PHP", "<?php ");
+    app.select_in_editor(&ctx, 6..6);
+    for ch in "file_".chars() {
+        frame(&mut app, &ctx, vec![Event::Text(ch.to_string())]);
+    }
+    let labels = app
+        .code
+        .completion
+        .as_ref()
+        .map(|p| p.items.iter().map(|s| s.label.as_str()).collect::<Vec<_>>())
+        .unwrap_or_default();
+    assert_eq!(
+        labels.get(..3).unwrap_or_default(),
+        ["file_get_contents", "file_put_contents", "file_exists"]
+    );
+    frame(&mut app, &ctx, vec![Event::Text("p".into())]);
+    frame(&mut app, &ctx, vec![key(Key::Tab)]);
+    assert_eq!(
+        app.tab().doc.text.as_str(),
+        "<?php file_put_contents($filename, $data)"
+    );
+    assert_eq!(app.editor_selection(&ctx), 24..33);
+    frame(&mut app, &ctx, vec![Event::Text("'türkçe.txt'".into())]);
+    frame(&mut app, &ctx, vec![key(Key::Tab)]);
+    assert_eq!(
+        app.tab()
+            .doc
+            .text
+            .chars()
+            .skip(app.editor_selection(&ctx).start)
+            .take(5)
+            .collect::<String>(),
+        "$data"
+    );
+    frame(&mut app, &ctx, vec![Event::Text("$içerik".into())]);
+    frame(&mut app, &ctx, vec![key(Key::Tab)]);
+    assert_eq!(
+        app.tab().doc.text.as_str(),
+        "<?php file_put_contents('türkçe.txt', $içerik)"
+    );
+    assert_eq!(
+        app.editor_selection(&ctx).start,
+        app.tab().doc.text.chars().count()
+    );
+    assert!(app.tab().code.fields.is_empty());
+}
+#[test]
+fn php_contexts() {
+    let names = report("PHP", "<?php $Price = 10; $price = 11;").names;
+    assert!(names.contains_key("$Price") && names.contains_key("$price"));
+    for (s, result) in [
+        ("file_", "file_get_contents"),
+        ("<?php FILE_", "file_get_contents"),
+        ("<?= file_", "file_get_contents"),
+        ("<b><?php file_", "file_get_contents"),
+        ("<?php // file_", ""),
+        ("<?php 'file_", ""),
+        ("<?php ?> <p>file_", ""),
+        ("<?php $x->file_", ""),
+        ("<?php $db = new PDO('x'); $db?->prep", "prepare"),
+        ("<?php PDO::ATTR_AUTO", "ATTR_AUTOCOMMIT"),
+    ] {
+        let (mut app, ctx) = editor("PHP", s);
+        app.select_in_editor(&ctx, s.len()..s.len());
+        app.suggest(&ctx, false);
+        let first = app
+            .code
+            .completion
+            .as_ref()
+            .and_then(|p| p.items.first())
+            .map_or("", |s| s.label.as_str());
+        assert_eq!(first, result, "{s}");
+    }
+    let s = "<?php file_put_contents('a,b',foo(1,2), ";
+    assert_eq!(php::call(s, s.len()).map(|(_, i)| i), Some(2));
+    let (mut app, ctx) = editor("PHP", "<?php file_g('a')");
+    app.select_in_editor(&ctx, 12..12);
+    app.suggest(&ctx, true);
+    frame(&mut app, &ctx, vec![key(Key::Tab)]);
+    assert_eq!(app.tab().doc.text.as_str(), "<?php file_get_contents('a')");
+}
+#[test]
+fn php_catalog_for_large_file_and_undo() {
+    let s = format!("<?php file_{}", "             \n".repeat(80000));
+    let (mut app, ctx) = editor("PHP", &s);
+    app.select_in_editor(&ctx, 11..11);
+    app.suggest(&ctx, false);
+    frame(&mut app, &ctx, vec![key(Key::Tab)]);
+    assert!(
+        app.tab()
+            .doc
+            .text
+            .starts_with("<?php file_get_contents($filename)")
+    );
+    frame(
+        &mut app,
+        &ctx,
+        vec![Event::Key {
+            key: Key::Z,
+            modifiers: M::COMMAND,
+            pressed: true,
+            repeat: false,
+            physical_key: None,
+        }],
+    );
+    assert_eq!(*app.tab().doc.text, s);
 }

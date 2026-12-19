@@ -52,7 +52,9 @@ pub(crate) const LICENSE_TEXT: &str = include_str!("../../../LICENSE");
 pub(crate) const THIRD_PARTY_NOTICES: &str = concat!(
     include_str!("../../../THIRD-PARTY-NOTICES.md"),
     "\n\n",
-    include_str!("../../../assets/formatter/LICENSES.txt")
+    include_str!("../../../assets/formatter/LICENSES.txt"),
+    "\n\nPHP 8.4.13 stub declarations\nThis product includes PHP software, freely available from <http://www.php.net/software/>.\n",
+    include_str!("../../../assets/php/LICENSE")
 );
 
 /// `--version` output, e.g. `rustdown 1.0.0`.

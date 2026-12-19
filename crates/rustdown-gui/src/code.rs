@@ -7,6 +7,7 @@ mod language;
 mod lsp;
 mod panels;
 mod panes;
+mod php;
 mod project;
 pub(crate) mod scan;
 #[cfg(test)]
@@ -39,6 +40,7 @@ pub(crate) struct Settings {
 }
 #[derive(Default)]
 pub(crate) struct Local {
+    pub(crate) chunks: crate::editor::Chunks,
     lang: Option<&'static str>,
     pub(crate) report: Option<Arc<Report>>,
     fields: Vec<Span>,
@@ -54,9 +56,9 @@ pub(crate) struct Code {
     pending: Option<mpsc::Receiver<(u64, Report)>>,
     active: Option<u64>,
     completion: Option<input::Popup>,
+    sync_completion: bool,
     pub(crate) window: Option<Tool>,
     dock: Option<Tool>,
-    symbols: bool,
     project: project::Index,
     filter: String,
     value: String,
@@ -130,6 +132,7 @@ impl RustdownApp {
         let id = self.tab().id;
         if self.code.active != Some(id) {
             self.code.active = Some(id);
+            self.code.sync_completion = false;
             self.code.completion = None;
             self.code.window = None;
             self.code.target = None;
@@ -141,7 +144,9 @@ impl RustdownApp {
 
             self.code.service = None;
             for tab in &mut self.tabs {
-                if tab.id != id && tab.code.report.take().is_some() {
+                if tab.id != id && (tab.code.report.take().is_some() || !tab.code.chunks.is_empty())
+                {
+                    tab.code.chunks = crate::editor::Chunks::default();
                     tab.doc.editor_galley_cache = None;
                 }
             }
@@ -171,7 +176,17 @@ impl RustdownApp {
         if !self.coding() {
             return;
         }
-        self.index_project(ctx, false);
+        if self.code.project.active()
+            || self.code.project.root.as_deref().is_some_and(|root| {
+                self.explorer
+                    .tree
+                    .as_ref()
+                    .map(crate::explorer_tree::ExplorerTree::root)
+                    != Some(root)
+            })
+        {
+            self.index_project(ctx, false);
+        }
         self.service_tick(ctx);
         let tab = self.tab();
         let lang = self.language();

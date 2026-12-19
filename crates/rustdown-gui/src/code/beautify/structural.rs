@@ -8,6 +8,7 @@ pub(super) fn mixed(
     text: &str,
     style: Style,
     cancel: &super::Arc<super::AtomicBool>,
+    cached: &mut Option<super::Engine>,
 ) -> Result<String, String> {
     let php = tree("PHP", text)?;
     let mut cursor = php.walk();
@@ -24,15 +25,12 @@ pub(super) fn mixed(
                 && tree("HTML", fragment).is_ok()
             {
                 if engine.is_none() {
-                    engine = Some(super::Engine::new("html", cancel.clone())?);
+                    engine = Some(super::Engine::cached(cached, "html", cancel.clone())?);
                 }
-                let formatted = engine.as_ref().ok_or_else(invalid)?.format(
-                    fragment,
-                    style.width,
-                    style.tabs,
-                    style.columns,
-                    "",
-                )?;
+                let formatted = engine
+                    .as_ref()
+                    .ok_or_else(invalid)?
+                    .styled(fragment, style, "")?;
                 let start = node.start_byte() + raw.len() - raw.trim_start().len();
                 result.push_str(&text[end..start]);
                 result.push_str(formatted.trim());
@@ -143,6 +141,9 @@ fn pieces<'a>(tree: &Tree, text: &'a str, python: bool) -> Result<Vec<Piece<'a>>
 fn space(a: &Piece<'_>, b: &Piece<'_>, lang: &str) -> bool {
     let python = lang == "Python";
     let (x, y) = (a.value, b.value);
+    if lang == "PHP" && x == "$" {
+        return false;
+    }
     if matches!(y, ")" | "]" | "," | ";" | "." | "::" | "?.")
         || matches!(lang, "C" | "C++") && (x == "->" || y == "->")
         || lang == "Rust" && (x == "&" && a.parent == "reference_type" || y == "?")
@@ -251,6 +252,7 @@ pub(super) fn native(lang: &str, text: &str, style: Style) -> Result<String, Str
             } else {
                 !empty
                     && (existing
+                        || lang == "PHP" && prev == "<?php"
                         || prev == "{"
                         || close
                         || prev == ";" && parens == 0
@@ -313,4 +315,119 @@ pub(super) fn native(lang: &str, text: &str, style: Style) -> Result<String, Str
         return Err(invalid());
     }
     Ok(result)
+}
+
+// Use the native SQL engine only when both parse trees agree. Identifiers,
+// comments, placeholders and string literals are required to match byte-for-byte.
+pub(super) fn sql(text: &str, style: Style, dialect: &str) -> Option<String> {
+    use sqlformat::{Dialect, FormatOptions, Indent, QueryParams};
+    let dialect = match dialect {
+        "sql" => Dialect::Generic,
+        "postgresql" => Dialect::PostgreSql,
+        "transactsql" => Dialect::SQLServer,
+        _ => return None,
+    };
+    if text.len() > 524_288 || text.contains(['$', '#', '\x60']) {
+        return None;
+    }
+    let original = tree("SQL", text).ok()?;
+    let options = FormatOptions {
+        indent: if style.tabs {
+            Indent::Tabs
+        } else {
+            Indent::Spaces(style.width)
+        },
+        uppercase: Some(true),
+        dialect,
+        joins_as_top_level: true,
+        max_inline_block: usize::from(style.columns).min(80),
+        ..Default::default()
+    };
+    let result = sqlformat::format(text, &QueryParams::None, &options);
+    let parsed = tree("SQL", &result).ok()?;
+    let a = pieces(&original, text, false).ok()?;
+    let b = pieces(&parsed, &result, false).ok()?;
+    if a.len() != b.len()
+        || !a.iter().zip(&b).all(|(x, y)| {
+            x.kind == y.kind
+                && x.parent == y.parent
+                && (x.value == y.value
+                    || x.kind.starts_with("keyword_") && x.value.eq_ignore_ascii_case(y.value))
+        })
+    {
+        return None;
+    }
+    Some(result)
+}
+
+// Fast path for flat statements. Deliberately narrow grammar: strings,
+// comments, nested scopes, ASI, attributes and any ambiguous construct are
+// delegated to Prettier. Both input and output still go through Tree-sitter.
+pub(super) fn flat(lang: &str, text: &str, style: Style) -> Option<String> {
+    use regex::Regex;
+    use std::sync::LazyLock;
+    static STATEMENT: LazyLock<Option<Regex>> = LazyLock::new(|| {
+        Regex::new(
+        r"^(?:(?:let|const|var)\s+)?[$A-Za-z_][\w$]*(?:\.[A-Za-z_]\w*)*\s*(?:[+*/-]?=)\s*(?:[$A-Za-z_][\w$]*(?:\([^();]*\))?|\d+(?:\.\d+)?)(?:\s*[+*/-]\s*(?:[$A-Za-z_][\w$]*|\d+(?:\.\d+)?))*;$"
+    ).ok()
+    });
+    static CSS: LazyLock<Option<Regex>> = LazyLock::new(|| {
+        Regex::new(
+        r"^\s*([.#]?[a-zA-Z][\w-]*)\s*\{(\s*(?:[a-zA-Z][\w-]*\s*:\s*[-#\w.%]+\s*;\s*)*(?:[a-zA-Z][\w-]*\s*:\s*[-#\w.%]+\s*)?)\}$"
+    ).ok()
+    });
+    if text.len() > 262_144 {
+        return None;
+    }
+    if lang == "CSS" {
+        let mut out = String::with_capacity(text.len());
+        let unit = style.unit();
+        for rule in text.trim().split_inclusive('}') {
+            let captures = CSS.as_ref()?.captures(rule)?;
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(&captures[1]);
+            out.push_str(" {\n");
+            for field in captures[2].trim().trim_end_matches(';').split(';') {
+                let (name, value) = field.split_once(':')?;
+                if name.trim().starts_with("--")
+                    || field.len() + unit.len() + 2 > usize::from(style.columns)
+                {
+                    return None;
+                }
+                out.push_str(&unit);
+                out.push_str(name.trim());
+                out.push_str(": ");
+                out.push_str(value.trim());
+                out.push_str(";\n");
+            }
+            out.push('}');
+        }
+        return Some(out);
+    }
+    let source = match lang {
+        "PHP" => text.trim().strip_prefix("<?php")?.trim(),
+        "JavaScript" | "TypeScript" if style.prettier.semi => text.trim(),
+        _ => return None,
+    };
+    if source.is_empty()
+        || ["//", "/*", "*/"].iter().any(|p| source.contains(p))
+        || !source.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || b.is_ascii_whitespace() || b"_$;=.,+*/-()".contains(&b)
+        })
+    {
+        return None;
+    }
+    let rx = STATEMENT.as_ref()?;
+    for statement in source.split_inclusive(';') {
+        if !rx.is_match(statement.trim()) || statement.trim().len() > usize::from(style.columns) {
+            return None;
+        }
+    }
+    let out = native(lang, text, style).ok()?;
+    if out.lines().any(|l| l.len() > usize::from(style.columns)) {
+        return None;
+    }
+    Some(out)
 }

@@ -213,40 +213,6 @@ impl RustdownApp {
                     });
                 });
         }
-        if self.code.symbols {
-            egui::SidePanel::left("symbols")
-                .resizable(true)
-                .default_width(195.)
-                .show(ctx, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.strong(Tool::Symbols.label());
-                        if ui.small_button("×").clicked() {
-                            self.code.symbols = false;
-                        }
-                    });
-                    egui::ScrollArea::vertical().show(ui, |ui| {
-                        if let Some(r) = &report {
-                            for sym in &r.symbols {
-                                if ui
-                                    .selectable_label(
-                                        false,
-                                        format!(
-                                            "{}  {}   {}",
-                                            if sym.class { "◇" } else { "ƒ" },
-                                            sym.name,
-                                            sym.line
-                                        ),
-                                    )
-                                    .on_hover_text(&sym.detail)
-                                    .clicked()
-                                {
-                                    jump = Some(sym.r.clone());
-                                }
-                            }
-                        }
-                    });
-                });
-        }
         if !self.code.settings.hide_path {
             egui::TopBottomPanel::top("code-path").show(ctx, |ui| {
                 ui.horizontal(|ui| {
@@ -285,13 +251,6 @@ impl RustdownApp {
                     {
                         action = Some(Tool::FormatCode);
                     }
-                    if ui
-                        .selectable_label(self.code.symbols, "ƒ")
-                        .on_hover_text(Tool::Symbols.label())
-                        .clicked()
-                    {
-                        self.code.symbols = !self.code.symbols;
-                    }
                     if let Some(name) = self
                         .tab()
                         .code_path()
@@ -310,26 +269,8 @@ impl RustdownApp {
                     if ui.link(self.tab().title()).clicked() {
                         action = Some(Tool::Symbols);
                     }
-                    if let Some(r) = &report {
-                        if r.reduced {
-                            ui.weak(tr!("Reduced analysis", "Sınırlı analiz"));
-                        } else {
-                            let at = self.caret(ctx);
-                            let n = r.symbols.partition_point(|s| s.r.start <= at);
-                            for class in [true, false] {
-                                if let Some(sym) = r.symbols[..n].iter().rev().find(|s| {
-                                    s.class == class
-                                        && s.scope.as_ref().is_some_and(|span| span.contains(&at))
-                                }) {
-                                    ui.weak("›");
-                                    if ui.link(&sym.name).on_hover_text(&sym.detail).clicked() {
-                                        jump = Some(sym.r.clone());
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        ui.spinner();
+                    if report.as_ref().is_some_and(|r| r.reduced) {
+                        ui.weak(tr!("Reduced analysis", "Sınırlı analiz"));
                     }
                     if self.tab().doc.dirty
                         && ui

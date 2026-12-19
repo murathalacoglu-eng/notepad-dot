@@ -15,7 +15,27 @@ pub(super) struct Engine {
 }
 
 impl Engine {
+    pub(super) fn cached<'a>(
+        slot: &'a mut Option<Self>,
+        parser: &'static str,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<&'a Self, String> {
+        if let Some(engine) = slot.as_ref().filter(|e| e.parser == parser) {
+            let start = Instant::now();
+            engine
+                .ctx
+                .runtime()
+                .set_interrupt_handler(Some(Box::new(move || {
+                    cancel.load(Ordering::Relaxed) || start.elapsed() > Duration::from_secs(12)
+                })));
+        } else {
+            *slot = Some(Self::new(parser, cancel)?);
+        }
+        slot.as_ref().ok_or_else(super::invalid)
+    }
     pub(super) fn new(parser: &'static str, cancel: Arc<AtomicBool>) -> Result<Self, String> {
+        #[cfg(test)]
+        let runtime_start = Instant::now();
         let rt = Runtime::new().map_err(|e| e.to_string())?;
         rt.set_memory_limit(160 * 1024 * 1024);
         rt.set_max_stack_size(6 * 1024 * 1024);
@@ -24,6 +44,8 @@ impl Engine {
             cancel.load(Ordering::Relaxed) || start.elapsed() > Duration::from_secs(12)
         })));
         let ctx = Context::full(&rt).map_err(|e| e.to_string())?;
+        #[cfg(test)]
+        super::measure("runtime", parser, runtime_start);
         ctx.with(|js| -> Result<(), String> {
             let eval = |source: &[u8]| {
                 js.eval::<(), _>(source)
@@ -32,11 +54,20 @@ impl Engine {
             };
             eval(include_bytes!("../../../../../assets/formatter/run.js"))?;
             let load = |packed: &[u8]| -> Result<(), String> {
+                #[cfg(test)]
+                let unpack = Instant::now();
                 let mut source = Vec::new();
                 GzDecoder::new(packed)
                     .read_to_end(&mut source)
                     .map_err(|e| e.to_string())?;
-                eval(&source)
+                #[cfg(test)]
+                super::measure("decompress", parser, unpack);
+                #[cfg(test)]
+                let load_js = Instant::now();
+                eval(&source)?;
+                #[cfg(test)]
+                super::measure("load-js", parser, load_js);
+                Ok(())
             };
             macro_rules! plugin {
                 ($name:literal) => {
@@ -88,11 +119,30 @@ impl Engine {
         columns: u16,
         dialect: &str,
     ) -> Result<String, String> {
+        let style = super::Style {
+            width,
+            tabs,
+            columns,
+            ..Default::default()
+        };
+        self.styled(text, style, dialect)
+    }
+    pub(super) fn styled(
+        &self,
+        text: &str,
+        style: super::Style,
+        dialect: &str,
+    ) -> Result<String, String> {
         self.ctx.with(|js| {
             let run = || -> rquickjs::Result<String> {
                 let fun: Function = js.globals().get("formatBuffer")?;
-                let result: Promise =
-                    fun.call((text, self.parser, width, tabs, columns, dialect))?;
+                let options = rquickjs::Object::new(js.clone())?;
+                options.set("width", style.width)?;
+                options.set("tabs", style.tabs)?;
+                options.set("columns", style.columns)?;
+                options.set("semi", style.prettier.semi)?;
+                options.set("singleQuote", style.prettier.single_quote)?;
+                let result: Promise = fun.call((text, self.parser, options, dialect))?;
                 result.finish()
             };
             run().catch(&js).map_err(|e| e.to_string())

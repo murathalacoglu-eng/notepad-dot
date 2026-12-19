@@ -19,6 +19,7 @@ pub(super) struct Service {
     text: Arc<String>,
     id: u64,
     ready: bool,
+    incremental: bool,
     requests: HashMap<u64, (Tool, u64, Instant)>,
     errors: Vec<scan::Problem>,
     start: Instant,
@@ -53,7 +54,7 @@ fn message(input: &mut impl BufRead) -> Option<V> {
     input.read_exact(&mut bytes).ok()?;
     serde_json::from_slice(&bytes).ok()
 }
-fn position(text: &str, n: usize) -> V {
+pub(super) fn position(text: &str, n: usize) -> V {
     let left = &text[..n];
     json!({"line":memchr::memchr_iter(b'\n',left.as_bytes()).count(),"character":left.rsplit('\n').next().unwrap_or_default().encode_utf16().count()})
 }
@@ -155,6 +156,7 @@ impl Service {
             text: Arc::default(),
             id: 1,
             ready: false,
+            incremental: false,
             requests: HashMap::new(),
             errors: vec![],
             start: Instant::now(),
@@ -177,7 +179,13 @@ impl Service {
         let msg = if version == 1 {
             json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":self.uri,"languageId":self.lang,"version":version,"text":**text}}})
         } else {
-            json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":self.uri,"version":version},"contentChanges":[{"text":**text}]}})
+            let change = if self.incremental {
+                let e = scan::edit(&self.text, text);
+                json!({"range":{"start":position(&self.text,e.start_byte),"end":position(&self.text,e.old_end_byte)},"text":&text[e.start_byte..e.new_end_byte]})
+            } else {
+                json!({"text":**text})
+            };
+            json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":self.uri,"version":version},"contentChanges":[change]}})
         };
         if !self.emit(msg) {
             return false;
@@ -221,6 +229,8 @@ impl Service {
         }
         let id = msg["id"].as_u64()?;
         if id == 1 && msg["result"].is_object() {
+            let sync = &msg["result"]["capabilities"]["textDocumentSync"];
+            self.incremental = sync == 2 || sync["change"] == 2;
             self.ready = self.emit(json!({"method":"initialized","params":{}}));
             return None;
         }
@@ -402,7 +412,9 @@ impl RustdownApp {
         server
             .requests
             .retain(|_, (_, _, t)| t.elapsed() < Duration::from_secs(10));
-        if wait.is_none() {
+        if let Some(delay) = wait {
+            ctx.request_repaint_after(delay);
+        } else {
             server.sync(&text);
         }
         let mut replies = vec![];
@@ -420,13 +432,24 @@ impl RustdownApp {
             self.code.info = "LSP".into();
         }
         let uri = server.uri.clone();
+        if wait.is_none()
+            && server.ready
+            && std::mem::take(&mut self.code.sync_completion)
+            && self
+                .code
+                .completion
+                .as_ref()
+                .is_some_and(|p| Arc::ptr_eq(&p.source, &text))
+        {
+            self.ask_service(ctx, Tool::Complete, self.caret(ctx));
+        }
         for (tool, result) in replies {
             match tool {
                 Tool::Complete => {
                     if let Some(p) = &mut self.code.completion
                         && Arc::ptr_eq(&p.source, &text)
                     {
-                        let mut suggestions: Vec<_> = result
+                        let suggestions: Vec<_> = result
                             .as_array()
                             .or_else(|| result["items"].as_array())
                             .into_iter()
@@ -444,9 +467,11 @@ impl RustdownApp {
                                 })
                             })
                             .collect();
-                        suggestions.append(&mut p.items);
-                        p.items = suggestions;
-                        p.index = None;
+                        for item in suggestions {
+                            if !p.items.iter().any(|s| s.label == item.label) {
+                                p.items.push(item);
+                            }
+                        }
                     }
                 }
                 Tool::Definition => {

@@ -8,6 +8,14 @@
 4. Ctrl+Shift+P ile komut paletini aç. “Doğal sıralama” veya “JSON” ara. Oklarla seçip Enter ile çalıştır. Metin işlemleri seçim varsa seçime, yoksa belgenin tamamına uygulanır.
 5. Ctrl+Alt+F3 ile gelişmiş aramayı aç. Örneğin Regex seçiliyken `ürün-(\d+)` ara ve değiştirme alanına `stok-$1` yaz. Aramayı çalıştır. Önizlemeyi kontrol ettikten sonra Tümünü değiştir’i kullan.
 
+## PHP işlevlerini yazarken tamamla
+
+PHP dosyasında `file_` yaz. İlk üç öneri `file_get_contents`, `file_put_contents` ve `file_exists` olur. `file_p` yazıp **Tab** tuşuna basarsan `file_put_contents($filename, $data)` eklenir. Seçili ilk alanın yerine `'rapor.txt'` yaz, **Tab** ile ikinci alana geç, `$icerik` yaz ve son **Tab** ile parantezin dışına çık. Var olan parantezler korunur.
+
+- **Ctrl+Space** önerileri elle açar. Oklarla veya fare tekerleğiyle gez. **Esc** listeyi kapatır. **Ctrl+Z** eklenen şablonu geri alır.
+- PHP 8.4 kataloğu çevrimdışı çalışır. Sunucundaki PHP sürümü ve etkin eklentiler farklı olabilir. `PDO::` yazarken sınıfa ait sabitler ve statik yöntemler önerilir. Yakında `$db = new PDO(...)` gibi bir atama varsa `$db->prep` yazınca `prepare` da önerilir. Tür çıkarımı basit atamalarla sınırlıdır.
+- **Ctrl+Alt+O** ile dosyadaki, **Ctrl+Alt+T** ile projedeki simgeleri ara. İlk proje araması dizini arka planda hazırlar. PHP önerileri bu taramayı beklemez.
+
 ## Tek tuşla kodu biçimlendir
 
 1.8.0 geliştirme sürümünde yeni bir sekme aç. `{"ürün":"Çay","adet":2}` yapıştır ve **Alt+F6** tuşlarına bas. Dosyayı kaydetmeden JSON düzenini görürsün. Dil algılanmazsa durum çubuğundan dili seç.
@@ -16,7 +24,7 @@
 - **Ayarlar → Kod biçimlendirme** bölümünde tüm diller veya açık dosyanın dili için girintiyi belirle. Destekleyen biçimlendiricilerde hedef satır genişliğini ayarla. Projede bulunan `.editorconfig` ve JSON biçimindeki `.prettierrc` veya `.prettierrc.json` dosyalarının girinti ve genişlik seçenekleri okunabilir. Sekmede açıkça seçilen girinti önceliklidir.
 - **Kaydederken biçimlendir** başlangıçta kapalıdır. Açtığında desteklenen kod dosyalarında **Ctrl+S** önce belgenin tamamını düzenler. İşlem başarısız olursa kaydetmeden önce uyarıyı kontrol et. Biçimlendirmeden kaydetmek için ayarı kapat. Uzak dosyalar da normal kaydetme ve çakışma denetimlerinden geçer.
 - **Tab** ile HTML’de `ul.menu>li*3>a`, CSS’te `p20` gibi kısaltmaları aç. **Kod parçacıklarım** bölümüne ad ve şablon yaz. Örneğin JavaScript’te `yazdir` adına `console.log(«değer»);` kaydet. İsmi yazmaya başlayıp öneriyi seç, Tab ile alanlar arasında ilerle.
-- **Ctrl+Alt+O** dosyadaki, **Ctrl+Alt+T** açık klasördeki sembolleri gösterir. **Shift+F12** sözcüğün geçtiği satırları arar. Yorumlar ve aynı adlı başka değişkenler de eşleşebilir. **Alt+F12** tanım önizlemesi, **Ctrl+Shift+M** sorun listesidir.
+- **Shift+F12** sözcüğün geçtiği satırları arar. Yorumlar ve aynı adlı başka değişkenler de eşleşebilir. **F12** tanıma gider. **Alt+F12** tanım önizlemesini, **Ctrl+Shift+M** sorun listesini açar.
 - **</> → Böl** menüsünden sağa veya aşağıya ikinci görünüm aç. Listeden bir sekme seç. Bir satıra tıklayınca o dosyada düzenlemeye geçersin. **×** yalnızca ek görünümü kapatır.
 
 ### Hangi diller nasıl düzenlenir?
@@ -24,13 +32,17 @@
 | Dosya türü | Yerleşik işlem |
 | --- | --- |
 | JavaScript / JSX, TypeScript / TSX, PHP, HTML, Vue, CSS, SCSS, Less, XML, JSONC, YAML, Kubernetes, GraphQL | Prettier ve eklentileri. PHP içindeki eksiksiz HTML bölümlerinin script ve style içerikleri de işlenir. |
-| SQL | SQL Formatter. Kod çubuğundan SQL, MySQL, PostgreSQL, SQLite veya T-SQL seçilebilir. |
+| SQL | Kod çubuğunda SQL, MySQL, PostgreSQL, SQLite ve T-SQL bulunur. Genel SQL, PostgreSQL ve T-SQL için uygun sorgularda yerleşik hızlı biçimlendirme denenir. Diğer sorgular SQL Formatter ile işlenir. |
 | JSON, C, C++, C#, Java, Rust, Go, Python | Sözdizimi ağacına göre boşluk ve girinti düzeni. Özel biçimlendiricilerin tüm stil kurallarını uygulamaz. JSON’da yinelenen alanlar ve büyük sayılar korunur. |
 | Kotlin, Swift, Dart, R, Perl, Scala, PowerShell, Nginx, Groovy, Zig, Bash, Ruby, Lua, Elixir, Julia, CMake, Apache, LaTeX, Pascal, Visual Basic, Clojure, Batch | Çok satırlı yapılarda yalnızca blok girintisi. Karmaşık dizgilerde veya eşleşmeyen bloklarda işlem durabilir. |
 | Markdown | Mevcut Markdown biçimlendiricisi. |
 | Diğer kod dilleri | Biçimlendirme destekleyen etkin bir dil sunucusu gerekir. |
 
-Yerleşik kod biçimlendirme 4 MiB ve 256 seçimle sınırlıdır. Büyük dosya modunda kapalıdır. İşlem sırasında yazmaya devam edersen eski sonuç uygulanmaz. Esc ile iptal edebilirsin. Otomatik düzenleme sözdizimi denetiminin veya projenin testlerinin yerini tutmaz.
+Basit PHP ve JavaScript atamalarıyla kısa CSS kuralları için hızlı biçimlendirme kullanılır. Prettier desteklediği dillerde JSON biçimindeki proje ayarlarından `singleQuote` ve `semi` seçeneklerini de okuyabilir.
+
+**İsteğe bağlı araçlar.** Kod biçimlendirme ayarlarında açık dosyanın dilini seç. Rust için rustfmt (2024), Python için Ruff, Go için gofmt, C, C++, C# ve Java için clang-format seçebilirsin. Yalnızca güvendiğin bir çalıştırılabilir dosyayı seç. Seçim bu oturum boyunca geçerlidir. Araç bütün yerel belgeyi işler. Seçili bloklar ve FTP/SFTP dosyaları yerleşik biçimlendiriciyi kullanır.
+
+Tüm belgeyi biçimlendirme sınırı 4 MiB’dir. Daha büyük bir dosya normal düzenleyicide açıksa sözdizimi ayrıştırıcısı olan dillerde toplam 256 KiB’a kadar eksiksiz bloklar seçebilirsin. En çok 256 seçim desteklenir. Parçalı büyük dosya modunda biçimlendirme kapalıdır. İşlem sırasında yazmaya devam edersen eski sonuç uygulanmaz. **Esc** ile iptal edebilirsin. Otomatik düzenleme sözdizimi denetiminin veya projenin testlerinin yerini tutmaz.
 
 ## Yazım, yardım ve görünüm
 

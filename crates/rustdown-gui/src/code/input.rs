@@ -198,6 +198,7 @@ pub(super) struct Popup {
     pub r: Span,
     pub items: Vec<Suggestion>,
     pub index: Option<usize>,
+    pub follow: bool,
 }
 fn snippets(lang: &str) -> &'static [(&'static str, &'static str)] {
     match lang {
@@ -306,7 +307,7 @@ pub(super) fn word(s: &str, at: usize) -> Span {
 impl RustdownApp {
     pub(super) fn suggest(&mut self, ctx: &egui::Context, manual: bool) {
         let tab = self.tab();
-        if tab.multi.active() || tab.doc.text.len() > 1024 * 1024 {
+        if tab.multi.active() {
             return;
         }
         let s = &tab.doc.text;
@@ -320,12 +321,36 @@ impl RustdownApp {
             self.code.completion = None;
             return;
         }
-        let mut lang = self.language();
+        if query.len() > 160 {
+            self.code.completion = None;
+            return;
+        }
+        let report = tab.code.report.as_deref();
+        let lang = super::php::context(self.language(), s, at, report);
+        let php = lang == "PHP";
+        let variable = php && query.starts_with('$');
+        let scoped = php && member;
+        if !manual
+            && (php && super::php::in_literal(s, r.start)
+                || !php
+                    && report
+                        .and_then(|v| v.at(r.start.saturating_sub(1)))
+                        .is_some_and(|t| {
+                            matches!(t.kind, Kind::Comment | Kind::String) && t.r.end > r.start
+                        }))
+        {
+            self.code.completion = None;
+            return;
+        }
         let mut items = Vec::new();
         let mut seen = std::collections::HashSet::new();
         let mut add = |name: &str, body: &str, detail: &str| {
             if items.len() < 80
-                && name.to_lowercase().starts_with(&query)
+                && (if variable {
+                    name.starts_with(&s[r.start..at])
+                } else {
+                    name.to_lowercase().starts_with(&query)
+                })
                 && (name != &s[r.clone()] || name != body)
                 && seen.insert(name.to_owned())
             {
@@ -336,35 +361,30 @@ impl RustdownApp {
                 });
             }
         };
-        if let Some(report) = tab.code.report.as_deref() {
-            lang = report.mode(at);
-            if lang == "PHP"
-                && !report.islands.iter().any(|(r, _)| r.contains(&at))
-                && s[..at].rfind("<?").is_none_or(|a| s[a..at].contains("?>"))
-            {
-                lang = "HTML";
-            }
-            if !manual
-                && let Some(t) = report.at(r.start.saturating_sub(1))
-                && matches!(t.kind, Kind::Comment | Kind::String)
-                && t.r.end > r.start
-            {
-                self.code.completion = None;
-                return;
-            }
-            for sym in &report.symbols {
-                add(&sym.name, &sym.name, &sym.detail);
-            }
-            for name in &report.names {
-                add(name, name, "");
-            }
+        if php {
+            super::php::complete(s, &r, &query, &mut add);
         }
-        if let Some(list) = self.code.settings.formatting.snippets.get(lang) {
+        if !scoped && let Some(list) = self.code.settings.formatting.snippets.get(lang) {
             for (name, body) in list {
                 add(name, body, "{ … }");
             }
         }
-        if !query.is_empty()
+        if !scoped && let Some(report) = report {
+            let local_query = scan::name_key(lang, &s[r.start..at]);
+            for (_, (name, sym)) in report
+                .names
+                .range(local_query.clone()..)
+                .take_while(|(key, _)| key.starts_with(&local_query))
+                .take(80)
+            {
+                let detail = sym
+                    .and_then(|i| report.symbols.get(i))
+                    .map_or("", |s| s.detail.as_str());
+                add(name, name, detail);
+            }
+        }
+        if !scoped
+            && !query.is_empty()
             && let Some(root) = self
                 .explorer
                 .tree
@@ -374,26 +394,26 @@ impl RustdownApp {
             && self.code.project.root.as_deref() == Some(root)
             && self.code.window != Some(Tool::References)
         {
-            for symbol in self.code.project.entries.iter().take(12000) {
-                if symbol
-                    .name
-                    .get(..query.len())
-                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case(&query))
-                {
-                    add(
-                        &symbol.name,
-                        &symbol.name,
-                        symbol
-                            .path
-                            .file_name()
-                            .and_then(|s| s.to_str())
-                            .unwrap_or(""),
-                    );
-                }
+            let symbols = &self.code.project.entries;
+            let start = symbols.partition_point(|sym| sym.name.to_lowercase() < query);
+            for symbol in symbols[start..]
+                .iter()
+                .take(80)
+                .take_while(|sym| sym.name.to_lowercase().starts_with(&query))
+            {
+                add(
+                    &symbol.name,
+                    &symbol.name,
+                    symbol
+                        .path
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or(""),
+                );
             }
         }
         for (name, body) in snippets(lang) {
-            if !body.starts_with('<') || !s[..r.start].ends_with('<') {
+            if !scoped && (!body.starts_with('<') || !s[..r.start].ends_with('<')) {
                 add(name, body, "{ … }");
             }
         }
@@ -419,8 +439,12 @@ impl RustdownApp {
             r,
             items,
             index: None,
+            follow: true,
         });
-        self.ask_service(ctx, Tool::Complete, at);
+        self.code.sync_completion = !manual && self.code.service.is_some();
+        if manual {
+            self.ask_service(ctx, Tool::Complete, at);
+        }
     }
     pub(super) fn accept(&mut self, ctx: &egui::Context, index: usize) {
         let Some(p) = self.code.completion.take() else {
@@ -480,10 +504,12 @@ impl RustdownApp {
         {
             let n = p.items.len();
             if key(M::NONE, Key::ArrowDown) {
+                p.follow = true;
                 p.index = Some(p.index.map_or(1 % n, |v| (v + 1) % n));
                 return true;
             }
             if key(M::NONE, Key::ArrowUp) {
+                p.follow = true;
                 p.index = Some(p.index.map_or(n - 1, |v| (v + n - 1) % n));
                 return true;
             }
@@ -530,6 +556,9 @@ impl RustdownApp {
                 if let Some(r) = c.fields.get(c.field).cloned()
                     && tab.doc.text.get(r.clone()).is_some()
                 {
+                    if r.is_empty() && c.field + 1 == c.fields.len() {
+                        c.fields.clear();
+                    }
                     self.select_span(ctx, r, false);
                 } else {
                     self.tab_mut().code.fields.clear();
@@ -618,24 +647,28 @@ impl RustdownApp {
             self.tab_mut().code.fields.clear();
         }
         if changed {
-            if !self.code.settings.disable_auto&&ctx.input(|i|i.events.iter().any(|e|matches!(e,Event::Text(t) if t.ends_with(scan::ident)||t.ends_with(['.','>',':'])))){self.suggest(ctx,false);}else{self.code.completion=None;}
+            if !self.code.settings.disable_auto && self.tab().code.fields.is_empty() && ctx.input(|i| i.key_pressed(Key::Backspace)||i.events.iter().any(|e|matches!(e,Event::Text(t) if t.ends_with(scan::ident)||t.ends_with(['.','>',':'])))){
+                self.suggest(ctx,false);
+            }else{self.code.completion=None;}
         }
         let Some(anchor) = anchor.filter(|_| response.has_focus() && !self.dialog_open()) else {
             return;
         };
-        let Some(p) = &self.code.completion else {
+        let Some(p) = &mut self.code.completion else {
             self.show_signature(ctx, anchor);
             return;
         };
-        if !Arc::ptr_eq(&p.source, &self.tab().doc.text) {
+        if !Arc::ptr_eq(&p.source, &self.tabs[self.active].doc.text) {
             self.code.completion = None;
             return;
         }
         if p.items.is_empty() {
+            self.show_signature(ctx, anchor);
             return;
         }
         let screen = ctx.content_rect();
-        let start = p.index.unwrap_or_default().saturating_sub(5);
+        let focus = p.index.unwrap_or_default();
+        let follow = std::mem::take(&mut p.follow);
         let pos = egui::pos2(
             anchor.x.min(screen.right() - 340.).max(0.),
             if anchor.y + 205. > screen.bottom() {
@@ -651,16 +684,35 @@ impl RustdownApp {
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.set_width(320.);
-                    for (i, item) in p.items.iter().enumerate().skip(start).take(7) {
-                        let button =
-                            egui::Button::new(egui::RichText::new(&item.label).monospace())
-                                .selected(p.index.unwrap_or(0) == i)
-                                .shortcut_text(item.detail.chars().take(24).collect::<String>())
-                                .truncate();
-                        if ui.add_sized([320., 23.], button).clicked() {
-                            pick = Some(i);
-                        }
+                    if let Some(item) = p.items.get(p.index.unwrap_or_default())
+                        && item.detail.contains("PHP 8.4")
+                    {
+                        ui.label(egui::RichText::new(&item.detail).small());
+                        ui.separator();
                     }
+                    let stride = 23. + ui.spacing().item_spacing.y;
+                    let mut scroll = egui::ScrollArea::vertical()
+                        .id_salt("code_completion_rows")
+                        .max_height(stride * 7.);
+                    if follow {
+                        let start = focus.saturating_sub(5).min(p.items.len().saturating_sub(7));
+                        scroll = scroll.vertical_scroll_offset(
+                            f32::from(u16::try_from(start).unwrap_or_default()) * stride,
+                        );
+                    }
+                    scroll.show_rows(ui, 23., p.items.len(), |ui, rows| {
+                        for i in rows {
+                            let item = &p.items[i];
+                            let button =
+                                egui::Button::new(egui::RichText::new(&item.label).monospace())
+                                    .selected(focus == i)
+                                    .shortcut_text(item.detail.chars().take(24).collect::<String>())
+                                    .truncate();
+                            if ui.add_sized([ui.available_width(), 23.], button).clicked() {
+                                pick = Some(i);
+                            }
+                        }
+                    });
                 });
             });
         if let Some(i) = pick {
@@ -668,51 +720,61 @@ impl RustdownApp {
         }
     }
     fn show_signature(&self, ctx: &egui::Context, anchor: egui::Pos2) {
-        if self.tab().doc.text.len() > 1024 * 1024 || self.tab().multi.active() {
+        if self.tab().multi.active() {
             return;
         }
-        let Some(r) = self.tab().code.report.as_deref() else {
-            return;
-        };
         let at = self.caret(ctx);
         let s = &self.tab().doc.text;
-        if let Some((before, args)) = s[..at].rsplit_once('(')
-            && !args.contains([')', '\n'])
+        let php = if self.language() == "PHP"
+            && super::php::context("PHP", s, at, self.tab().code.report.as_deref()) == "PHP"
         {
-            let fn_name = &before[word(before, before.len())];
-            if let Some(sym) = r.symbols.iter().find(|sym| sym.name == fn_name) {
-                egui::Area::new("signature".into())
-                    .fixed_pos(anchor)
-                    .order(egui::Order::Foreground)
-                    .show(ctx, |ui| {
-                        egui::Frame::popup(ui.style()).show(ui, |ui| {
-                            let index = args.matches(',').count();
-                            if let Some((name, parts)) = sym.detail.split_once('(')
-                                && let Some((params, _)) = parts.split_once(')')
-                            {
-                                ui.horizontal(|ui| {
-                                    ui.monospace(format!("{name}("));
-                                    for (i, arg) in params.split(',').enumerate() {
-                                        if i > 0 {
-                                            ui.monospace(",");
-                                        }
-                                        if i == index {
-                                            ui.colored_label(
-                                                ui.visuals().hyperlink_color,
-                                                egui::RichText::new(arg.trim()).strong(),
-                                            );
-                                        } else {
-                                            ui.monospace(arg.trim());
-                                        }
-                                    }
-                                    ui.monospace(")");
-                                });
-                            } else {
-                                ui.monospace(&sym.detail);
-                            }
-                        });
-                    });
+            super::php::call(s, at)
+        } else {
+            None
+        };
+        let local = || {
+            let r = self.tab().code.report.as_deref()?;
+            let (before, args) =
+                s[s.ceil_char_boundary(at.saturating_sub(4096))..at].rsplit_once('(')?;
+            if args.contains([')', '\n']) {
+                return None;
             }
+            let name = &before[word(before, before.len())];
+            let i = r.names.get(&scan::name_key(r.lang, name))?.1?;
+            Some((r.symbols.get(i)?.detail.clone(), args.matches(',').count()))
+        };
+        if let Some((detail, index)) = php.or_else(local) {
+            egui::Area::new("signature".into())
+                .fixed_pos(anchor)
+                .order(egui::Order::Foreground)
+                .show(ctx, |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        if let Some((name, parts)) = detail.split_once('(')
+                            && let Some((params, _)) = parts.rsplit_once(')')
+                        {
+                            ui.set_max_width(425.);
+                            ui.horizontal_wrapped(|ui| {
+                                ui.monospace(format!("{name}("));
+                                for (i, arg) in params.split(',').enumerate() {
+                                    if i > 0 {
+                                        ui.monospace(",");
+                                    }
+                                    if i == index {
+                                        ui.colored_label(
+                                            ui.visuals().hyperlink_color,
+                                            egui::RichText::new(arg.trim()).strong(),
+                                        );
+                                    } else {
+                                        ui.monospace(arg.trim());
+                                    }
+                                }
+                                ui.monospace(")");
+                            });
+                        } else {
+                            ui.monospace(&detail);
+                        }
+                    });
+                });
         }
     }
 }

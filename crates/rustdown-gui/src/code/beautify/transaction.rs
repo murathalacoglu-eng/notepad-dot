@@ -50,7 +50,7 @@ pub(super) fn transform(
     selection: &Selections,
     eol: EndOfLine,
     all: bool,
-    format: impl Fn(&str) -> Result<String, String>,
+    mut format: impl FnMut(&str) -> Result<String, String>,
 ) -> Result<Output, String> {
     let newline = eol.as_str();
     let entire = all || selection.iter().all(|(r, _)| r.is_empty());
@@ -126,12 +126,12 @@ impl RustdownApp {
     pub(super) fn apply_format(&mut self, ctx: &egui::Context, out: Output) {
         let tab = self.tab_mut();
         let before = Snapshot::multiple(&tab.doc.text, cursor(ctx, tab), &tab.multi);
+        tab.local.after_input(&tab.doc.text, &out.text, None);
         tab.doc.text = Arc::new(out.text);
         tab.multi
             .set_directed(ctx, tab.editor_id(), &tab.doc.text, out.selection);
         let after = Snapshot::multiple(&tab.doc.text, cursor(ctx, tab), &tab.multi);
         tab.history.record(before, after, None);
-        tab.local.folds.clear();
         tab.code.fields.clear();
         tab.doc.clear_editor_caches();
         tab.bump_edit_seq();

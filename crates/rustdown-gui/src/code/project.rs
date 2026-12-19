@@ -20,6 +20,11 @@ pub(super) struct Index {
     open_matches: std::collections::HashMap<u64, (u64, Vec<(usize, String)>)>,
     cancel: Arc<AtomicBool>,
 }
+impl Index {
+    pub(super) const fn active(&self) -> bool {
+        self.pending.is_some() || self.references.is_some()
+    }
+}
 impl Drop for Index {
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
@@ -131,6 +136,9 @@ fn scan(
             cache.insert((*path).clone(), (time, len, out[start..].to_vec()));
         }
     }
+    if needle.is_none() {
+        out.sort_by_cached_key(|row| row.name.to_lowercase());
+    }
     (out, cache)
 }
 fn contains_word(line: &str, needle: &str) -> bool {
@@ -176,6 +184,15 @@ impl RustdownApp {
         self.index_project(ctx, true);
     }
     pub(super) fn index_project(&mut self, ctx: &egui::Context, force: bool) {
+        if self.code.project.root.as_deref().is_some_and(|root| {
+            self.explorer
+                .tree
+                .as_ref()
+                .map(crate::explorer_tree::ExplorerTree::root)
+                != Some(root)
+        }) {
+            self.code.project = Index::default();
+        }
         let refs = self.code.window == Some(Tool::References);
         if !refs && self.code.project.references.is_some() {
             self.code.project = Index::default();
@@ -200,11 +217,11 @@ impl RustdownApp {
         else {
             return;
         };
-        if !force && !self.tab().code_path().is_some_and(|p| p.starts_with(root)) {
+        if !force {
             return;
         }
         let same = self.code.project.root.as_deref() == Some(root);
-        if same && (!force || self.code.project.pending.is_some()) {
+        if same && self.code.project.pending.is_some() {
             return;
         }
         if !same && !refs {

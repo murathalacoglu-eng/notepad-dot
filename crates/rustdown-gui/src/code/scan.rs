@@ -1,7 +1,7 @@
 use super::{Span, language};
 use regex::Regex;
 use std::{
-    collections::BTreeSet,
+    collections::BTreeMap,
     sync::{Arc, LazyLock},
     time::{Duration, Instant},
 };
@@ -24,7 +24,7 @@ pub(crate) enum Kind {
     Remove,
     Bracket(u8),
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Token {
     pub r: Span,
     pub kind: Kind,
@@ -35,8 +35,6 @@ pub(crate) struct Symbol {
     pub detail: String,
     pub r: Span,
     pub line: usize,
-    pub class: bool,
-    pub scope: Option<Span>,
 }
 #[derive(Clone, Debug)]
 pub(crate) struct Problem {
@@ -64,7 +62,7 @@ pub(crate) struct Report {
     pub blocks: Vec<(usize, Span)>,
     pub colors: Vec<(Span, egui::Color32)>,
     pub symbols: Vec<Symbol>,
-    pub names: BTreeSet<String>,
+    pub names: BTreeMap<String, (String, Option<usize>)>,
     pub errors: Vec<Problem>,
     pub changes: Vec<Hunk>,
     pub reduced: bool,
@@ -82,7 +80,7 @@ fn position(s: &str, n: usize) -> Point {
         s[..n].rsplit('\n').next().map_or(0, str::len),
     )
 }
-fn edit(old: &str, new: &str) -> InputEdit {
+pub(super) fn edit(old: &str, new: &str) -> InputEdit {
     let a = old.floor_char_boundary(
         old.bytes()
             .zip(new.bytes())
@@ -147,6 +145,13 @@ pub(super) fn problem(
         severity,
     }
 }
+pub(super) fn name_key(lang: &str, name: &str) -> String {
+    if lang == "PHP" && name.starts_with('$') {
+        name.to_owned()
+    } else {
+        name.to_lowercase()
+    }
+}
 impl Report {
     fn diagnostics(&mut self, tree: &Tree, offset: usize) {
         let mut cursor = tree.walk();
@@ -184,30 +189,6 @@ impl Report {
                 }
             }
         }
-    }
-    fn scope_at(&self, start: usize, end: usize) -> Option<Span> {
-        let mut node = self
-            .tree
-            .as_ref()?
-            .root_node()
-            .named_descendant_for_byte_range(start, end)?;
-        while let Some(parent) = node.parent() {
-            if matches!(
-                parent.kind(),
-                "class_declaration"
-                    | "class_definition"
-                    | "function_definition"
-                    | "function_declaration"
-                    | "method_definition"
-                    | "method_declaration"
-                    | "interface_declaration"
-                    | "element"
-            ) {
-                return Some(parent.byte_range());
-            }
-            node = parent;
-        }
-        None
     }
     pub fn at(&self, i: usize) -> Option<&Token> {
         self.tokens
@@ -315,6 +296,10 @@ impl Report {
         }
         s.tree = tree;
         s.scan(&source);
+        for (i, sym) in s.symbols.iter().enumerate() {
+            s.names
+                .insert(name_key(lang, &sym.name), (sym.name.clone(), Some(i)));
+        }
         if !s.reduced {
             s.blocks = s.fold_blocks();
         }
@@ -623,20 +608,16 @@ impl Report {
                     let start = self.lines[line - 1];
                     let end = text[start..].find('\n').map_or(text.len(), |i| start + i);
                     self.symbols.push(Symbol {
-                        scope: if class || kind == Kind::Function || kind == Kind::Tag {
-                            self.scope_at(a, b)
-                        } else {
-                            None
-                        },
                         name: word.into(),
                         line,
                         detail: text[start..end].trim().chars().take(120).collect(),
                         r: a..b,
-                        class,
                     });
                 }
                 if !markup && kind != Kind::Key && word.len() < 80 && self.names.len() < 4096 {
-                    self.names.insert(word.into());
+                    self.names
+                        .entry(name_key(lang, word))
+                        .or_insert_with(|| (word.into(), None));
                 }
             }
             if kind != Kind::Word {

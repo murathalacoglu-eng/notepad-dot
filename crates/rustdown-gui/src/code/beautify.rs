@@ -7,7 +7,9 @@ mod options;
 mod structural;
 #[cfg(test)]
 mod tests;
+mod tool;
 mod transaction;
+mod worker;
 
 use super::{RustdownApp, Span, Tool, scan};
 use crate::line_ending::{self, EndOfLine};
@@ -23,6 +25,13 @@ use std::{
     time::{Duration, Instant},
 };
 use transaction::{Output, Selections};
+
+#[cfg(test)]
+fn measure(stage: &str, lang: &str, start: Instant) {
+    if std::env::var_os("NOTEPAD_BENCH_STAGES").is_some() {
+        eprintln!("STAGE {lang} {stage} {:?}", start.elapsed());
+    }
+}
 
 fn invalid() -> String {
     tr!("Syntax error", "Sözdizimi hatası").to_owned()
@@ -103,6 +112,8 @@ fn pasted_language(s: &str) -> Option<&'static str> {
 }
 
 struct Work {
+    external: Option<PathBuf>,
+    id: u64,
     lang: &'static str,
     path: Option<PathBuf>,
     parser: &'static str,
@@ -115,8 +126,7 @@ struct Work {
     cancel: Arc<AtomicBool>,
 }
 impl Work {
-    fn run(mut self, save: bool) -> Result<Output, String> {
-        self.style.resolve(self.path.as_deref(), self.custom);
+    fn run(&self, save: bool, engines: &mut worker::Session) -> Result<Output, String> {
         if self.lang == "JSON" {
             serde_json::from_str::<serde::de::IgnoredAny>(&self.source)
                 .map_err(|e| e.to_string())?;
@@ -127,38 +137,37 @@ impl Work {
         {
             structural::check_boundaries(self.lang, &self.source, &self.selection)?;
         }
-        if self
-            .path
-            .as_ref()
-            .is_some_and(|p| std::fs::metadata(p).is_ok_and(|m| m.permissions().readonly()))
-        {
-            return Err(tr!("Read only", "Salt okunur").into());
-        }
-        let js = if matches!(self.parser, "native" | "indent") {
-            None
-        } else {
-            Some(engine::Engine::new(self.parser, self.cancel.clone())?)
-        };
+        let mut verified = false;
         let format = |s: &str| -> Result<String, String> {
             if self.cancel.load(Ordering::Relaxed) {
                 return Err(tr!("Cancelled", "İptal edildi").into());
             }
-            let value = if let Some(js) = &js {
+            let value = if let Some(exe) = &self.external {
+                tool::run(exe, self.lang, self.style, s, &self.cancel)?
+            } else if let Some(flat) = structural::flat(self.lang, s, self.style) {
+                // Native statement formatting has already parsed and compared both trees.
+                verified = self.lang != "CSS" && s.len() == self.source.len();
+                flat
+            } else if self.lang == "SQL"
+                && let Some(output) = structural::sql(s, self.style, self.dialect)
+            {
+                output
+            } else if !matches!(self.parser, "native" | "indent") {
+                let js =
+                    engine::Engine::cached(&mut engines.code, self.parser, self.cancel.clone())?;
                 let partial = self.lang == "PHP" && !s.contains("<?") && self.source.contains("<?");
                 let input = if partial {
                     format!("<?php\n{s}")
-                } else if self.lang == "PHP" && s.contains('<') {
-                    structural::mixed(s, self.style, &self.cancel)?
+                } else if self.lang == "PHP" && s.contains("?>") {
+                    structural::mixed(s, self.style, &self.cancel, &mut engines.html)?
                 } else {
                     s.into()
                 };
-                let formatted = js.format(
-                    &input,
-                    self.style.width,
-                    self.style.tabs,
-                    self.style.columns,
-                    self.dialect,
-                )?;
+                #[cfg(test)]
+                let formatting = Instant::now();
+                let formatted = js.styled(&input, self.style, self.dialect)?;
+                #[cfg(test)]
+                measure("parse-format", self.lang, formatting);
                 if partial {
                     formatted
                         .strip_prefix("<?php")
@@ -179,6 +188,11 @@ impl Work {
             Ok(value)
         };
         let out = transaction::transform(&self.source, &self.selection, self.eol, save, format)?;
+        if verified && (save || self.selection.iter().all(|(r, _)| r.is_empty())) {
+            return Ok(out);
+        }
+        #[cfg(test)]
+        let validation = Instant::now();
         if self.parser == "native"
             || matches!(
                 self.lang,
@@ -189,16 +203,30 @@ impl Work {
             {
                 structural::tree(self.lang, &self.source)?;
             }
-            if self.parser != "native" || !save && self.selection.iter().any(|(r, _)| !r.is_empty())
+            if self.external.is_some()
+                || self.parser != "native"
+                || !save && self.selection.iter().any(|(r, _)| !r.is_empty())
             {
                 structural::tree(self.lang, &out.text)?;
             }
         }
+        #[cfg(test)]
+        measure("validate", self.lang, validation);
         Ok(out)
     }
 }
 
+#[derive(PartialEq, Eq)]
+struct RequestSettings {
+    style: Style,
+    custom: Option<crate::editing::Indent>,
+    eol: EndOfLine,
+    dialect: usize,
+    external: Option<PathBuf>,
+    path: Option<PathBuf>,
+}
 struct Job {
+    settings: RequestSettings,
     original_lang: &'static str,
     id: u64,
     seq: u64,
@@ -217,6 +245,8 @@ impl Drop for Job {
 }
 #[derive(Default)]
 pub(super) struct State {
+    external: std::collections::BTreeMap<String, PathBuf>,
+    worker: Option<worker::Worker>,
     expansion: Option<abbreviation::Expansion>,
     job: Option<Job>,
     toast: Option<(Instant, String)>,
@@ -253,6 +283,17 @@ impl RustdownApp {
         true
     }
 
+    fn request_settings(&self, lang: &str) -> RequestSettings {
+        let tab = self.tab();
+        RequestSettings {
+            style: self.code.settings.formatting.for_lang(lang),
+            custom: tab.local.custom,
+            eol: tab.doc.line_ending,
+            dialect: tab.code.dialect,
+            external: self.code.formatter.external.get(lang).cloned(),
+            path: tab.doc.path.clone().filter(|_| tab.remote.is_none()),
+        }
+    }
     pub(crate) fn smart_format(&mut self, ctx: &egui::Context, save: bool) {
         let original_lang = self.language();
         let lang = if self.tab().code_path().is_none()
@@ -314,15 +355,38 @@ impl RustdownApp {
             }
             return;
         }
-        if self.tab().doc.text.len() > 4 * 1024 * 1024 || selection.len() > 256 {
+        let large = self.tab().doc.text.len() > 4 * 1024 * 1024;
+        let safe_range = !save
+            && super::language::grammar(lang).is_some()
+            && selection.iter().any(|(r, _)| !r.is_empty())
+            && selection.iter().map(|(r, _)| r.len()).sum::<usize>() <= 256 * 1024;
+        if large && !safe_range || selection.len() > 256 {
             self.format_message(
                 ctx,
-                tr!(
-                    "Formatting limit reached",
-                    "Biçimlendirme sınırına ulaşıldı"
-                )
+                if large && super::language::grammar(lang).is_some() {
+                    tr!(
+                        "Select a complete code block up to 256 KiB.",
+                        "En fazla 256 KiB boyutunda tam bir kod bloğu seçin."
+                    )
+                } else {
+                    tr!(
+                        "Formatting limit reached",
+                        "Biçimlendirme sınırına ulaşıldı"
+                    )
+                }
                 .into(),
             );
+            return;
+        }
+        let settings = self.request_settings(lang);
+        if let Some(job) = &self.code.formatter.job
+            && settings == job.settings
+            && job.id == self.tabs[self.active].id
+            && job.seq == self.tabs[self.active].doc.edit_seq
+            && job.lang == lang
+            && job.selection == selection
+            && job.save == save
+        {
             return;
         }
         self.code.completion = None;
@@ -332,20 +396,25 @@ impl RustdownApp {
         let tab = self.tab();
         let source = tab.doc.text.clone();
         let task = Work {
+            external: settings.external.clone().filter(|_| {
+                tab.remote.is_none() && (save || selection.iter().all(|(r, _)| r.is_empty()))
+            }),
+            id: tab.id,
             lang,
             parser: engine,
             source: source.clone(),
             selection: selection.clone(),
-            path: tab.doc.path.clone().filter(|_| tab.remote.is_none()),
-            custom: tab.local.custom,
-            style: self.code.settings.formatting.for_lang(lang),
-            eol: tab.doc.line_ending,
+            path: settings.path.clone(),
+            custom: settings.custom,
+            style: settings.style,
+            eol: settings.eol,
             cancel: cancel.clone(),
             dialect: ["sql", "mysql", "postgresql", "sqlite", "transactsql"][tab.code.dialect],
         };
         let (tx, rx) = mpsc::channel();
         let wake = ctx.clone();
         let job = Job {
+            settings,
             original_lang,
             id: tab.id,
             seq: tab.doc.edit_seq,
@@ -357,15 +426,19 @@ impl RustdownApp {
             save,
             selection,
         };
-        let handle = std::thread::Builder::new()
-            .name("format".into())
-            .stack_size(12 * 1024 * 1024)
-            .spawn(move || {
-                let _ = tx.send(task.run(save));
-                wake.request_repaint();
-            });
-        if let Err(e) = handle {
-            self.format_message(ctx, e.to_string());
+        let result = (|| {
+            let worker = &mut self.code.formatter.worker;
+            if worker.is_none() {
+                *worker = Some(worker::Worker::start()?);
+            }
+            worker
+                .as_ref()
+                .ok_or_else(invalid)?
+                .schedule(task, save, tx, wake)
+        })();
+        if let Err(e) = result {
+            self.code.formatter.worker = None;
+            self.format_message(ctx, e);
             return;
         }
         self.code.formatter.job = Some(job);
@@ -386,6 +459,7 @@ impl RustdownApp {
                 || job.seq != self.tab().doc.edit_seq
                 || !Arc::ptr_eq(&job.source, &self.tab().doc.text)
                 || self.language() != job.original_lang
+                || self.request_settings(job.lang) != job.settings
                 || ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
             {
                 self.format_message(ctx, tr!("Cancelled", "İptal edildi").into());
@@ -408,7 +482,11 @@ impl RustdownApp {
                             self.choose_language(Some(job.lang));
                         }
                         if changed {
+                            #[cfg(test)]
+                            let applying = Instant::now();
                             self.apply_format(ctx, out);
+                            #[cfg(test)]
+                            measure("apply", job.lang, applying);
                         }
                         let label = if changed {
                             tr!("Format code", "Kodu biçimlendir")

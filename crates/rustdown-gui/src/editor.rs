@@ -1,4 +1,6 @@
 use std::sync::Arc;
+mod chunks;
+pub(crate) use chunks::Chunks;
 
 use eframe::egui;
 
@@ -34,6 +36,7 @@ pub fn editor_galley(
     analysis: &mut Option<(u64, live_format::Analysis)>,
     folds: &[std::ops::Range<usize>],
     report: Option<&crate::code::scan::Report>,
+    chunks: Option<&mut Chunks>,
 ) -> Arc<egui::Galley> {
     // Word wrap off: one row per line; the editor grows sideways and the
     // scroll area scrolls horizontally.
@@ -129,14 +132,21 @@ pub fn editor_galley(
         tail.byte_range = at..text.len();
         sections.push(tail);
     }
-    if fresh && let Some(report) = report {
-        let shifted;
-        let tokens = if report.source.as_str() == text {
-            &report.tokens
+    let chunks = chunks.filter(|_| {
+        text.len() >= 16384 && matches!(params.view, EditorView::Raw) && folds.is_empty()
+    });
+    let shifted;
+    let tokens = if let Some(report) = report {
+        if report.source.as_str() == text {
+            report.tokens.as_slice()
         } else {
             shifted = report.shifted(text);
             &shifted
-        };
+        }
+    } else {
+        &[]
+    };
+    if fresh && chunks.is_none() && !tokens.is_empty() {
         crate::code::colorize(&mut sections, tokens, ui.visuals().dark_mode);
     }
     let job = egui::text::LayoutJob {
@@ -148,7 +158,11 @@ pub fn editor_galley(
         },
         ..Default::default()
     };
-    let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+    let galley = if let Some(c) = chunks {
+        c.layout(ui, job, tokens)
+    } else {
+        ui.fonts_mut(|fonts| fonts.layout_job(job))
+    };
     let row_byte_offsets = if params.nav_visible {
         build_row_byte_offsets(&galley, text)
     } else {
