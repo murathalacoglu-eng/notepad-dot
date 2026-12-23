@@ -1,5 +1,29 @@
 use std::borrow::Cow;
 
+use eframe::egui;
+
+/// Set the selection before the field handles input, including text arriving
+/// in the same frame as Ctrl+F. egui cursor positions count characters.
+pub(crate) fn focus_query(ctx: &egui::Context, id: egui::Id, query: &str) {
+    use egui::text::{CCursor, CCursorRange};
+    let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
+    state.cursor.set_char_range(Some(CCursorRange::two(
+        CCursor::new(0),
+        CCursor::new(query.chars().count()),
+    )));
+    state.store(ctx, id);
+    ctx.memory_mut(|m| m.request_focus(id));
+}
+
+/// Keep the controls at the editor's right edge. Wrap in narrow split views.
+pub(crate) fn right_row(ui: &mut egui::Ui, controls: impl FnOnce(&mut egui::Ui)) {
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
+        egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true),
+        controls,
+    );
+}
+
 #[derive(Default)]
 pub struct SearchState {
     pub visible: bool,

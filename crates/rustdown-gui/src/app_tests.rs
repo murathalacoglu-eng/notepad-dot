@@ -1937,6 +1937,71 @@ fn tab_cycling_wraps_and_commands_dispatch() {
 }
 
 #[test]
+fn ctrl_f_selects_the_query_at_top_right_and_keeps_navigation_editable() {
+    use egui::{Event, Key, Modifiers, RawInput};
+    let ctx = crate::test_harness::Harness::new().ctx;
+    let mut app = RustdownApp {
+        mode: Mode::Raw,
+        ..Default::default()
+    };
+    let doc = "İğne📝 ve yeni ve yeni";
+    app.tab_mut().doc.text = Arc::new(doc.to_owned());
+    let frame = |app: &mut RustdownApp, mut input: RawInput| {
+        input.screen_rect = Some(crate::test_harness::SCREEN);
+        ctx.run(input, |ctx| {
+            app.handle_keyboard_shortcuts(ctx);
+            if app.search.visible {
+                app.show_search_bar(ctx);
+            }
+            egui::CentralPanel::default().show(ctx, |ui| app.show_editor(ui));
+        })
+    };
+    let typed = |s: &str| RawInput {
+        events: vec![Event::Text(s.into())],
+        ..Default::default()
+    };
+    let id = egui::Id::new(crate::edit_ops::FIND_QUERY_ID);
+    let selected = || {
+        egui::TextEdit::load_state(&ctx, id)
+            .and_then(|state| state.cursor.char_range())
+            .map(|range| range.as_sorted_char_range())
+    };
+    let find = || key_event(Key::F, Modifiers::COMMAND);
+    frame(&mut app, RawInput::default());
+    app.select_in_editor(&ctx, 0..5);
+    frame(&mut app, find());
+    assert!(ctx.memory(|m| m.has_focus(id)));
+    assert_eq!(app.search.query, "İğne📝");
+    assert_eq!(selected(), Some(0..5));
+    let output = frame(&mut app, typed("yeni"));
+    assert_eq!(app.search.query, "yeni");
+    let screen = crate::test_harness::SCREEN;
+    assert!(
+        crate::test_harness::find_text(&output, "yeni")
+            .is_some_and(|r| r.left() > screen.center().x && r.bottom() < 60.0)
+    );
+    frame(&mut app, key_event(Key::Enter, Modifiers::NONE));
+    assert_eq!(app.editor_selection(&ctx), 9..13);
+    frame(&mut app, typed("si"));
+    assert_eq!(app.search.query, "yenisi");
+    frame(&mut app, find());
+    assert_eq!(selected(), Some(0..6));
+    frame(&mut app, typed("ara"));
+    assert_eq!(app.search.query, "ara");
+    frame(&mut app, key_event(Key::Escape, Modifiers::NONE));
+    assert!(!app.search.visible);
+    app.select_in_editor(&ctx, 0..0);
+    frame(&mut app, find());
+    assert_eq!(selected(), Some(0..3));
+    frame(&mut app, typed("ş"));
+    assert_eq!(app.search.query, "ş");
+    frame(&mut app, key_event(Key::H, Modifiers::COMMAND));
+    assert!(app.search.replace_mode);
+    assert_eq!(selected(), Some(0..1));
+    assert_eq!(app.tab().doc.text.as_str(), doc);
+}
+
+#[test]
 fn keyboard_shortcuts_drive_tabs_and_are_consumed() {
     let ctx = warm_ctx();
     let mut app = app_with_tabs((0..3).map(|_| Tab::default()).collect());

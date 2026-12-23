@@ -31,6 +31,7 @@ const PANEL_MAX_WIDTH: f32 = 600.0;
 /// Folder tree commands.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ExplorerCommand {
+    Link(crate::remote::links::Command),
     Handled,
     Manage(crate::remote::desktop::Request),
     Expand(PathBuf),
@@ -438,6 +439,7 @@ impl RustdownApp {
     pub(crate) fn execute_explorer(&mut self, cmd: ExplorerCommand, ctx: &egui::Context) {
         match cmd {
             ExplorerCommand::Handled => (),
+            ExplorerCommand::Link(cmd) => self.link_command(cmd),
             ExplorerCommand::Manage(req) => self.manage(ctx, req),
             ExplorerCommand::Expand(dir) => {
                 if let Some(tree) = self.explorer.tree.as_mut() {

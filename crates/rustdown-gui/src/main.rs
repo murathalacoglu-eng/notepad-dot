@@ -727,9 +727,6 @@ impl eframe::App for RustdownApp {
             self.show_status_bar(ctx);
         }
         self.remote_status(ctx);
-        if self.search.visible && self.tab().text_editor() {
-            self.show_search_bar(ctx);
-        }
         if self.focus_mode {
             self.desktop_frame(ctx);
         } else {
@@ -738,6 +735,9 @@ impl eframe::App for RustdownApp {
         #[cfg(windows)]
         self.show_terminal(ctx);
         self.code_panels(ctx);
+        if self.search.visible && self.tab().text_editor() {
+            self.show_search_bar(ctx);
+        }
         self.show_content_panels(ctx);
 
         #[cfg(windows)]

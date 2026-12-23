@@ -210,6 +210,18 @@ pub(crate) fn name_filter(
     .inner
 }
 
+fn follow_folder(response: &egui::Response, folder: &Path, out: &mut Vec<ExplorerCommand>) {
+    if response.clicked()
+        && response
+            .ctx
+            .input(|i| !i.modifiers.ctrl && !i.modifiers.shift)
+    {
+        out.push(ExplorerCommand::Link(
+            crate::remote::links::Command::Follow(folder.to_owned()),
+        ));
+    }
+}
+
 pub(crate) fn name_results(
     ui: &mut egui::Ui,
     root: &Path,
@@ -253,6 +265,7 @@ pub(crate) fn name_results(
                     response.dnd_set_drag_payload(row.path.clone());
                 }
                 if matches!(row.kind, RowKind::Folder { .. }) {
+                    follow_folder(&response, &row.path, out);
                     download_target(ui, rect, &row.path, out);
                     menu::context_menu(&response, |ui| {
                         folder_menu(ui, &row.path, Some(false), false, true, out);
@@ -345,6 +358,7 @@ fn header(
                 let response = ui.add(name).on_hover_text(display_path(root));
                 download_target(ui, response.rect, root, out);
                 folder_widget(&response, RefreshTarget::Local(root.to_path_buf()));
+                follow_folder(&response, root, out);
                 menu::context_menu(&response, |ui| {
                     folder_menu(ui, root, None, true, show_all, out);
                 });
@@ -366,6 +380,7 @@ fn header(
                 .on_hover_text(path);
             download_target(ui, response.rect, root, out);
             folder_widget(&response, RefreshTarget::Local(root.to_path_buf()));
+            follow_folder(&response, root, out);
             menu::context_menu(&response, |ui| {
                 folder_menu(ui, root, None, true, show_all, out);
             });
@@ -519,6 +534,7 @@ fn tree_row(
             }
             if response.clicked() && !multi {
                 out.push(ExplorerCommand::ToggleExpanded(row.path.clone()));
+                follow_folder(&response, &row.path, out);
             }
             menu::context_menu(&response, |ui| {
                 folder_menu(ui, &row.path, Some(*expanded), false, show_all, out);

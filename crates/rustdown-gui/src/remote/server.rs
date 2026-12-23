@@ -38,6 +38,7 @@ impl Sockets {
 }
 #[derive(Default)]
 pub(super) struct Progress {
+    pub(super) offer: Option<super::links::Offer>,
     pub(super) files: super::activity::Files,
     pub(super) source: Option<Box<Account>>,
     pub bytes: AtomicU64,

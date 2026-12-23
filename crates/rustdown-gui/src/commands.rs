@@ -443,7 +443,10 @@ impl RustdownApp {
             AppCommand::Paste => self.paste_into_editor(ctx),
             AppCommand::Find | AppCommand::Replace => {
                 let r = self.editor_selection(ctx);
-                if !r.is_empty() && r.len() <= 1024 {
+                if !r.is_empty()
+                    && r.len() <= 1024
+                    && !ctx.memory(|m| m.has_focus(egui::Id::new(crate::edit_ops::FIND_QUERY_ID)))
+                {
                     let selected = self
                         .tab()
                         .doc

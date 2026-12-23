@@ -61,6 +61,7 @@ pub(crate) enum Request {
 #[derive(Clone, Default, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub(crate) struct Places {
+    pub links: Vec<super::links::Link>,
     pub favorites: Vec<PathBuf>,
     pub delay_ms: u16,
     pub remote: std::collections::HashMap<String, Vec<String>>,

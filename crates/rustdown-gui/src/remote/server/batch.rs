@@ -1,6 +1,7 @@
 //! A single confirmed operation owns the worker pool. Reuse the authenticated
 //! connection and let the remaining workers share the same file list.
 use super::{Account, Connection, Hash, Progress, Result, Server, connect, err, safe_name};
+use crate::remote::links;
 use crate::remote::{
     MAX_PARALLEL, destination, join, local_name, parent_dir, sensitive, valid_path,
 };
@@ -14,6 +15,28 @@ use std::{
     },
 };
 
+struct StableReader<'a> {
+    file: fs::File,
+    stamp: Option<fs::Metadata>,
+    path: &'a Path,
+}
+impl std::io::Read for StableReader<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.file.read(buf)?;
+        if n == 0
+            && let Some(old) = &self.stamp
+        {
+            let now = fs::symlink_metadata(self.path)?;
+            if linked(&now) || now.len() != old.len() || now.modified()? != old.modified()? {
+                return Err(std::io::Error::other(tr!(
+                    "File changed during upload",
+                    "Yükleme sırasında dosya değişti"
+                )));
+            }
+        }
+        Ok(n)
+    }
+}
 fn parallelism(account: &Account, count: usize) -> usize {
     usize::from(account.parallel.clamp(1, MAX_PARALLEL)).min(count)
 }
@@ -511,9 +534,16 @@ impl Server {
         local: &Path,
         progress: &Progress,
     ) -> Result<()> {
+        if let Some(offer) = &progress.offer {
+            let meta = fs::symlink_metadata(local).map_err(err)?;
+            offer
+                .folder
+                .store(meta.is_dir() && !linked(&meta), Ordering::Relaxed);
+        }
         self.upload_items(
             account,
             vec![(remote.to_owned(), local.to_owned())],
+            None,
             progress,
         )
     }
@@ -528,12 +558,72 @@ impl Server {
         for path in paths {
             items.push((join(dir, local_name(path)?), path.clone()));
         }
-        self.upload_items(account, items, progress)
+        self.upload_items(account, items, None, progress)
     }
+    fn ensure_directory(&mut self, remote: &str) -> Result<()> {
+        if let Err(reason) = self.mkdir(remote)
+            && !self
+                .list(parent_dir(remote))?
+                .iter()
+                .any(|e| e.dir && join(parent_dir(remote), &e.name) == remote)
+        {
+            return Err(format!("{remote} · {reason}"));
+        }
+        Ok(())
+    }
+
+    pub(in crate::remote) fn upload_linked(
+        &mut self,
+        account: &Account,
+        batch: &links::Delivery,
+        progress: &Progress,
+    ) -> Result<()> {
+        let link = &batch.link;
+        if !link.allowed(account) {
+            return Err(invalid());
+        }
+        let mut items = Vec::new();
+        let mut parents = std::collections::BTreeSet::new();
+        for path in &batch.paths {
+            progress.check()?;
+            if !path.try_exists().map_err(err)? {
+                continue;
+            }
+            links::watch::validate(link, path)?;
+            let remote = link.destination(path).ok_or_else(invalid)?;
+            let mut dir = parent_dir(&remote);
+            while dir != link.target && remote != link.target {
+                if dir == "/" {
+                    return Err(invalid());
+                }
+                parents.insert(dir.to_owned());
+                dir = parent_dir(dir);
+            }
+            items.push((remote, path.clone()));
+        }
+        if items.is_empty() {
+            return Ok(());
+        }
+        // Never recreate a missing remote project or follow a directory link.
+        if !self
+            .list(parent_dir(&link.target))?
+            .iter()
+            .any(|e| e.dir && join(parent_dir(&link.target), &e.name) == link.target)
+        {
+            return Err(format!("{} · {}", link.target, invalid()));
+        }
+        for dir in parents {
+            progress.check()?;
+            self.ensure_directory(&dir)?;
+        }
+        self.upload_items(account, items, Some(link), progress)
+    }
+
     fn upload_items(
         &mut self,
         account: &Account,
         mut pending: Vec<(String, PathBuf)>,
+        link: Option<&links::Link>,
         progress: &Progress,
     ) -> Result<()> {
         let mut files = Vec::new();
@@ -541,26 +631,18 @@ impl Server {
             progress.check()?;
             let meta = fs::symlink_metadata(&local).map_err(err)?;
             if linked(&meta) {
+                if link.is_some() {
+                    continue;
+                }
                 return Err(tr!("Link skipped", "Bağlantı atlandı").into());
             }
             if meta.is_dir() {
                 progress.conflicts.bulk.store(true, Ordering::Relaxed);
-                if let Err(reason) = self.mkdir(&remote) {
-                    // 550 also means permission denied or a name collision with a file.
-                    // Merge only an exact directory entry, never a link.
-                    let parent = parent_dir(&remote);
-                    if !self
-                        .list(parent)?
-                        .iter()
-                        .any(|e| e.dir && join(parent, &e.name) == remote)
-                    {
-                        return Err(format!("{remote} · {reason}"));
-                    }
-                }
+                self.ensure_directory(&remote)?;
                 for entry in fs::read_dir(local).map_err(err)? {
                     let child = entry.map_err(err)?.path();
                     let name = local_name(&child)?;
-                    if !sensitive(name) {
+                    if !sensitive(name) && (link.is_none() || !links::excluded(name)) {
                         pending.push((join(&remote, name), child));
                     }
                 }
@@ -591,17 +673,45 @@ impl Server {
             }
         }
         progress.conflicts.count.store(conflicts, Ordering::Relaxed);
+        if let Some(offer) = progress
+            .offer
+            .as_ref()
+            .filter(|o| o.folder.load(Ordering::Relaxed))
+            && (conflicts == 0 || progress.conflicts.policy.lock().map_err(err)?.is_some())
+        {
+            progress.ask(
+                &offer.link.local.display().to_string(),
+                &offer.link.target,
+                (None, None),
+                (None, None),
+                true,
+            )?;
+        }
         transfer(
             self,
             account,
             progress,
             &files,
             |client, (remote, local)| {
+                // Verify again after waiting in the transfer queue.
+                if let Some(link) = link {
+                    links::watch::validate(link, local)?;
+                }
                 let file = fs::File::open(local).map_err(err)?;
+                let stamp = if link.is_some() {
+                    Some(file.metadata().map_err(err)?)
+                } else {
+                    None
+                };
+                let mut reader = StableReader {
+                    file,
+                    stamp,
+                    path: local,
+                };
                 client
                     .publish_known(
                         remote,
-                        file,
+                        &mut reader,
                         &local.display().to_string(),
                         progress,
                         listings.get(parent_dir(remote)).ok_or_else(invalid)?,

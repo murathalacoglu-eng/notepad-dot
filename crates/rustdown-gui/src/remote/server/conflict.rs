@@ -92,6 +92,7 @@ pub(in crate::remote) struct Prompt {
     pub source: String,
     pub target: String,
     pub advanced: bool,
+    pub folder_setup: bool,
     pub times: (Option<u64>, Option<u64>),
     pub sizes: (Option<u64>, Option<u64>),
     pub reply: mpsc::Sender<(Decision, bool)>,
@@ -119,6 +120,45 @@ impl Progress {
     pub(in crate::remote) fn skip(&self) {
         self.conflicts.skipped.fetch_add(1, Ordering::Relaxed);
     }
+    pub(super) fn ask(
+        &self,
+        source: &str,
+        target: &str,
+        times: (Option<u64>, Option<u64>),
+        sizes: (Option<u64>, Option<u64>),
+        folder_setup: bool,
+    ) -> Result<(Decision, bool)> {
+        let c = &self.conflicts;
+        let Some(ctx) = &c.ui else {
+            return Err(format!(
+                "{} · {target}",
+                tr!("File already exists", "Dosya zaten var")
+            ));
+        };
+        let (reply, rx) = mpsc::channel();
+        *c.pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Prompt {
+            source: source.into(),
+            target: target.into(),
+            advanced: false,
+            folder_setup,
+            times,
+            sizes,
+            reply,
+        });
+        ctx.request_repaint();
+        loop {
+            self.check()?;
+            match rx.recv_timeout(std::time::Duration::from_millis(100)) {
+                Ok(answer) => return Ok(answer),
+                Err(mpsc::RecvTimeoutError::Timeout) => (),
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err(tr!("Cancelled", "İptal edildi").into());
+                }
+            }
+        }
+    }
     pub(in crate::remote) fn decide(
         &self,
         source: &str,
@@ -135,39 +175,11 @@ impl Progress {
         let decision = if let Some(choice) = *policy {
             choice
         } else {
-            let Some(ctx) = &c.ui else {
-                return Err(format!(
-                    "{} · {target}",
-                    tr!("File already exists", "Dosya zaten var")
-                ));
-            };
-            let (reply, rx) = mpsc::channel();
-            *c.pending
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Prompt {
-                source: source.into(),
-                target: target.into(),
-                advanced: false,
-                times,
-                sizes,
-                reply,
-            });
-            ctx.request_repaint();
-            loop {
-                self.check()?;
-                match rx.recv_timeout(std::time::Duration::from_millis(100)) {
-                    Ok((choice, all)) => {
-                        if all {
-                            *policy = Some(choice);
-                        }
-                        break choice;
-                    }
-                    Err(mpsc::RecvTimeoutError::Timeout) => (),
-                    Err(mpsc::RecvTimeoutError::Disconnected) => {
-                        return Err(tr!("Cancelled", "İptal edildi").into());
-                    }
-                }
+            let (choice, all) = self.ask(source, target, times, sizes, false)?;
+            if all {
+                *policy = Some(choice);
             }
+            choice
         };
         self.check()?;
         drop(policy);

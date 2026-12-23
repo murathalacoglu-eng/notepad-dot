@@ -5,6 +5,7 @@ use super::{
 use eframe::egui;
 mod dialog;
 mod files;
+mod folder;
 mod save;
 pub(super) use save::SaveTarget;
 #[cfg(windows)]
@@ -30,37 +31,65 @@ pub(super) fn conflict_sheet(
     };
     let total = progress.total.load(Relaxed);
     let bulk = total > 1 || progress.conflicts.bulk.load(Relaxed);
+    let offer = progress.offer.as_ref().filter(|o| o.folder.load(Relaxed));
     let mut choice = None;
     let mut abort = false;
     let closed = sheet(
         ctx,
         "transfer_conflict",
-        if bulk {
+        if offer.is_some() {
+            tr!("Upload folder", "Klasör yükle")
+        } else if bulk {
             tr!("Files with matching names", "Aynı adlı dosyalar")
         } else {
             tr!("File already exists", "Dosya zaten var")
         },
         Mark::Transfer,
-        530.,
+        if offer.is_some() { 590. } else { 530. },
         |ui| {
+            if let Some(offer) = offer {
+                folder::upload_options(ui, offer, account);
+            }
+            if prompt.folder_setup {
+                actions(ui, |ui| {
+                    let label = if offer.is_some_and(super::links::Offer::enabled) {
+                        tr!("Upload and link", "Yükle ve eşleştir")
+                    } else {
+                        tr!("Upload", "Yükle")
+                    };
+                    if primary(ui, label, true, false) {
+                        choice = Some((Decision::Replace, false));
+                    }
+                    abort = cancel(ui);
+                });
+                return;
+            }
             let count = progress.conflicts.count.load(Relaxed);
             if bulk {
-                ui.strong(format!(
-                    "{} · {} {total}  ·  {} {}",
-                    tr!("This transfer only", "Sadece bu aktarım"),
-                    tr!("Files", "Dosya"),
-                    tr!("Conflicts", "Çakışma"),
-                    count.max(1)
-                ));
-                ui.weak(tr!(
+                ui.horizontal_wrapped(|ui| {
+                    let title = if offer.is_some() {
+                        tr!("This upload", "Bu yüklemede")
+                    } else {
+                        tr!("This transfer only", "Sadece bu aktarım")
+                    };
+                    ui.label(dialog::emphasis(ui, title, 15.));
+                    badge(
+                        ui,
+                        &format!("{}  {total}", tr!("Files", "Dosya")),
+                        Mark::File,
+                    );
+                    badge(
+                        ui,
+                        &format!("{}  {}", tr!("Conflicts", "Çakışma"), count.max(1)),
+                        Mark::Transfer,
+                    );
+                });
+                ui.label(tr!(
                     "New files are copied. Folders merge without deleting other files.",
                     "Yeni dosyalar kopyalanır. Klasörler birleşir, diğer dosyalar korunur."
                 ));
             }
-            card(ui, |ui| {
-                if let Some(a) = account {
-                    identity(ui, a);
-                }
+            let file_info = |ui: &mut egui::Ui| {
                 let bytes =
                     |n: Option<u64>| n.map_or_else(|| "—".to_string(), |n| format!("{n} B"));
                 for (title, path, len) in [
@@ -70,18 +99,37 @@ pub(super) fn conflict_sheet(
                     ui.strong(format!("{title}  ·  {}", bytes(len)));
                     detail(ui, path);
                 }
-                ui.weak(match prompt.times {
-                    (Some(a), Some(b)) if a > b => tr!("Source is newer", "Kaynak daha yeni"),
-                    (Some(a), Some(b)) if b > a => tr!("Target is newer", "Hedef daha yeni"),
-                    (Some(_), Some(_)) => {
-                        tr!("Same modification time", "Değiştirme tarihleri eşit")
-                    }
-                    _ => tr!(
-                        "Unknown dates are skipped in newer-only mode",
-                        "Yalnızca daha yeniler seçilirse tarihi bilinmeyenler atlanır"
-                    ),
+            };
+            let time = match prompt.times {
+                (Some(a), Some(b)) if a > b => tr!("Source is newer", "Kaynak daha yeni"),
+                (Some(a), Some(b)) if b > a => tr!("Target is newer", "Hedef daha yeni"),
+                (Some(_), Some(_)) => {
+                    tr!("Same modification time", "Değiştirme tarihleri eşit")
+                }
+                _ => tr!(
+                    "Unknown dates are skipped in newer-only mode",
+                    "Yalnızca daha yeniler seçilirse tarihi bilinmeyenler atlanır"
+                ),
+            };
+            if let Some(offer) = offer {
+                let file = prompt
+                    .target
+                    .strip_prefix(&offer.link.target)
+                    .and_then(|suffix| suffix.strip_prefix('/'))
+                    .unwrap_or(&prompt.target);
+                ui.push_id(&prompt.target, |ui| {
+                    ui.spacing_mut().item_spacing.y = 4.;
+                    egui::CollapsingHeader::new(format!("{file}  ·  {time}")).show(ui, file_info);
                 });
-            });
+            } else {
+                card(ui, |ui| {
+                    if let Some(a) = account {
+                        identity(ui, a);
+                    }
+                    file_info(ui);
+                    ui.weak(time);
+                });
+            }
             let button = |ui: &mut egui::Ui, option: Decision, all: bool| {
                 let mark = match option {
                     Decision::Replace => Mark::Remove,
@@ -91,12 +139,18 @@ pub(super) fn conflict_sheet(
                 };
                 let color = dialog::ink(ui.visuals().dark_mode, mark);
                 let result = ui.add_sized(
-                    [ui.available_width(), 38.],
+                    [
+                        ui.available_width(),
+                        if offer.is_some() { 46. } else { 38. },
+                    ],
                     egui::Button::new(egui::RichText::new(option.label(all)).strong().color(color))
+                        .wrap()
                         .fill(color.gamma_multiply(0.09))
                         .stroke(egui::Stroke::new(1., color.gamma_multiply(0.5))),
                 );
-                result.clicked()
+                result
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
             };
             if bulk {
                 ui.strong(tr!(
@@ -104,12 +158,22 @@ pub(super) fn conflict_sheet(
                     "Kalan TÜM çakışmalara uygula"
                 ));
             }
-            for option in Decision::OPTIONS
-                .into_iter()
-                .take(if prompt.advanced { 6 } else { 3 })
-            {
-                if button(ui, option, bulk) {
-                    choice = Some((option, bulk));
+            let options = &Decision::OPTIONS[..if prompt.advanced { 6 } else { 3 }];
+            if offer.is_some() && ui.available_width() >= 535. {
+                for row in options.chunks(3) {
+                    ui.columns(3, |cols| {
+                        for (column, &option) in cols.iter_mut().zip(row) {
+                            if button(column, option, bulk) {
+                                choice = Some((option, bulk));
+                            }
+                        }
+                    });
+                }
+            } else {
+                for &option in options {
+                    if button(ui, option, bulk) {
+                        choice = Some((option, bulk));
+                    }
                 }
             }
             if prompt.advanced {
@@ -891,6 +955,7 @@ fn warning(ui: &mut egui::Ui) {
 }
 impl RustdownApp {
     pub(crate) fn remote_menu(&mut self, ui: &mut egui::Ui) {
+        self.link_menu(ui);
         if ui.button(tr!("New connection", "Yeni bağlantı")).clicked() {
             self.remote.message.clear();
             self.remote.manager = true;
@@ -1453,6 +1518,7 @@ impl Remote {
     }
 
     pub(super) fn disconnect(&mut self, id: &str) {
+        self.hold_links(Some(id));
         if self.peer.as_deref() == Some(id) {
             self.peer = None;
         }

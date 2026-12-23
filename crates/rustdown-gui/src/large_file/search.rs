@@ -174,10 +174,30 @@ impl Search {
         target: u64,
         id: u64,
     ) -> Option<Chunk> {
-        ui.horizontal_wrapped(|ui| {
+        let input_id = egui::Id::new(("paged_find", id));
+        if std::mem::take(&mut self.focus) {
+            crate::search::focus_query(ui.ctx(), input_id, &self.query);
+        }
+        crate::search::right_row(ui, |ui| {
+            for (label, forward, hint) in [
+                ("↓", true, tr!("Find next (F3)", "Sonrakini bul (F3)")),
+                (
+                    "↑",
+                    false,
+                    tr!("Find previous (Shift+F3)", "Öncekini bul (Shift+F3)"),
+                ),
+            ] {
+                if ui
+                    .add_enabled(!self.query.is_empty(), egui::Button::new(label))
+                    .on_hover_text(hint)
+                    .clicked()
+                {
+                    self.direction = Some(forward);
+                }
+            }
             let response = ui.add(
                 egui::TextEdit::singleline(&mut self.query)
-                    .id_salt(("paged_find", id))
+                    .id(input_id)
                     .hint_text(tr!("Search", "Ara"))
                     .desired_width(235.0)
                     .char_limit(4096),
@@ -187,26 +207,7 @@ impl Search {
             }
             if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 self.direction = Some(!ui.input(|i| i.modifiers.shift));
-                self.focus = true;
-            }
-            if std::mem::take(&mut self.focus) {
                 response.request_focus();
-            }
-            for (label, forward, hint) in [
-                (
-                    "↑",
-                    false,
-                    tr!("Find previous (Shift+F3)", "Öncekini bul (Shift+F3)"),
-                ),
-                ("↓", true, tr!("Find next (F3)", "Sonrakini bul (F3)")),
-            ] {
-                if ui
-                    .add_enabled(!self.query.is_empty(), egui::Button::new(label))
-                    .on_hover_text(hint)
-                    .clicked()
-                {
-                    self.direction = Some(forward);
-                }
             }
             if let Some(forward) = self.direction.take() {
                 self.begin(ui.ctx(), path, target, forward);
@@ -314,6 +315,31 @@ impl Search {
 mod tests {
     use super::*;
     use crate::explorer_fs::test_temp_dir;
+
+    #[test]
+    fn ctrl_f_replaces_the_previous_large_file_query() {
+        let ctx = egui::Context::default();
+        let mut search = Search {
+            query: "İğne📝".into(),
+            ..Default::default()
+        };
+        search.request(None);
+        for events in [vec![], vec![egui::Event::Text("yeni".into())]] {
+            let _ = ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        search.show(ui, Path::new("sample.log"), 0, 1);
+                    });
+                },
+            );
+        }
+        assert_eq!(search.query, "yeni");
+    }
+
     #[test]
     fn forward_backward_wrap_and_cross_block_matches() -> io::Result<()> {
         let dir = test_temp_dir("paged-search");

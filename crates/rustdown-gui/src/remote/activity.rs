@@ -59,6 +59,7 @@ impl Remote {
         let path = &j.path;
         let editor = || tr!("Editor", "Editör").to_owned();
         match &j.action {
+            Action::Linked(batch) => batch.endpoints(),
             Action::Upload(src) | Action::SendMove(src) => (display(src), path.clone()),
             Action::UploadMany(files) => {
                 let source = files
@@ -133,6 +134,7 @@ impl Remote {
             if matches!(
                 job.action,
                 Action::Upload(_)
+                    | Action::Linked(_)
                     | Action::UploadMany(_)
                     | Action::Download(_)
                     | Action::DownloadTree(_)

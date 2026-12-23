@@ -704,6 +704,7 @@ impl RustdownApp {
         self.search.visible = true;
         self.search.replace_mode = replace_mode;
         self.search.last_replace_count = None;
+        self.focus_editor = false;
         self.focus_search = true;
     }
 
@@ -712,6 +713,7 @@ impl RustdownApp {
         self.search.replace_mode = false;
         self.search.last_replace_count = None;
         self.focus_search = false;
+        self.focus_editor = true;
     }
 
     /// Match count of the search query in the active tab (cached).

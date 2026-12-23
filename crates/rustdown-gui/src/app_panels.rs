@@ -197,50 +197,26 @@ impl RustdownApp {
     pub(crate) fn show_search_bar(&mut self, ctx: &egui::Context) {
         let mut run_replace_all = false;
         let mut find = None;
-        egui::TopBottomPanel::bottom("search").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(tr!("Find:", "Bul"));
-                let query_response = ui.add(
-                    egui::TextEdit::singleline(&mut self.search.query)
-                        .hint_text(tr!("Search", "Ara"))
-                        .desired_width(180.0)
-                        .id(egui::Id::new(edit_ops::FIND_QUERY_ID)),
-                );
-                if self.focus_search {
-                    query_response.request_focus();
-                    self.focus_search = false;
+        let id = egui::Id::new(edit_ops::FIND_QUERY_ID);
+        if std::mem::take(&mut self.focus_search) {
+            crate::search::focus_query(ctx, id, &self.search.query);
+        }
+        egui::TopBottomPanel::top("search").show(ctx, |ui| {
+            crate::search::right_row(ui, |ui| {
+                if ui.button(tr!("Close", "Kapat")).clicked() {
+                    self.close_search();
                 }
-                if query_response.changed() {
-                    self.search.last_replace_count = None;
-                }
-                if query_response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                    find = Some(AppCommand::FindNext);
-                }
-
-                if ui
-                    .button("⋯")
-                    .on_hover_text(crate::editing::Tool::Advanced.label())
-                    .clicked()
-                {
-                    find = Some(AppCommand::Tool(crate::editing::Tool::Advanced));
-                }
-                let matches = self.active_match_count();
-                ui.label(tr_format!(
-                    [matches],
-                    "{matches} matches",
-                    "{matches} eşleşme"
-                ));
-                let can_find = self.mode.uses_editor() && matches > 0;
+                let can_find = self.mode.uses_editor() && self.active_match_count() > 0;
                 for (text, hover, cmd) in [
-                    (
-                        "↑",
-                        tr!("Find previous (Shift+F3)", "Öncekini bul (Shift+F3)"),
-                        AppCommand::FindPrevious,
-                    ),
                     (
                         "↓",
                         tr!("Find next (F3)", "Sonrakini bul (F3)"),
                         AppCommand::FindNext,
+                    ),
+                    (
+                        "↑",
+                        tr!("Find previous (Shift+F3)", "Öncekini bul (Shift+F3)"),
+                        AppCommand::FindPrevious,
                     ),
                 ] {
                     if ui
@@ -251,27 +227,54 @@ impl RustdownApp {
                         find = Some(cmd);
                     }
                 }
-
-                if self.search.replace_mode {
-                    ui.separator();
-                    ui.label(tr!("Replace:", "Değiştir"));
-                    let replace_response = ui.add(
+                if ui
+                    .button("⋯")
+                    .on_hover_text(crate::editing::Tool::Advanced.label())
+                    .clicked()
+                {
+                    find = Some(AppCommand::Tool(crate::editing::Tool::Advanced));
+                }
+                let response = ui.add(
+                    egui::TextEdit::singleline(&mut self.search.query)
+                        .hint_text(tr!("Search", "Ara"))
+                        .desired_width(220.0)
+                        .id(id),
+                );
+                if response.changed() {
+                    self.search.last_replace_count = None;
+                }
+                if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    find = Some(if ui.input(|i| i.modifiers.shift) {
+                        AppCommand::FindPrevious
+                    } else {
+                        AppCommand::FindNext
+                    });
+                }
+                ui.label(tr!("Find:", "Bul"));
+                let matches = self.active_match_count();
+                ui.label(tr_format!(
+                    [matches],
+                    "{matches} matches",
+                    "{matches} eşleşme"
+                ));
+            });
+            if self.search.replace_mode {
+                crate::search::right_row(ui, |ui| {
+                    run_replace_all = ui
+                        .add_enabled(
+                            !self.search.query.is_empty(),
+                            egui::Button::new(tr!("Replace all", "Tümünü değiştir")),
+                        )
+                        .clicked();
+                    let response = ui.add(
                         egui::TextEdit::singleline(&mut self.search.replacement)
                             .hint_text(tr!("Replace with", "Yeni metin"))
-                            .desired_width(180.0),
+                            .desired_width(220.0),
                     );
-                    if replace_response.changed() {
+                    if response.changed() {
                         self.search.last_replace_count = None;
                     }
-
-                    let replace_button = ui.add_enabled(
-                        !self.search.query.is_empty(),
-                        egui::Button::new(tr!("Replace all", "Tümünü değiştir")),
-                    );
-                    if replace_button.clicked() {
-                        run_replace_all = true;
-                    }
-
+                    ui.label(tr!("Replace:", "Değiştir"));
                     if let Some(count) = self.search.last_replace_count {
                         ui.label(tr_format!(
                             [count],
@@ -279,12 +282,8 @@ impl RustdownApp {
                             "{count} değişiklik"
                         ));
                     }
-                }
-
-                if ui.button(tr!("Close", "Kapat")).clicked() {
-                    self.close_search();
-                }
-            });
+                });
+            }
         });
         if run_replace_all {
             let replaced = self.replace_all_matches();
@@ -294,9 +293,12 @@ impl RustdownApp {
             // Like Notepad's Find dialog: stay in the find bar, so Enter
             // again finds the next match (the match shows as an inactive
             // selection in the editor).
+            let navigate = matches!(cmd, AppCommand::FindNext | AppCommand::FindPrevious);
             self.execute(cmd, ctx);
-            self.focus_editor = false;
-            self.focus_search = true;
+            if navigate {
+                self.focus_editor = false;
+                ctx.memory_mut(|m| m.request_focus(id));
+            }
         }
     }
 

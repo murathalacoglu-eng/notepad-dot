@@ -223,7 +223,7 @@ pub(super) fn card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
         });
 }
 
-fn emphasis(ui: &Ui, text: &str, size: f32) -> RichText {
+pub(super) fn emphasis(ui: &Ui, text: &str, size: f32) -> RichText {
     let label = RichText::new(text).size(size).strong();
     if crate::ui_style::has_bold_family(ui) {
         label.family(crate::ui_style::bold_family())

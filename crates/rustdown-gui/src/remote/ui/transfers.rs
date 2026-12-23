@@ -12,6 +12,7 @@ use std::sync::atomic::Ordering;
 impl Action {
     pub(in crate::remote) fn label(&self) -> &'static str {
         match self {
+            Self::Linked(batch) => batch.label(),
             Self::List | Self::Reveal(_) | Self::Expand => tr!("Folder", "Klasör"),
             Self::Open => tr!("Open", "Aç"),
             Self::Download(_) | Self::DownloadTree(_) | Self::DownloadMany(..) => {
@@ -368,6 +369,9 @@ impl RustdownApp {
         let Some(mut job) = self.remote.failed.take() else {
             return;
         };
+        if let Action::Linked(batch) = &job.action {
+            self.remote.retry_link(batch);
+        }
         if let Some(id) = job.action.tab() {
             let Some(tab) = self.tabs.iter().find(|t| t.id == id) else {
                 return;

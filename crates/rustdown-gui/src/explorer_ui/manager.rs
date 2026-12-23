@@ -11,6 +11,7 @@ use std::{
 };
 #[derive(Clone, Default)]
 struct Selection {
+    links: Vec<crate::remote::links::Link>,
     root: PathBuf,
     paths: HashSet<PathBuf>,
     anchor: Option<PathBuf>,
@@ -105,6 +106,9 @@ fn paste(dir: &Path) -> Option<Op> {
 pub(super) fn setup(ui: &mut Ui, tree: &ExplorerTree, places: &mut Places, out: &mut Vec<Cmd>) {
     let root = tree.root();
     let count = with(ui.ctx(), |s| {
+        if s.links != places.links {
+            s.links.clone_from(&places.links);
+        }
         if s.root != root {
             root.clone_into(&mut s.root);
             s.paths.clear();
@@ -496,6 +500,23 @@ pub(crate) fn keys(
 }
 pub(super) fn menu(ui: &mut Ui, p: &Path, dir: &Path, is_folder: bool, out: &mut Vec<Cmd>) {
     let list = paths(ui.ctx(), p);
+    if list.len() <= 1
+        && let Some((target, send, remove)) =
+            with(ui.ctx(), |s| s.links.iter().find_map(|l| l.menu_for(p)))
+    {
+        ui.add(egui::Label::new(egui::RichText::new(&target).small()).truncate())
+            .on_hover_text(&target);
+        if item(ui, crate::remote::links::menu::send_label()) {
+            out.push(Cmd::Link(send));
+        }
+        if is_folder
+            && let Some(remove) = remove
+            && item(ui, crate::remote::links::menu::remove_label())
+        {
+            out.push(Cmd::Link(remove));
+        }
+        ui.separator();
+    }
     for (label, cut) in [(tr!("Cut", "Kes"), true), (tr!("Copy", "Kopyala"), false)] {
         if item(ui, label) {
             copy(ui.ctx(), &list, cut);

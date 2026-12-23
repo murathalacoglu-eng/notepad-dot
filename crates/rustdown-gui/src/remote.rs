@@ -3,6 +3,7 @@ mod activity;
 mod compare;
 pub(crate) mod desktop;
 pub(crate) mod drag;
+pub(crate) mod links;
 pub(crate) mod preview;
 mod profiles_text;
 #[cfg(windows)]
@@ -47,10 +48,24 @@ fn local_name(p: &Path) -> Result<&str> {
 fn sensitive(n: &str) -> bool {
     let n = n.to_ascii_lowercase();
     n.starts_with(".env")
-        || matches!(n.as_str(), ".git" | ".ssh" | "id_rsa" | "id_ed25519")
-        || [".pem", ".key", ".ppk", ".pfx", ".npvault", ".npdraft"]
-            .iter()
-            .any(|s| n.ends_with(s))
+        || matches!(
+            n.as_str(),
+            ".git"
+                | ".ssh"
+                | ".aws"
+                | ".gnupg"
+                | ".npmrc"
+                | ".netrc"
+                | "id_dsa"
+                | "id_ecdsa"
+                | "id_rsa"
+                | "id_ed25519"
+        )
+        || [
+            ".pem", ".key", ".ppk", ".pfx", ".p12", ".npvault", ".npdraft",
+        ]
+        .iter()
+        .any(|s| n.ends_with(s))
 }
 fn parent_dir(path: &str) -> &str {
     path.trim_end_matches('/')
@@ -215,6 +230,7 @@ enum Action {
     UploadMany(Arc<Vec<PathBuf>>),
     Bridge(Arc<RemoteItem>),
     Upload(PathBuf),
+    Linked(Arc<links::Delivery>),
     SaveAs(Option<u64>, Arc<String>, Encoding, String),
     Save(u64, Arc<String>, Encoding, Hash),
     Large(u64, PathBuf, Hash),
@@ -411,6 +427,7 @@ impl View {
 #[derive(Default)]
 #[allow(clippy::struct_excessive_bools)]
 pub(crate) struct Remote {
+    links: links::State,
     pub(crate) desktop: desktop::Desktop,
     peer: Option<String>,
     comparison: Option<compare::Comparison>,
@@ -560,6 +577,7 @@ impl Remote {
         true
     }
     pub(crate) fn disconnect_all(&mut self) -> bool {
+        self.hold_links(None);
         self.desktop.places = self.locations();
         self.peer = None;
         self.comparison = None;
@@ -785,6 +803,9 @@ impl Remote {
         }
     }
     fn start(&mut self, ctx: &egui::Context, j: Job) {
+        if !self.allow_linked_job(&j) {
+            return;
+        }
         let Some(a) = self.get(&j.account).cloned() else {
             return;
         };
@@ -800,7 +821,13 @@ impl Remote {
         let (tx, rx) = mpsc::channel();
         let mut progress = Progress::default();
         progress.conflicts.ui = Some(ctx.clone());
+        if let Action::Upload(path) = &j.action
+            && self.can_pair(path, &a, &j.path)
+        {
+            progress.offer = Some(links::Offer::new(path, &a, &j.path));
+        }
         progress.conflicts.policy = std::sync::Mutex::new(match j.action {
+            Action::Linked(_) => Some(server::Decision::Different),
             Action::Upload(_) | Action::UploadMany(_) | Action::Bridge(_) => a.upload_policy,
             Action::Download(_) | Action::DownloadTree(_) | Action::DownloadMany(..) => {
                 a.download_policy
@@ -957,6 +984,7 @@ fn execute(account: &Account, job: &Job, progress: &Progress) -> Result<Outcome>
             server.download_tree(account, remote_path, parent, progress)?;
         }
         Action::Upload(local) => server.upload_path(account, remote_path, local, progress)?,
+        Action::Linked(batch) => server.upload_linked(account, batch, progress)?,
         Action::UploadMany(files) => server.upload_many(account, remote_path, files, progress)?,
         Action::Bridge(item) => {
             let source = progress
@@ -1152,6 +1180,7 @@ impl RustdownApp {
                     let outcome = other.unwrap_or_else(|_| {
                         Err(tr!("Connection failed", "Bağlantı kurulamadı").to_owned())
                     });
+                    self.remote.link_result(&j, &r.progress, &outcome);
                     if !matches!(outcome, Ok(Outcome::Trust(_) | Outcome::Listed(_))) {
                         self.remote.log_transfer(
                             &j,
@@ -1391,6 +1420,7 @@ impl RustdownApp {
             self.request_exit();
             return;
         }
+        self.tick_links(ctx);
         self.remote.next(ctx);
         if self.remote.confirm.is_some()
             || self.remote.login.is_some()
@@ -1407,6 +1437,18 @@ impl Remote {
         let Some(view) = self.views.get_mut(id) else {
             return;
         };
+        if let Action::Linked(batch) = &job.action {
+            // Refresh only folders already on screen, leaving selection and scroll alone.
+            let dirs = batch.refresh_dirs(view);
+            for dir in dirs {
+                if !self.queue.iter().any(|j| {
+                    j.account == *id && j.path == dir && matches!(j.action, Action::Expand)
+                }) {
+                    self.enqueue(id, dir, Action::Expand);
+                }
+            }
+            return;
+        }
         let path = job.path.as_str();
         let source = parent_dir(path);
         if matches!(
@@ -2802,6 +2844,7 @@ mod tests {
             if protocol == Protocol::Ftps {
                 a.parallel = 1;
             }
+            links::tests::exercise(&mut client, &a, &dir, &progress)?;
             let paths =
                 ["alpha.txt", "beta.txt", "type=cdir;.txt"].map(|name| folder.path().join(name));
             for path in &paths {
