@@ -12,23 +12,33 @@ Edit PHP, JavaScript, Python, SQL and Markdown in one native Windows app. Search
 
 **Windows 10 / 11 x64** · **12 languages** · **Portable ZIP or installer** · **MIT**
 
-| Download 1.8.0 | Choose this if you want to… |
+| Download 1.9.1 | Choose this if you want to… |
 | --- | --- |
-| **[Windows installer · Kurulum EXE](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.8.0/NotepadDot-1.8.0-setup.exe)** | Add a Start menu entry, register file types or enable Markdown preview in File Explorer. |
-| **[Portable edition · Taşınabilir ZIP](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.8.0/NotepadDot-1.8.0-portable.zip)** | Extract the ZIP and run `NotepadDot.exe`. Settings stay in the adjacent `data` folder. |
+| **[Windows installer · Kurulum EXE](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.9.1/NotepadDot-1.9.1-setup.exe)** | Add a Start menu entry, register file types or enable Markdown preview in File Explorer. |
+| **[Portable edition · Taşınabilir ZIP](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.9.1/NotepadDot-1.9.1-portable.zip)** | Extract the ZIP and run `NotepadDot.exe`. Settings stay in the adjacent `data` folder. |
 
 **Verify your download · İndirmeyi doğrulayın** — [GitHub Artifact Attestations](https://github.com/murathalacoglu-eng/notepad-dot/attestations) link the packages to the release workflow and source revision. Windows Authenticode signatures are not included. Run the matching [GitHub CLI](https://cli.github.com/) command in your download folder.
 
 ```powershell
-gh attestation verify .\NotepadDot-1.8.0-setup.exe --repo murathalacoglu-eng/notepad-dot --source-ref refs/tags/v1.8.0 --signer-workflow murathalacoglu-eng/notepad-dot/.github/workflows/release.yml
-gh attestation verify .\NotepadDot-1.8.0-portable.zip --repo murathalacoglu-eng/notepad-dot --source-ref refs/tags/v1.8.0 --signer-workflow murathalacoglu-eng/notepad-dot/.github/workflows/release.yml
+gh attestation verify .\NotepadDot-1.9.1-setup.exe --repo murathalacoglu-eng/notepad-dot --source-ref refs/tags/v1.9.1 --signer-workflow murathalacoglu-eng/notepad-dot/.github/workflows/release.yml
+gh attestation verify .\NotepadDot-1.9.1-portable.zip --repo murathalacoglu-eng/notepad-dot --source-ref refs/tags/v1.9.1 --signer-workflow murathalacoglu-eng/notepad-dot/.github/workflows/release.yml
 ```
 
-İndirdiğiniz dosyaya uygun komutu PowerShell’de çalıştırın. GitHub kaydı dosyanın hangi kaynak koddan ve iş akışından üretildiğini doğrular. Windows yayıncı imzası (Authenticode) bulunmadığı için Windows yayıncı uyarısı gösterebilir. [Sürüm sayfasında](https://github.com/murathalacoglu-eng/notepad-dot/releases/tag/v1.8.0) SHA-256 dosyaları da bulunur.
+İndirdiğiniz dosyaya uygun komutu PowerShell’de çalıştırın. GitHub kaydı dosyanın hangi kaynak koddan ve iş akışından üretildiğini doğrular. Windows yayıncı imzası (Authenticode) bulunmadığı için Windows yayıncı uyarısı gösterebilir. [Sürüm sayfasında](https://github.com/murathalacoglu-eng/notepad-dot/releases/tag/v1.9.1) SHA-256 dosyaları da bulunur.
 
-**[What’s new in 1.8.0 · Yenilikler](docs/releases/1.8.0.md)** · [Code](#code-editor) · [Large files](#large-file-editor-for-windows) · [File transfers](#ftp-ftps-and-sftp-editor-for-windows) · [SSH](#ssh-terminal--ssh-terminali) · [Markdown](#markdown-logs-and-everyday-text) · [Build](#build-from-source)
+**[What’s new in 1.9.1 · Yenilikler](docs/releases/1.9.1.md)** · [Code](#code-editor) · [Large files](#large-file-editor-for-windows) · [File transfers](#ftp-ftps-and-sftp-editor-for-windows) · [SSH](#ssh-terminal--ssh-terminali) · [Markdown](#markdown-logs-and-everyday-text) · [Build](#build-from-source)
 
-## New in 1.8.0 · Yenilikler
+## New in 1.9.1 · Yenilikler
+
+- **Upload once or link a folder.** Drag a local folder to FTP, FTPS or SFTP. Choose **Link local folder** to upload later saves automatically while Notepad. is open. **Upload once** remains the default.
+- **Follow the same path on the server.** Click a linked folder or subfolder in **Folders** to open its remote counterpart. Right-click a file to send it manually.
+- **Find in the upper right.** Press **Ctrl+F** and type to replace the selected query, including in large files.
+
+**Türkçe** · Yerel bir klasörü sunucuya sürükleyin. **Bir kez yükle** veya **Yerel klasörle eşleştir** seçeneğini kullanın. Eşleştirmeyi açarsanız Notepad. çalışırken kayıtlarınız sunucudaki kopyaların üzerine yazılır. Yerel silme işlemleri sunucuya yansımaz. **Ctrl+F** sağ üstte arama metnini seçer. [Kullanım kılavuzu](docs/editor-kilavuzu.md)
+
+The bundled formatter now uses rquickjs 0.15.0 to address [RUSTSEC-2026-0709](https://rustsec.org/advisories/RUSTSEC-2026-0709.html).
+
+### 1.8.0
 
 - **Offline PHP completion.** Type `file_` to see `file_get_contents`, `file_put_contents` and `file_exists`. Press **Tab** to accept a function and move between its required arguments. The built-in PHP 8.4 catalog includes 1,751 functions.
 - **Format code with Alt+F6.** Select a block or format the whole document. Continue typing to discard a pending result. Use **Ctrl+Z** to undo a completed edit.
@@ -119,7 +129,20 @@ Working with a big log file? Open it with **Ctrl+O**. At 8 MiB, Notepad. switche
 1. Choose **FTP/SFTP → New connection**. Enter the host, username and remote folder. For SFTP, enter a password or choose a private key. Check the SHA-256 fingerprint with the server administrator before trusting it. Choose **Save and connect**.
 2. Open the **FTP/SFTP** tab in the sidebar. Pick a profile from **Accounts** or click its row to connect. Click the active row again to disconnect. Double-click a text file to edit it. Double-click audio or video to download a temporary copy and open it in your default Windows player. Keep the tab open during playback. Double-click a PDF or raster image to preview it in a read-only tab with zoom, fit to window and PDF page navigation. Use **Save local copy** for the original bytes. **Ctrl+P** can search open files and the last directory listing for each account without connecting again.
 3. For older FTP and FTPS servers, set **File name encoding** independently of file contents. Check the document encoding at the bottom. A **?** marks a guess. **Reopen with encoding** interprets the existing bytes again. **Convert to encoding** changes how the next save writes the text. Unrepresentable characters block the save.
-4. Press **Ctrl+S** to save directly to the original account and path without an extra upload prompt. The app verifies the upload and checks the server copy against the opening hash. If it changed, save a separate copy and compare. To upload new files or folders, drop them onto the account panel. Change the target name in the confirmation dialog if needed.
+4. Press **Ctrl+S** to save directly to the original account and path without an extra upload prompt. The app verifies the upload and checks the server copy against the opening hash. If it changed, save a separate copy and compare. To upload new files or folders, drop them onto the account panel.
+
+### Automatically upload local changes
+
+Drag one folder from **Folders** to a directory in **FTP/SFTP**. Dropping `shop` onto `/www` targets `/www/shop`. Check the account and both paths before you confirm.
+
+- **Upload once** copies the folder once. This is the default.
+- **Link local folder** starts watching after the initial transfer succeeds. The overwrite choices in this dialog apply to that transfer. Later saves overwrite the matching remote files automatically while Notepad. is running. For example, saving `shop/css/site.css` updates `/www/shop/css/site.css`.
+- Click a linked folder or subfolder to open it on the server. Right-click a local file or folder and choose **Send to FTP** to send changes manually, including edits made while Notepad. was closed.
+- Open **FTP/SFTP → Linked folders** to pause, resume or remove a link. Check **Transfers** for the source, destination and result.
+
+This is a one-way upload. Remote changes are not downloaded automatically. Local deletions and renames leave the old remote copy in place. Automatic uploads skip items such as `.env`, `.git`, private keys and temporary files. Check the folder for other sensitive files before linking.
+
+### Connection types
 
 | Connection | Authentication and transport |
 | --- | --- |
@@ -167,6 +190,19 @@ parallel = 3
 2. **FTP/SFTP** sekmesini açın. Üstteki **Hesaplar** listesinden seçim yapın veya hesabın satırına tıklayın. Metin dosyasını düzenlemek için çift tıklayın. Ses veya video dosyasına çift tıklayınca dosya geçici klasöre indirilir ve Windows’un varsayılan oynatıcısında açılır. Oynatma sırasında sekmeyi açık tutun. PDF ve resim dosyalarına çift tıklayınca salt okunur bir önizleme sekmesi açılır. Yakınlaştırabilir, pencereye sığdırabilir ve PDF sayfaları arasında geçebilirsiniz. **Yerel kopya kaydet** özgün dosyayı korur. Bağlantıyı kesmek için açık hesaba tekrar tıklayın. **Ctrl+P** açık dosyaları ve hesapların son listelenen klasörlerindeki dosyaları arar.
 3. **Ctrl+S** ile değişiklikler ikinci bir yükleme onayı olmadan dosyayı açtığınız hesaba ve konuma kaydedilir. Sunucudaki dosya değişmişse kayıt durur. **Sunucuda farklı kaydet** veya **Yerel kopya kaydet** ile çalışmanızı koruyabilirsiniz. Yeni dosya ve klasörleri hesap paneline sürükleyip bırakarak yükleyebilirsiniz.
 4. Normal boyutlu bir dosyanın yüklemesi başarısız olduysa aynı Windows kullanıcısıyla aynı hesap ve dosyayı yeniden açın. Kurtarma kopyası varsa **FTP/SFTP → Gönderilmemiş değişiklikleri kurtar** seçeneği görünür. Değişiklikleri denetleyip yeniden kaydedin.
+
+### Yerel değişiklikleri otomatik yükleme
+
+**Klasörler** panelinden tek bir klasörü **FTP/SFTP** panelindeki dizine sürükleyin. Örneğin `magaza` klasörünü `/www` üzerine bırakırsanız hedef `/www/magaza` olur. Onaylamadan önce hesabı ve iki klasör yolunu kontrol edin.
+
+- **Bir kez yükle** varsayılan seçenektir. Daha sonraki değişiklikler otomatik gönderilmez.
+- **Yerel klasörle eşleştir** ilk aktarım başarıyla tamamlandığında izlemeyi başlatır. Çakışma kararları o aktarıma aittir. Notepad. açıkken sonraki kayıtlar aynı yoldaki uzak dosyanın üzerine otomatik yazılır. Örneğin `magaza/css/site.css` kaydedildiğinde `/www/magaza/css/site.css` güncellenir.
+- Eşleşmiş bir klasöre veya alt klasöre tıklayarak sunucudaki karşılığını açın. Notepad. kapalıyken değişen dosyaları göndermek için sağ tıklayıp **FTP’ye gönder** seçeneğini kullanın.
+- **FTP/SFTP → Eşleşmiş klasörler** menüsünden eşleştirmeyi duraklatın, sürdürün veya kaldırın. **Aktarımlar** panelinde kaynağı, hedefi ve sonucu inceleyin.
+
+Aktarım yerelden sunucuya doğru çalışır. Sunucudaki değişiklikler otomatik indirilmez. Yerelde silinen veya yeniden adlandırılan dosyanın eski kopyası sunucuda kalır. Otomatik yükleme `.env`, `.git`, özel anahtar ve geçici dosyalar gibi öğeleri atlar. Eşleştirmeden önce klasörde başka hassas dosyalar olup olmadığını kontrol edin.
+
+### Dosya yönetimi
 
 **İki panel.** Sekmeleri karşı kenarlara taşıyın. **Klasörler** ve **FTP/SFTP** arasında dosya ve klasörleri sürükleyerek kopyalayın. Aynı sunucuda sürükleyerek taşıyın, kopyalamak için **Ctrl** tuşunu basılı tutun. Sağ tıkla dosya veya klasör oluşturabilir, kesebilir, kopyalayabilir ve yapıştırabilirsiniz. **FTP/SFTP’ye kaydet** ile yeni ya da yerel bir belgeyi sunucuya gönderin. Sekme değiştirince açık klasörler korunur.
 

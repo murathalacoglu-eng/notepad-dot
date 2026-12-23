@@ -6,7 +6,8 @@
 2. Birkaç satırı seç. Tab ile içeri al, Shift+Tab ile geri çıkar. Seçimin bittiği satırın ilk karakterinden önce durursan son satır aynı kalır. Ctrl+Z ve Ctrl+Y ile geri alıp yinele.
 3. Aynı kelimeyi birkaç yerde yaz. Birini seçip Ctrl+F2 veya Ctrl+Shift+L kullan. Shift ile sağa veya sola ilerle. Her imlecin seçimi birlikte değişir. İmleç sayısı kadar satır yapıştırırsan her biri farklı satırı alır.
 4. Ctrl+Shift+P ile komut paletini aç. “Doğal sıralama” veya “JSON” ara. Oklarla seçip Enter ile çalıştır. Metin işlemleri seçim varsa seçime, yoksa belgenin tamamına uygulanır.
-5. Ctrl+Alt+F3 ile gelişmiş aramayı aç. Örneğin Regex seçiliyken `ürün-(\d+)` ara ve değiştirme alanına `stok-$1` yaz. Aramayı çalıştır. Önizlemeyi kontrol ettikten sonra Tümünü değiştir’i kullan.
+5. Ctrl+F ile sağ üstteki arama alanını aç. Mevcut sorgu seçilir. Yeni aramayı doğrudan yazabilirsin. Bu özellik büyük dosyalarda da çalışır.
+6. Ctrl+Alt+F3 ile gelişmiş aramayı aç. Örneğin Regex seçiliyken `ürün-(\d+)` ara ve değiştirme alanına `stok-$1` yaz. Aramayı çalıştır. Önizlemeyi kontrol ettikten sonra Tümünü değiştir’i kullan.
 
 ## PHP işlevlerini yazarken tamamla
 
@@ -83,6 +84,16 @@ Bir dosya veya klasörü karşı paneldeki hedef klasöre bırak. Yerelden sunuc
 Arama alanına adın bir bölümünü yaz. Arama, sunucudan daha önce yüklenen açık klasörleri tarar. Alt öğe eşleşirse ona giden klasörler de görünür. Eşleşen klasöre tek tıklarsan arama metni kalır ve o klasörün tüm görünür içeriğini gezebilirsin. Çift tıklarsan klasör yeni başlangıç konumu olur ve filtre temizlenir.
 
 Filtreyi kaldırmak için arama kutusunun yanındaki **×** düğmesine tıkla veya kutudayken **Esc** tuşuna bas. Açtığın klasörler açık kalır. Noktayla başlayan dosya ve klasörler için `.*` kutusunu işaretle.
+
+## Yerel klasörü sunucuyla eşleştir
+
+1. **Klasörler** panelinden tek bir klasörü **FTP/SFTP** panelindeki hedefe sürükle. Örneğin `magaza` klasörünü `/www` üzerine bırakırsan uzak yol `/www/magaza` olur.
+2. Hesabı ve iki yolu kontrol et. **Bir kez yükle** sonraki kayıtları göndermez. **Yerel klasörle eşleştir** seçeneği ilk aktarım başarılı olunca izlemeyi başlatır. Aynı adlı dosyalar için verdiğin kararlar ilk yüklemeyi kapsar.
+3. Notepad. açıkken `magaza/css/site.css` dosyasını kaydettiğinde uygulama `/www/magaza/css/site.css` dosyasının üzerine tekrar sormadan yazar. Yerel klasöre ya da alt klasörüne tıklarsan sunucudaki karşılığı açılır.
+4. Uygulama kapalıyken yaptığın değişiklikleri göndermek için dosyaya veya klasöre sağ tıklayıp **FTP’ye gönder** seçeneğini kullan. **Aktarımlar** panelinde kaynağı ve hedefi incele.
+5. **FTP/SFTP → Eşleşmiş klasörler** menüsünden duraklat, sürdür veya eşleşmeyi kaldır. Eşleşmeyi kaldırmak dosyaları silmez.
+
+Aktarım tek yönlüdür. Yerelde bir dosyayı silersen veya yeniden adlandırırsan eski kopyası sunucuda kalır. Uzak değişiklikler otomatik indirilmez. Eşleştirmeden önce klasördeki hassas dosyaları kontrol et.
 
 ## Sunucudaki dosyayı kaydet
 
