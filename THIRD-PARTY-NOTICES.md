@@ -3238,7 +3238,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 The application also includes the [formatter bundle notices](assets/formatter/LICENSES.txt) in the About window.
 
-## rquickjs-0.12.2
+## rquickjs-0.15.0
 
 MIT License
 
@@ -3263,7 +3263,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-## rquickjs-sys-0.12.2/quickjs
+## rquickjs-sys-0.15.0/quickjs
 
 The MIT License (MIT)
 
