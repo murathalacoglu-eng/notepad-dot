@@ -3374,7 +3374,7 @@ dependencies = [
 
 [[package]]
 name = "rustdown-app"
-version = "1.9.1"
+version = "2.0.0"
 dependencies = [
  "argon2",
  "base64",

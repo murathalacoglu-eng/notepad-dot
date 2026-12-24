@@ -1,11 +1,15 @@
 //! The launcher is a single non-document tab; only its groups and links persist.
+mod organize;
 mod panel;
+mod tools;
 use crate::{
     RustdownApp,
     tab::{Tab, TabId},
 };
 use egui::{Context, Id, Key, Pos2, Rect};
+use organize::{Catalog, Kind, Sort};
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeSet, VecDeque};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -64,18 +68,20 @@ impl Group {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Board {
+    list: bool,
     groups: Vec<Group>,
     current: usize,
 }
 impl Default for Board {
     fn default() -> Self {
         Self {
+            list: false,
             groups: vec![Group::default(), Group::default()],
             current: 0,
         }
     }
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Slot(usize, usize);
 impl Board {
     fn slots(&self) -> impl Iterator<Item = (Slot, &Link)> {
@@ -127,20 +133,11 @@ impl Board {
         }
         (count, target)
     }
-    fn move_to(&mut self, source: Slot, target: Slot) -> bool {
-        if source == target || self.link(source).is_none() || target.0 >= self.groups.len() {
-            return false;
-        }
-        let link = self.groups[source.0].links.remove(source.1);
-        let to = &mut self.groups[target.0].links;
-        to.insert(target.1.min(to.len()), link);
-        self.current = target.0;
-        true
-    }
 }
 #[derive(Clone, Copy)]
 enum Rename {
     New,
+    Move(Slot),
     Group(usize),
     Item(Slot),
 }
@@ -155,6 +152,10 @@ enum Action {
     Select(usize),
     DropGroup(usize),
     Undo,
+    Redo,
+    Sort(Sort),
+    Layout,
+    ShiftGroup(usize, usize),
 }
 #[derive(Default)]
 pub(crate) struct Launcher {
@@ -167,7 +168,14 @@ pub(crate) struct Launcher {
     edit: Option<(Rename, String, bool)>,
     focus_search: bool,
     highlight: Option<Slot>,
-    undo: Option<(Slot, Link)>,
+    undo: VecDeque<Board>,
+    redo: Vec<Board>,
+    selected: BTreeSet<Slot>,
+    anchor: Option<Slot>,
+    selecting: bool,
+    filter: Option<Kind>,
+    catalog: Catalog,
+    grid_focus: bool,
     icons: crate::shell_icons::Icons,
     pending: Vec<mpsc::Receiver<(PathBuf, std::io::Result<()>)>>,
     missing: Option<PathBuf>,
@@ -202,7 +210,13 @@ impl Launcher {
         )
     }
     fn add(&mut self, g: usize, paths: Vec<PathBuf>) {
+        let before = self.board.clone();
         let (count, slot) = self.board.add(g, paths);
+        if count > 0 {
+            self.remember(before);
+        }
+        self.clear_selection();
+        self.filter = None;
         self.edit = None;
         self.query.clear();
         self.highlight = slot;
@@ -259,6 +273,7 @@ impl Launcher {
         if text.is_empty() {
             return false;
         }
+        let before = self.board.clone();
         if let Rename::Item(Slot(g, i)) = what {
             text.clone_into(&mut self.board.groups[g].links[i].label);
         } else {
@@ -277,17 +292,61 @@ impl Launcher {
                     name: text.to_owned(),
                     links: vec![],
                 });
+                if let Rename::Move(source) = what {
+                    let members = self.members(source);
+                    self.highlight = self.board.move_links(&members, Slot(self.board.current, 0));
+                }
             }
         }
+        self.remember(before);
+        self.filter = None;
         self.query.clear();
         self.message.clear();
         true
     }
     fn apply(&mut self, ctx: &Context, action: Action) -> bool {
         self.message.clear();
+        let before = match action {
+            Action::Remove(_)
+            | Action::Move(..)
+            | Action::DropGroup(_)
+            | Action::Sort(_)
+            | Action::Repair(..)
+            | Action::ShiftGroup(..) => Some(self.board.clone()),
+            _ => None,
+        };
         match action {
+            Action::Layout => {
+                self.board.list = !self.board.list;
+            }
+            Action::Sort(order) => {
+                self.sort_links(order);
+                self.message = format!(
+                    "{}  ·  {}",
+                    order.label(),
+                    self.board.groups[self.board.current].links.len()
+                );
+            }
+            Action::ShiftGroup(from, to) => {
+                if from == to || to >= self.board.groups.len() {
+                    return false;
+                }
+                for i in 0..2 {
+                    if self.board.groups[i].name.is_empty() {
+                        let name = self.board.groups[i].title(i).to_owned();
+                        self.board.groups[i].name = name;
+                    }
+                }
+                let group = self.board.groups.remove(from);
+                self.board.groups.insert(to, group);
+                self.board.current = to;
+                self.filter = None;
+                self.query.clear();
+            }
             Action::Select(i) => {
                 self.board.current = i;
+                self.filter = None;
+                self.clear_selection();
                 self.query.clear();
                 self.edit = None;
             }
@@ -297,7 +356,7 @@ impl Launcher {
             }
             Action::Rename(what) => {
                 let text = match what {
-                    Rename::New => String::new(),
+                    Rename::New | Rename::Move(_) => String::new(),
                     Rename::Group(g) => self.board.groups[g].title(g).to_owned(),
                     Rename::Item(s) => self
                         .board
@@ -309,12 +368,18 @@ impl Launcher {
                 return false;
             }
             Action::DropGroup(i) => {
-                if i < 2 || !self.board.groups[i].links.is_empty() {
+                if self.board.groups.len() <= 2 || !self.board.groups[i].links.is_empty() {
                     return false;
+                }
+                if i < self.board.current {
+                    self.board.current -= 1;
+                }
+                if i < 2 && self.board.groups[1].name.is_empty() {
+                    let name = self.board.groups[1].title(1).to_owned();
+                    self.board.groups[1].name = name;
                 }
                 self.board.groups.remove(i);
                 self.board.current = self.board.current.min(self.board.groups.len() - 1);
-                self.undo = None;
                 self.edit = None;
             }
             Action::Add(folder) => {
@@ -358,31 +423,31 @@ impl Launcher {
                 self.missing = None;
             }
             Action::Move(from, to) => {
-                self.edit = None;
-                self.query.clear();
-                return self.board.move_to(from, to);
-            }
-            Action::Remove(s) => {
-                self.undo = Some((s, self.board.groups[s.0].links.remove(s.1)));
-                self.edit = None;
-            }
-            Action::Undo => {
-                let Some((slot, link)) = self.undo.take() else {
-                    return false;
-                };
-                if self
-                    .board
-                    .slots()
-                    .any(|(_, l)| key(&l.path) == key(&link.path))
-                {
+                let members = self.members(from);
+                self.highlight = self.board.move_links(&members, to);
+                if self.highlight.is_none() {
                     return false;
                 }
-                let links = &mut self.board.groups[slot.0].links;
-                links.insert(slot.1.min(links.len()), link);
-                self.board.current = slot.0;
+                self.message = format!("{} · {}", tr!("Moved", "Taşındı"), members.len());
                 self.query.clear();
-                self.edit = None;
+                self.filter = None;
             }
+            Action::Remove(s) => {
+                let members = self.members(s);
+                let count = self.board.take_links(&members).len();
+                if count == 0 {
+                    return false;
+                }
+                self.message = format!(
+                    "{} · {count}",
+                    tr!("Removed from Quick Access", "Hızlı Erişim’den kaldırıldı")
+                );
+            }
+            Action::Undo => return self.history(false),
+            Action::Redo => return self.history(true),
+        }
+        if let Some(before) = before {
+            self.remember(before);
         }
         true
     }
@@ -429,6 +494,11 @@ impl RustdownApp {
                 return true;
             }
         }
+        if active && !crate::explorer_ui::row_focused(ctx) && self.quick_access.keys(ctx) {
+            self.save_preferences();
+            ctx.request_repaint();
+            return true;
+        }
         active
             && ctx.memory(|m| {
                 m.focused().is_some_and(|id| {
@@ -448,6 +518,9 @@ impl RustdownApp {
             return;
         }
         self.quick_access.poll();
+        self.quick_access
+            .catalog
+            .sync(ctx, &self.quick_access.board);
         let modal = self.dialog_open();
         let pointer = self.remote.drag_pos.or_else(|| ctx.pointer_latest_pos());
         let changed = egui::CentralPanel::default()
@@ -499,6 +572,50 @@ mod tests {
         assert!(app.quick_access.pending.is_empty());
         Ok(())
     }
+
+    #[test]
+    fn keyboard_batch_actions_do_not_delete_real_files() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let files = ["alpha.txt", "beta.txt", "gamma.txt"].map(|n| folder.path().join(n));
+        for path in &files {
+            std::fs::write(path, "kept")?;
+        }
+        let mut app = RustdownApp::default();
+        app.open_quick_access();
+        app.quick_access.add(0, files.to_vec());
+        let ctx = crate::test_harness::Harness::new().ctx;
+        let frame = |app: &mut RustdownApp, key: Option<(Key, bool)>| {
+            let mut input = crate::diagnostics::diagnostics_raw_input();
+            if let Some((key, ctrl)) = key {
+                input.modifiers = egui::Modifiers {
+                    ctrl,
+                    ..Default::default()
+                };
+                input.events.push(egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: input.modifiers,
+                });
+            }
+            let _ = ctx.run(input, |ctx| {
+                app.quick_access_input(ctx);
+                app.quick_access_frame(ctx);
+            });
+        };
+        frame(&mut app, None);
+        frame(&mut app, None);
+        frame(&mut app, Some((Key::A, true)));
+        assert_eq!(app.quick_access.selected.len(), 3);
+        frame(&mut app, Some((Key::Delete, false)));
+        assert_eq!(app.quick_access.board.slots().count(), 0);
+        assert!(files.iter().all(|f| f.is_file()));
+        frame(&mut app, Some((Key::Z, true)));
+        assert_eq!(app.quick_access.board.slots().count(), 3);
+        Ok(())
+    }
+
     #[test]
     fn groups_undo_and_tray_preferences_round_trip() -> Result<(), String> {
         let mut app = RustdownApp::default();

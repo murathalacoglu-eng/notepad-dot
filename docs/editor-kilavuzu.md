@@ -13,9 +13,15 @@
 
 Alt çubukta Aktarımlar’ın yanındaki dört kareye tıkla. Hızlı Erişim tek sekmede açılır. PROGRAMLAR veya KLASÖRLER grubunu seçip masaüstünden bir ya da birkaç kısayol, dosya veya klasör bırak. Alt çubuktaki simgeye de bırakabilirsin. Ekleme sırasında program çalıştırılmaz.
 
-- Bir simgeye tıklayarak aç. Ad veya yol aramak için arama alanını kullan.
-- **+ Grup** ile yeni bir grup oluştur. Sürükleyerek sırasını değiştir veya başka grubun başlığına bırak.
-- Sağ tıkla adını ya da hedefini değiştirebilir, kaydı kaldırıp **Geri al** ile geri getirebilirsin. Bilgisayarındaki asıl dosya yerinde kalır.
+- **Aç ve bul** — Tek tıkla aç. Ad, grup veya yol aramak için arama alanını kullan. **Liste** görünümü uzun adları ve konumları gösterir. **Simgeler** ile ızgaraya dön.
+- **Sırala** — Geçerli grubun tamamını ada, türe veya uzantıya göre sırala. Örneğin Dosya2, Dosya10’dan önce gelir. İstersen sırayı ters çevir. Sıralama bir kez uygulanır, sonrasında elle düzenleyebilirsin.
+- **Tüm türler** — Yalnızca klasörleri, programları, belgeleri veya başka bir türü göster. Windows kısayolunun hedefi tanınırsa hedefin türü kullanılır. Tanınamayanlar Kısayollar altında kalır.
+- **Çoklu seçim** — **Seç** düğmesine ya da simgenin sol üst kutusuna tıkla. **Ctrl+tık** tek tek, **Shift+tık** aralık seçer. **Tümünü seç** ve **Tersini seç** yalnızca görüntülenen sonuçları etkiler. **Esc** seçimden çıkar.
+- **Taşı** — Seçtiklerini bir grup başlığına sürükle veya **Seçimden grup** ile yeni bir grup oluştur. Mavi çizgi, grupta hangi araya bırakacağını gösterir. Grup başlıklarını da sürükleyerek sıralayabilirsin.
+- **Kaldır** — **Delete** yalnızca seçili kayıtları Hızlı Erişim’den çıkarır. Asıl dosyalar yerinde kalır. **F2** tek kaydın görünen adını değiştirir. Sağ tık menüsünden bir kaydın hedefini değiştirebilirsin.
+- **Geri al ve yinele** — Hızlı Erişim’de **Ctrl+Z**, **Ctrl+Y** veya üstteki düğmelerle son 20 değişikliği geri alıp yinele. Bu geçmiş oturumla sınırlıdır. Kısayollar, grup sırası ve liste görünümü yeniden açıldığında korunur.
+
+Örneğin bir grup içindeki tüm klasörleri ayrı bir gruba taşımak için **Tüm türler → Klasörler → Seç → Tümünü seç → Seçimden grup** adımlarını izle. Gruba ad verip Enter’a bas.
 
 ## Markdown araçları
 

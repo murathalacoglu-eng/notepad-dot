@@ -73,6 +73,40 @@ pub(crate) fn icon_worker(work: impl FnOnce()) {
         }
     }
 }
+/// Read the local target registered in a shell link, without invoking it,
+/// prompting the user, or asking the shell to resolve a missing target.
+#[allow(unsafe_code)]
+pub(crate) fn shortcut_target(path: &std::path::Path) -> Option<(std::path::PathBuf, bool)> {
+    use windows::{
+        Win32::{
+            Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, WIN32_FIND_DATAW},
+            System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile, STGM_READ},
+            UI::Shell::{IShellLinkW, SLGP_RAWPATH, ShellLink},
+        },
+        core::{HSTRING, Interface as _},
+    };
+    let file = HSTRING::from(path.as_os_str());
+    let mut raw = vec![0_u16; 32768];
+    let mut info = WIN32_FIND_DATAW::default();
+    // SAFETY: called on the COM-initialized icon worker. The input and both
+    // output buffers outlive the calls and the COM objects stay on this STA.
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+        let stored: IPersistFile = link.cast().ok()?;
+        stored.Load(&file, STGM_READ).ok()?;
+        link.GetPath(&mut raw, &raw mut info, SLGP_RAWPATH.0 as u32)
+            .ok()?;
+    }
+    let n = raw.iter().position(|&c| c == 0)?;
+    if n == 0 {
+        return None;
+    }
+    Some((
+        String::from_utf16_lossy(&raw[..n]).into(),
+        info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0,
+    ))
+}
+
 pub(crate) mod tray;
 pub(crate) mod workspace;
 

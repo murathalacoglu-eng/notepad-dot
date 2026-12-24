@@ -24,7 +24,26 @@ fn dragging(ui: &Ui) -> bool {
     ui.input(|i| !i.raw.hovered_files.is_empty())
         || DragAndDrop::has_payload_of_type::<PathBuf>(ui.ctx())
 }
-fn item_menu(ui: &mut Ui, board: &Board, slot: Slot, link: &Link, action: &mut Option<Action>) {
+struct GroupDrag(usize);
+fn item_menu(
+    ui: &mut Ui,
+    board: &Board,
+    slot: Slot,
+    link: &Link,
+    count: usize,
+    action: &mut Option<Action>,
+) {
+    if count > 1 {
+        ui.strong(format!("{count} {}", tr!("selected", "seçili")));
+        menu::separator(ui);
+        menu::submenu(ui, tr!("Move to group", "Gruba taşı"), |ui| {
+            super::tools::move_menu(ui, board, slot, true, action);
+        });
+        if Symbol::Delete.row(ui, tr!("Remove selection", "Seçilenleri kaldır")) {
+            *action = Some(Action::Remove(slot));
+        }
+        return;
+    }
     if Symbol::Open.row(ui, tr!("Open", "Aç")) {
         *action = Some(Action::Launch(slot));
     }
@@ -39,11 +58,7 @@ fn item_menu(ui: &mut Ui, board: &Board, slot: Slot, link: &Link, action: &mut O
         *action = Some(Action::Rename(Rename::Item(slot)));
     }
     menu::submenu(ui, tr!("Move to group", "Gruba taşı"), |ui| {
-        for (i, g) in board.groups.iter().enumerate() {
-            if i != slot.0 && Symbol::Folder.row(ui, g.title(i)) {
-                *action = Some(Action::Move(slot, Slot(i, usize::MAX)));
-            }
-        }
+        super::tools::move_menu(ui, board, slot, false, action);
     });
     menu::submenu(ui, tr!("Change target", "Hedefi değiştir"), |ui| {
         if Symbol::Open.row(ui, tr!("File", "Dosya")) {
@@ -61,24 +76,47 @@ fn item_menu(ui: &mut Ui, board: &Board, slot: Slot, link: &Link, action: &mut O
         *action = Some(Action::Remove(slot));
     }
 }
-fn tile(
-    ui: &Ui,
-    rect: Rect,
-    slot: Slot,
-    link: &Link,
+#[derive(Clone, Copy)]
+struct Appearance {
+    list: bool,
+    check: Option<bool>,
+    kind: Option<super::Kind>,
     icon: Option<egui::TextureId>,
     missing: bool,
     highlight: bool,
-) -> egui::Response {
+}
+fn check_rect(rect: Rect, list: bool) -> Rect {
+    Rect::from_center_size(
+        if list {
+            pos2(rect.left() + 16., rect.center().y)
+        } else {
+            rect.min + vec2(13., 13.)
+        },
+        vec2(16., 16.),
+    )
+}
+fn tile(ui: &Ui, rect: Rect, slot: Slot, link: &Link, appearance: Appearance) -> egui::Response {
+    let Appearance {
+        list,
+        check,
+        kind,
+        icon,
+        missing,
+        highlight,
+    } = appearance;
+    let selected = check == Some(true);
     let r = ui
         .interact(rect, ui.id().with(&link.path), Sense::click_and_drag())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
-    let active =
-        r.hovered() || r.has_focus() || highlight || r.dnd_hover_payload::<Slot>().is_some();
+    let active = selected
+        || r.hovered()
+        || r.has_focus()
+        || highlight
+        || r.dnd_hover_payload::<Slot>().is_some();
     let painter = ui.painter_at(rect);
     let accent = ui.visuals().hyperlink_color;
     let fill = if active {
-        accent.gamma_multiply(0.12)
+        accent.gamma_multiply(if selected { 0.19 } else { 0.085 })
     } else {
         ui.visuals().faint_bg_color
     };
@@ -98,28 +136,89 @@ fn tile(
             StrokeKind::Inside,
         );
     }
-    let center = pos2(rect.center().x, rect.top() + 28.);
+    let center = if list {
+        pos2(rect.left() + 48., rect.center().y)
+    } else {
+        pos2(rect.center().x, rect.top() + 28.)
+    };
+    if r.hovered() || check.is_some() || list {
+        let mark = check_rect(rect, list);
+        painter.rect(
+            mark,
+            4.,
+            if selected {
+                accent
+            } else {
+                ui.visuals().panel_fill
+            },
+            Stroke::new(
+                1.,
+                if selected {
+                    accent
+                } else {
+                    ui.visuals().weak_text_color()
+                },
+            ),
+            StrokeKind::Inside,
+        );
+        if selected {
+            let m = mark.center();
+            let pen = Stroke::new(1.8, Color32::WHITE);
+            painter.line_segment([m + vec2(-4., 0.), m + vec2(-1., 3.)], pen);
+            painter.line_segment([m + vec2(-1., 3.), m + vec2(5., -4.)], pen);
+        }
+    }
     if let Some(icon) = icon {
         painter.image(
             icon,
-            Rect::from_center_size(center, vec2(36., 36.)),
+            Rect::from_center_size(center, egui::Vec2::splat(if list { 28. } else { 36. })),
             Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
             Color32::WHITE,
         );
     } else {
         Symbol::Open.draw(&painter, center, ui.visuals().weak_text_color());
     }
-    let label = egui::WidgetText::from(RichText::new(&link.label).size(13.)).into_galley(
-        ui,
-        Some(egui::TextWrapMode::Truncate),
-        rect.width() - 10.,
-        egui::TextStyle::Body,
-    );
-    painter.galley(
-        pos2(center.x - label.size().x / 2., rect.bottom() - 23.),
-        label,
-        ui.visuals().text_color(),
-    );
+    let label_width = if list {
+        (rect.width() - 186.).max(64.)
+    } else {
+        rect.width() - 10.
+    };
+    let label =
+        egui::WidgetText::from(RichText::new(&link.label).size(if list { 14. } else { 13. }))
+            .into_galley(
+                ui,
+                Some(egui::TextWrapMode::Truncate),
+                label_width,
+                egui::TextStyle::Body,
+            );
+    let start = if list {
+        rect.min + vec2(73., 4.)
+    } else {
+        pos2(center.x - label.size().x / 2., rect.bottom() - 23.)
+    };
+    painter.galley(start, label, ui.visuals().text_color());
+    if list {
+        let path =
+            egui::WidgetText::from(RichText::new(link.path.to_string_lossy()).size(12.).weak())
+                .into_galley(
+                    ui,
+                    Some(egui::TextWrapMode::Truncate),
+                    label_width,
+                    egui::TextStyle::Body,
+                );
+        painter.galley(start + vec2(0., 19.), path, ui.visuals().weak_text_color());
+        if rect.width() > 305.
+            && let Some(k) = kind
+        {
+            painter.text(
+                rect.right_center() - vec2(14., 0.),
+                Align2::RIGHT_CENTER,
+                k.title(),
+                FontId::proportional(12.),
+                ui.visuals().weak_text_color(),
+            );
+        }
+    }
     r.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &link.label)
     });
@@ -128,6 +227,9 @@ fn tile(
     }
     r.on_hover_ui(|ui| {
         ui.strong(&link.label);
+        if let Some(k) = kind {
+            ui.weak(k.title());
+        }
         ui.weak(link.path.to_string_lossy());
     })
 }
@@ -218,6 +320,11 @@ impl Launcher {
                     .desired_width(200.)
                     .margin(vec2(9., 6.)),
             );
+            if field.changed() {
+                self.clear_selection();
+                self.filter = None;
+                self.message.clear();
+            }
             if std::mem::take(&mut self.focus_search) {
                 field.request_focus();
             }
@@ -225,6 +332,8 @@ impl Launcher {
                 && (ui.small_button("×").clicked() || ui.input(|i| i.key_pressed(Key::Escape)))
             {
                 self.query.clear();
+                self.clear_selection();
+                self.filter = None;
                 field.request_focus();
             }
             if field.lost_focus()
@@ -245,14 +354,21 @@ impl Launcher {
             if ui.button(tr!("＋ Group", "＋ Grup")).clicked() {
                 *action = Some(Action::Rename(Rename::New));
             }
-            if self.undo.is_some() && ui.button(tr!("Undo", "Geri al")).clicked() {
-                *action = Some(Action::Undo);
-            }
+            self.controls(ui, action);
         });
         changed
     }
 
-    fn filtered(&self) -> Vec<Slot> {
+    pub(super) fn filtered(&self) -> Vec<Slot> {
+        self.filter_results(self.search_results())
+    }
+    pub(super) fn filter_results(&self, mut items: Vec<Slot>) -> Vec<Slot> {
+        if let Some(kind) = self.filter {
+            items.retain(|s| self.board.link(*s).and_then(|l| self.catalog.kind(l)) == Some(kind));
+        }
+        items
+    }
+    pub(super) fn search_results(&self) -> Vec<Slot> {
         let needle = crate::explorer_ui::fold_name(self.query.trim());
         let b = &self.board;
         if needle.is_empty() {
@@ -283,13 +399,22 @@ impl Launcher {
                     for (i, group) in self.board.groups.iter().enumerate() {
                         let selected = self.board.current == i && self.query.is_empty();
                         let label = format!("{}   {}", group.title(i), group.links.len());
-                        let r =
-                            ui.selectable_label(selected, RichText::new(label).strong().size(13.));
+                        let r = ui.add(
+                            egui::Button::selectable(
+                                selected,
+                                RichText::new(label).strong().size(13.),
+                            )
+                            .sense(Sense::click_and_drag()),
+                        );
+                        if r.drag_started() {
+                            r.dnd_set_drag_payload(GroupDrag(i));
+                        }
                         self.targets.push((r.rect.intersect(ui.clip_rect()), i));
                         if r.clicked() {
                             *action = Some(Action::Select(i));
                         }
-                        if r.dnd_hover_payload::<Slot>().is_some()
+                        if r.dnd_hover_payload::<GroupDrag>().is_some()
+                            || r.dnd_hover_payload::<Slot>().is_some()
                             || dragging(ui) && pointer.is_some_and(|p| r.rect.contains(p))
                         {
                             ui.painter().rect_stroke(
@@ -299,14 +424,18 @@ impl Launcher {
                                 StrokeKind::Inside,
                             );
                         }
-                        if let Some(from) = r.dnd_release_payload::<Slot>() {
+                        if DragAndDrop::has_payload_of_type::<GroupDrag>(ui.ctx()) {
+                            if let Some(from) = r.dnd_release_payload::<GroupDrag>() {
+                                *action = Some(Action::ShiftGroup(from.0, i));
+                            }
+                        } else if let Some(from) = r.dnd_release_payload::<Slot>() {
                             *action = Some(Action::Move(*from, Slot(i, usize::MAX)));
                         }
                         menu::context_menu(&r, |ui| {
                             if Symbol::Rename.row(ui, tr!("Rename", "Yeniden adlandır")) {
                                 *action = Some(Action::Rename(Rename::Group(i)));
                             }
-                            if i >= 2
+                            if self.board.groups.len() > 2
                                 && group.links.is_empty()
                                 && Symbol::Close.row(ui, tr!("Remove", "Kaldır"))
                             {
@@ -323,7 +452,7 @@ impl Launcher {
         let mut changed = false;
         let dropping = dragging(ui) && pointer.is_some_and(|p| ui.max_rect().contains(p));
         let width = ui.available_width().clamp(100., 1080.);
-        ui.add_space((ui.available_height() * 0.06).min(44.));
+        ui.add_space((ui.available_height() * 0.03).min(26.));
         let mut area = ui.available_rect_before_wrap();
         area.min.x = area.center().x - width / 2.;
         area.max.x = area.min.x + width;
@@ -335,16 +464,19 @@ impl Launcher {
                 self.groups(ui, pointer, &mut action);
                 ui.add_space(3.);
                 ui.separator();
-                let items = self.filtered();
-                let hint = if dropping || items.is_empty() && self.query.is_empty() {
+                let items = self.actions(ui, &mut action);
+                let list = self.board.list;
+                let mut pick = None;
+                let mut reset = false;
+                let hint = if dropping
+                    || items.is_empty() && self.query.is_empty() && self.filter.is_none()
+                {
                     tr!(
                         "Drop shortcuts, files or folders here",
                         "Kısayolları, dosyaları veya klasörleri buraya bırakın"
                     )
                 } else if items.is_empty() {
                     tr!("No results", "Sonuç yok")
-                } else if !self.message.is_empty() {
-                    &self.message
                 } else {
                     ""
                 };
@@ -352,13 +484,23 @@ impl Launcher {
                     ui.add(egui::Label::new(RichText::new(hint).weak()).truncate())
                         .on_hover_text(hint);
                 }
-                let gap = 9.;
-                let cols = ((ui.available_width() / 111.) as usize).max(1);
+                let gap = if list { 3. } else { 9. };
+                let cols = if list {
+                    1
+                } else {
+                    ((ui.available_width() / 111.) as usize).max(1)
+                };
                 let step = (ui.available_width() - 12.) / cols as f32;
-                let height = 87.;
+                let height = if list { 48. } else { 87. };
                 let board = &self.board;
                 let scroll = egui::ScrollArea::vertical()
-                    .id_salt(("access_tiles", board.current, self.query.is_empty()))
+                    .id_salt((
+                        "access_tiles",
+                        board.current,
+                        self.query.is_empty(),
+                        list,
+                        self.filter.map(|k| k as u8),
+                    ))
                     .auto_shrink([false, false]);
                 scroll.show_viewport(ui, |ui, view| {
                     let origin = ui.min_rect().min;
@@ -377,9 +519,9 @@ impl Launcher {
                         );
                     }
                     let first = (view.top().max(0.) / height) as usize * cols;
-                    let last =
+                    let end_index =
                         (((view.bottom() / height).ceil() as usize + 1) * cols).min(items.len());
-                    for (index, &slot) in items.iter().enumerate().take(last).skip(first) {
+                    for (index, &slot) in items.iter().enumerate().take(end_index).skip(first) {
                         let Some(link) = board.link(slot) else {
                             continue;
                         };
@@ -396,17 +538,66 @@ impl Launcher {
                             rect,
                             slot,
                             link,
-                            self.icons.get(&link.path),
-                            self.missing.as_ref() == Some(&link.path),
-                            self.highlight == Some(slot),
+                            Appearance {
+                                list,
+                                kind: self.catalog.kind(link),
+                                icon: self.icons.get(&link.path),
+                                missing: self.missing.as_ref() == Some(&link.path),
+                                highlight: self.highlight == Some(slot),
+                                check: self.selecting.then(|| self.selected.contains(&slot)),
+                            },
                         );
                         if r.clicked() {
-                            action = Some(Action::Launch(slot));
+                            let mods = ui.input(|i| i.modifiers);
+                            let checkbox = r
+                                .interact_pointer_pos()
+                                .is_some_and(|p| check_rect(rect, list).expand(4.).contains(p));
+                            if self.selecting || mods.ctrl || mods.shift || checkbox {
+                                pick = Some((slot, mods.shift, mods.ctrl));
+                            } else {
+                                action = Some(Action::Launch(slot));
+                            }
                         }
-                        if let Some(source) = r.dnd_release_payload::<Slot>() {
-                            action = Some(Action::Move(*source, slot));
+                        if r.secondary_clicked() && !self.selected.contains(&slot) {
+                            reset = true;
                         }
-                        menu::context_menu(&r, |ui| item_menu(ui, board, slot, link, &mut action));
+                        if r.dnd_hover_payload::<Slot>().is_some() {
+                            let after = pointer.is_some_and(|p| {
+                                if list {
+                                    p.y > rect.center().y
+                                } else {
+                                    p.x > rect.center().x
+                                }
+                            });
+                            let pen = Stroke::new(3., ui.visuals().hyperlink_color);
+                            if list {
+                                ui.painter().hline(
+                                    rect.x_range(),
+                                    if after { rect.bottom() } else { rect.top() },
+                                    pen,
+                                );
+                            } else {
+                                ui.painter().vline(
+                                    if after { rect.right() } else { rect.left() },
+                                    rect.y_range(),
+                                    pen,
+                                );
+                            }
+                            if let Some(source) = r.dnd_release_payload::<Slot>() {
+                                action = Some(Action::Move(
+                                    *source,
+                                    Slot(slot.0, slot.1 + usize::from(after)),
+                                ));
+                            }
+                        }
+                        let count = if self.selected.contains(&slot) {
+                            self.selected.len()
+                        } else {
+                            1
+                        };
+                        menu::context_menu(&r, |ui| {
+                            item_menu(ui, board, slot, link, count, &mut action);
+                        });
                     }
                     if items.is_empty() && ui.available_height() > 116. {
                         let center = origin + vec2(width / 2., 82.);
@@ -439,9 +630,40 @@ impl Launcher {
                         }
                     }
                 });
+                if reset {
+                    self.clear_selection();
+                }
+                if let Some((s, shift, ctrl)) = pick {
+                    self.pick(s, &items, shift, ctrl);
+                    self.grid_focus = true;
+                    self.message.clear();
+                }
                 self.highlight = None;
             });
         });
+        if let Some(from) = DragAndDrop::payload::<Slot>(ui.ctx())
+            && let Some(pos) = pointer
+        {
+            let n = if self.selected.contains(&from) {
+                self.selected.len()
+            } else {
+                1
+            };
+            let label = format!("{}  ·  {n}", tr!("Move", "Taşı"));
+            let overlay = ui.ctx().layer_painter(egui::LayerId::new(
+                egui::Order::Tooltip,
+                Id::new("access_drag"),
+            ));
+            let rect = Rect::from_min_size(pos + vec2(12., 14.), vec2(96., 28.));
+            overlay.rect_filled(rect, 6., Color32::from_rgb(0, 100, 186));
+            overlay.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                label,
+                FontId::proportional(13.),
+                Color32::WHITE,
+            );
+        }
         if dropping {
             ui.painter().rect_stroke(
                 ui.max_rect().shrink(2.),
