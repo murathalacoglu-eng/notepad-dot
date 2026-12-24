@@ -92,13 +92,15 @@ pub(crate) enum SidebarPage {
     Vnc,
     #[cfg(windows)]
     Browser,
+    #[cfg(windows)]
+    Database,
 }
 
 impl SidebarPage {
     #[cfg(not(windows))]
     pub(crate) const ALL: [Self; 3] = [Self::Folders, Self::Recent, Self::Drafts];
     #[cfg(windows)]
-    pub(crate) const ALL: [Self; 7] = [
+    pub(crate) const ALL: [Self; 8] = [
         Self::Folders,
         Self::Recent,
         Self::Drafts,
@@ -106,6 +108,7 @@ impl SidebarPage {
         Self::Rdp,
         Self::Vnc,
         Self::Browser,
+        Self::Database,
     ];
 
     pub(crate) fn rail_title(self) -> &'static str {
@@ -113,6 +116,8 @@ impl SidebarPage {
             Self::Recent => tr!("HISTORY", "GEÇMİŞ"),
             Self::Drafts => tr!("DRAFTS", "TASLAKLAR"),
             Self::Folders => tr!("FOLDERS", "KLASÖRLER"),
+            #[cfg(windows)]
+            Self::Database => "DB",
             #[cfg(windows)]
             _ => self.title(),
         }
@@ -130,6 +135,8 @@ impl SidebarPage {
             Self::Vnc => "VNC",
             #[cfg(windows)]
             Self::Browser => tr!("BROWSER", "TARAYICI"),
+            #[cfg(windows)]
+            Self::Database => tr!("DATABASE", "VERİTABANI"),
         }
     }
 }
@@ -155,6 +162,8 @@ impl SidebarTab {
             Self::Page(SidebarPage::Vnc) => "vnc",
             #[cfg(windows)]
             Self::Page(SidebarPage::Browser) => "browser",
+            #[cfg(windows)]
+            Self::Page(SidebarPage::Database) => "database",
             Self::Ftp => "ftp",
         }
     }
@@ -199,6 +208,8 @@ impl Default for SidebarOrder {
                 SidebarTab::Page(SidebarPage::Vnc),
                 #[cfg(windows)]
                 SidebarTab::Page(SidebarPage::Browser),
+                #[cfg(windows)]
+                SidebarTab::Page(SidebarPage::Database),
             ],
         }
     }
@@ -1077,6 +1088,14 @@ impl RustdownApp {
                 );
             }
             #[cfg(windows)]
+            SidebarTab::Page(SidebarPage::Database) => {
+                ui.horizontal(|ui| {
+                    explorer_ui::pin_button(ui, self.explorer.pinned, commands);
+                    self.remote.connection_header(ui, tab);
+                });
+                self.remote.database_panel(ui);
+            }
+            #[cfg(windows)]
             SidebarTab::Page(SidebarPage::Ssh) => {
                 ui.horizontal(|ui| {
                     ui.add_space(3.);
@@ -1705,6 +1724,16 @@ mod tests {
             fresh.tab_order.side(SidebarTab::Page(SidebarPage::Ssh)),
             Side::Right
         );
+        #[cfg(windows)]
+        {
+            assert_eq!(SidebarPage::Database.rail_title(), "DB");
+            let prior: SidebarOrder = toml::from_str(r#"left = ["browser","ftp"]"#)?;
+            assert_eq!(
+                prior.right.last(),
+                Some(&SidebarTab::Page(SidebarPage::Database))
+            );
+            assert_eq!(prior.left[0], SidebarTab::Page(SidebarPage::Browser));
+        }
         let custom: SidebarOrder = toml::from_str(
             r#"left = ["ftp", "drafts"]
                right = ["folders", "ftp"]"#,
@@ -1731,7 +1760,7 @@ mod tests {
         let mut app = RustdownApp::default();
         // Exercise the original all-left layout and a drop on an empty edge.
         app.explorer.tab_order = toml::from_str(
-            r#"left = ["folders", "recent", "drafts", "ssh", "ftp", "rdp", "vnc", "browser"]"#,
+            r#"left = ["folders", "recent", "drafts", "ssh", "ftp", "rdp", "vnc", "browser", "database"]"#,
         )?;
         app.explorer.pinned = true;
         app.show_sidebar_page(SidebarPage::Folders);

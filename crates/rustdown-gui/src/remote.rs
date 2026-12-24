@@ -1,6 +1,8 @@
 //! Remote documents belong to their opening account, not the current sidebar.
 mod activity;
 mod compare;
+#[cfg(windows)]
+pub(crate) mod database;
 pub(crate) mod desktop;
 pub(crate) mod drag;
 pub(crate) mod links;
@@ -431,6 +433,8 @@ impl View {
 pub(crate) struct Remote {
     #[cfg(windows)]
     pub(crate) work: work::Workspace,
+    #[cfg(windows)]
+    pub(crate) db: database::Workspace,
     links: links::State,
     pub(crate) desktop: desktop::Desktop,
     peer: Option<String>,

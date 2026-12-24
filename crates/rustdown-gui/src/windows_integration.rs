@@ -72,7 +72,7 @@ const UNREGISTERED: &str = concat!(
 #[derive(Default)]
 pub(crate) struct WindowsState {
     #[cfg(windows)]
-    bold_key: Option<crate::win_ffi::BoldKey>,
+    bold_key: Option<crate::win_ffi::LocalKey>,
     /// Requests from later launches; `Some` only in the primary instance.
     inbox: Option<Inbox>,
     /// Outcome of the last file-association command, shown until dismissed.
@@ -403,7 +403,7 @@ impl RustdownApp {
         if hwnd != 0 && self.wants_bold_key(ctx) {
             self.windows
                 .bold_key
-                .get_or_insert_with(|| crate::win_ffi::BoldKey::for_editor(hwnd, ctx));
+                .get_or_insert_with(|| crate::win_ffi::LocalKey::for_editor(hwnd, ctx));
         } else {
             self.windows.bold_key = None;
         }
@@ -414,7 +414,7 @@ impl RustdownApp {
         self.windows
             .bold_key
             .as_ref()
-            .is_some_and(crate::win_ffi::BoldKey::take_press)
+            .is_some_and(crate::win_ffi::LocalKey::take_press)
             && self.wants_bold_key(ctx)
     }
 

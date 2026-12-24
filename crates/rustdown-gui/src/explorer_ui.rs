@@ -1026,6 +1026,8 @@ pub(crate) fn sidebar_tabs(
                 }
             }
             #[cfg(windows)]
+            Some(SidebarPage::Database) => crate::remote::database::icon(painter, center, accent),
+            #[cfg(windows)]
             Some(SidebarPage::Ssh) => {
                 crate::connection_icon::ssh(painter, center, visuals.dark_mode);
             }
@@ -1074,7 +1076,11 @@ pub(crate) fn sidebar_tabs(
         {
             remote.drop_remote(&item);
         }
-        let tip = title;
+        let tip = match page {
+            #[cfg(windows)]
+            Some(SidebarPage::Database) => SidebarPage::Database.title(),
+            _ => title,
+        };
         response
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .on_hover_text(tip);

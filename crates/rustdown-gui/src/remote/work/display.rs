@@ -31,15 +31,27 @@ pub(super) struct Zoom {
 }
 impl Zoom {
     pub(super) fn controls(&mut self, ui: &mut Ui, size: Vec2) {
-        let title = if self.percent == 0 {
+        let title = if self.percent == u16::MAX {
+            tr!("Fill", "Doldur").to_owned()
+        } else if self.percent == 0 {
             tr!("Fit", "Sığdır").to_owned()
         } else {
             format!("{}%", self.percent)
         };
-        ui.menu_button(title, |ui| {
+        ui.menu_button(format!("{title}  ▾"), |ui| {
             ui.weak(format!("{} × {}", size.x as u32, size.y as u32));
             if ui
                 .selectable_value(&mut self.percent, 0, tr!("Smart sizing", "Akıllı boyut"))
+                .clicked()
+            {
+                ui.close();
+            }
+            if ui
+                .selectable_value(
+                    &mut self.percent,
+                    u16::MAX,
+                    tr!("Stretch to fill", "Ekrana yay"),
+                )
                 .clicked()
             {
                 ui.close();
@@ -65,7 +77,11 @@ impl Zoom {
                     }
                 }
             });
-            let mut value = if self.percent == 0 { 100 } else { self.percent };
+            let mut value = if matches!(self.percent, 0 | u16::MAX) {
+                100
+            } else {
+                self.percent
+            };
             if ui
                 .add(egui::Slider::new(&mut value, 25..=250).suffix("%"))
                 .changed()

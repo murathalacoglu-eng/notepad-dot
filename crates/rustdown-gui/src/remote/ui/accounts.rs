@@ -20,6 +20,8 @@ impl Remote {
             #[cfg(windows)]
             SidebarTab::Page(crate::explorer::SidebarPage::Ssh) => Scope::Ssh,
             #[cfg(windows)]
+            SidebarTab::Page(crate::explorer::SidebarPage::Database) => Scope::Database,
+            #[cfg(windows)]
             SidebarTab::Page(page) => Scope::Desktop(crate::remote::work::Kind::page(page)),
             #[cfg(not(windows))]
             SidebarTab::Page(_) => return,
@@ -37,6 +39,8 @@ impl Remote {
             }
             if icon_button(ui, Icon::Add, tr!("New connection", "Yeni bağlantı")).clicked() {
                 match scope {
+                    #[cfg(windows)]
+                    Scope::Database => self.db.add_menu(),
                     #[cfg(windows)]
                     Scope::Desktop(k) => self.work.new_profile(k),
                     #[cfg(windows)]
@@ -78,6 +82,7 @@ impl Remote {
             #[cfg(windows)]
             {
                 use crate::remote::work::Kind;
+                ui.selectable_value(&mut scope, Scope::Database, tr!("Database", "Veritabanı"));
                 for kind in [Kind::Rdp, Kind::Vnc, Kind::Browser] {
                     ui.selectable_value(&mut scope, Scope::Desktop(kind), kind.label());
                 }
@@ -153,6 +158,7 @@ mod tests {
             for (tab, scope) in [
                 (SidebarTab::Ftp, Scope::Files),
                 (SidebarTab::Page(SidebarPage::Ssh), Scope::Ssh),
+                (SidebarTab::Page(SidebarPage::Database), Scope::Database),
                 (
                     SidebarTab::Page(SidebarPage::Rdp),
                     Scope::Desktop(Kind::Rdp),

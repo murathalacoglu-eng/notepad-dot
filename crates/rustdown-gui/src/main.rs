@@ -111,6 +111,7 @@ mod table_edit;
 mod terminal;
 #[cfg(test)]
 mod test_harness;
+mod text_diff;
 #[cfg(test)]
 #[allow(clippy::float_cmp)]
 mod text_size_tests;
@@ -727,7 +728,8 @@ impl eframe::App for RustdownApp {
         self.tick_spelling(ctx);
         self.poll_pdf_export(ctx);
         #[cfg(windows)]
-        let work_keys = self.quick_access_input(ctx) || self.workspace_keys(ctx);
+        let work_keys =
+            self.database_keys(ctx) || self.quick_access_input(ctx) || self.workspace_keys(ctx);
         #[cfg(not(windows))]
         let work_keys = false;
         if !work_keys {
@@ -766,6 +768,8 @@ impl eframe::App for RustdownApp {
         }
         #[cfg(windows)]
         self.workspace_frame(ctx);
+        #[cfg(windows)]
+        self.database_frame(ctx);
         #[cfg(windows)]
         self.quick_access_frame(ctx);
         if self.tab().connection.is_none() {
@@ -806,6 +810,8 @@ impl eframe::App for RustdownApp {
         self.sync_bold_key(ctx);
         #[cfg(windows)]
         self.workspace_finish(ctx);
+        #[cfg(windows)]
+        self.database_finish(ctx);
         self.track_window_state(ctx);
         self.update_viewport_title(ctx);
         self.flush_window_close(ctx);

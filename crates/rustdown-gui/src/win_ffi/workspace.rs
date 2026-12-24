@@ -129,7 +129,7 @@ struct RdpControl {
     client: IDispatch,
     child: Child,
     viewport: Child,
-    shown: Option<(RECT, RECT)>,
+    shown: Option<(RECT, RECT, Option<RECT>)>,
     _ole: Apartment,
 }
 impl RdpControl {
@@ -257,12 +257,23 @@ impl RdpControl {
         area: Option<egui::Rect>,
         scale: f32,
         canvas: Option<egui::Rect>,
+        toolbar: Option<egui::Rect>,
     ) {
-        let rect = area.map(|r| (bounds(r, scale), bounds(canvas.unwrap_or(r), scale)));
+        let rect = area.map(|r| {
+            let cutout = toolbar
+                .map(|bar| bar.intersect(r))
+                .filter(egui::Rect::is_positive);
+            (
+                bounds(r, scale),
+                bounds(canvas.unwrap_or(r), scale),
+                cutout.map(|bar| bounds(bar, scale)),
+            )
+        });
         if self.shown == rect {
             return;
         }
         let visibility_changed = self.shown.is_some() != rect.is_some();
+        let had_cutout = self.shown.is_some_and(|(_, _, cutout)| cutout.is_some());
         self.shown = rect;
         // SAFETY: both HWNDs were created on this STA and remain owned by this control.
         unsafe {
@@ -272,7 +283,10 @@ impl RdpControl {
                 use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
                 let _ = EnableWindow(self.viewport.0, rect.is_some());
             }
-            if let Some((clip, content)) = rect {
+            if let Some((clip, content, cutout)) = rect {
+                if cutout.is_some() || had_cutout {
+                    self.clip_toolbar(clip, cutout);
+                }
                 let flags = SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOZORDER;
                 let _ = SetWindowPos(
                     self.child.0,
@@ -294,13 +308,52 @@ impl RdpControl {
                 );
             } else {
                 let _ = ShowWindow(self.viewport.0, SW_HIDE);
+                if had_cutout {
+                    self.clip_toolbar(RECT::default(), None);
+                }
             }
+        }
+    }
+    // The native ActiveX window sits above egui. Exclude just the floating bar
+    // from its hit area, keeping the remote desktop at the same size and position.
+    #[allow(unsafe_code)]
+    fn clip_toolbar(&self, clip: RECT, bar: Option<RECT>) {
+        use windows_sys::Win32::Graphics::Gdi::{
+            CombineRgn, CreateRectRgn, DeleteObject, RGN_DIFF, RGN_ERROR, SetWindowRgn,
+        };
+        let window = self.viewport.0.0;
+        // SAFETY: this STA owns the viewport. SetWindowRgn takes ownership only
+        // on success. The temporary subtraction region always belongs to us.
+        unsafe {
+            if let Some(bar) = bar {
+                let outer = CreateRectRgn(0, 0, clip.right - clip.left, clip.bottom - clip.top);
+                let hole = CreateRectRgn(
+                    bar.left - clip.left,
+                    bar.top - clip.top,
+                    bar.right - clip.left,
+                    bar.bottom - clip.top,
+                );
+                let applied = !outer.is_null()
+                    && !hole.is_null()
+                    && CombineRgn(outer, outer, hole, RGN_DIFF) != RGN_ERROR
+                    && SetWindowRgn(window, outer, 1) != 0;
+                if !hole.is_null() {
+                    DeleteObject(hole);
+                }
+                if applied {
+                    return;
+                }
+                if !outer.is_null() {
+                    DeleteObject(outer);
+                }
+            }
+            SetWindowRgn(window, std::ptr::null_mut(), 1);
         }
     }
 }
 impl Drop for RdpControl {
     fn drop(&mut self) {
-        self.place(None, 1., None);
+        self.place(None, 1., None, None);
         if self.state() > 0 {
             let _ = invoke(&self.client, "Disconnect", DISPATCH_METHOD, None);
         }
@@ -854,7 +907,7 @@ mod tests {
             let mut c = RdpControl::new(host.0.0 as isize, &p, w, h)?;
             let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(320., 180.));
             for area in [Some(rect), None, Some(rect)] {
-                c.place(area, 1., None);
+                c.place(area, 1., None, None);
                 // SAFETY: the viewport belongs to this test's live RDP control.
                 #[allow(unsafe_code)]
                 let enabled = unsafe {
@@ -862,6 +915,37 @@ mod tests {
                 };
                 assert_eq!(enabled.as_bool(), area.is_some());
             }
+            // Verify the physical viewport region, including a nonzero origin
+            // and a scaled monitor. The remote caption at the right stays live.
+            let area = rect.translate(egui::vec2(30., 50.));
+            for dx in [0., -50., 50.] {
+                let bar = egui::Rect::from_min_size(
+                    area.min + egui::vec2(110. + dx, 0.),
+                    egui::vec2(100., 24.),
+                );
+                c.place(Some(area), 1.5, None, Some(bar));
+                use windows_sys::Win32::Graphics::Gdi::{
+                    CreateRectRgn, DeleteObject, GetWindowRgn, PtInRegion, RGN_ERROR,
+                };
+                // SAFETY: the control owns a live HWND. We own this copy of the region.
+                #[allow(unsafe_code)]
+                let hit = unsafe {
+                    let r = CreateRectRgn(0, 0, 0, 0);
+                    assert!(!r.is_null());
+                    let ok = GetWindowRgn(c.viewport.0.0, r) != RGN_ERROR;
+                    let x = ((160. + dx) * 1.5) as i32;
+                    let result = (
+                        ok,
+                        PtInRegion(r, x, 5),
+                        PtInRegion(r, 475, 5),
+                        PtInRegion(r, x, 40),
+                    );
+                    DeleteObject(r);
+                    result
+                };
+                assert!(hit.0 && hit.1 == 0 && hit.2 != 0 && hit.3 != 0);
+            }
+            c.place(Some(area), 1.5, None, None);
             assert_eq!(c.state(), 0);
             assert_eq!(i32::try_from(&get(&c.client, "DesktopWidth")?)?, w);
             assert_eq!(i32::try_from(&get(&c.client, "DesktopHeight")?)?, h);
@@ -874,19 +958,40 @@ mod tests {
     fn native_desktop_browser_loopback() -> std::result::Result<(), Box<dyn std::error::Error>> {
         use std::io::{Read as _, Write as _};
         let parent = parent()?;
-        let l = std::net::TcpListener::bind("127.0.0.1:0")?;
-        let host = format!("http://{}/", l.local_addr()?);
-        let _worker = std::thread::spawn(move || {
-            if let Ok((mut stream, _)) = l.accept() {
-                let _ = stream.read(&mut [0u8; 2048]);
-                let _=stream.write_all(b"HTTP/1.1 200 OK\r\nContent-type: text/html\r\nConnection: close\r\n\r\n<title>NotepadQA</title>ok");
-            }
-        });
+        let base = tempfile::tempdir()?;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let host = format!("http://{}/", listener.local_addr()?);
+        listener.set_nonblocking(true)?;
         let mut p = Profile::default();
         p.host = host;
         p.test_key();
-        let control = Web::new(parent.0.0 as isize, &p)?;
-        wait_for_browser(&control)
+        let control = Web::with_base(parent.0.0 as isize, &p, base.path())?;
+        // A speculative browser connection can precede the real GET. Serve
+        // every request until navigation finishes, with bounded waits.
+        let (stop, stopped) = std::sync::mpsc::channel::<()>();
+        let worker = std::thread::spawn(move || {
+            use std::time::Duration;
+            while matches!(
+                stopped.recv_timeout(Duration::from_millis(5)),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+            ) {
+                if let Ok((mut stream, _)) = listener.accept() {
+                    stream.set_nonblocking(false)?;
+                    stream.set_read_timeout(Some(Duration::from_millis(250)))?;
+                    stream.set_write_timeout(Some(Duration::from_millis(250)))?;
+                    if stream.read(&mut [0u8; 2048]).is_ok_and(|n| n > 0) {
+                        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n<title>NotepadQA</title>ok");
+                    }
+                }
+            }
+            Ok::<_, std::io::Error>(())
+        });
+        let navigation = wait_for_browser(&control);
+        drop(stop);
+        worker.join().map_err(|_| "loopback server stopped")??;
+        navigation?;
+        assert_eq!(control.data().title, "NotepadQA");
+        Ok(())
     }
     // Supply an ephemeral self-signed PKCS#12 fixture for a loopback-only test.
     #[test]

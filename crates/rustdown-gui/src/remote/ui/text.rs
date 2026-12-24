@@ -51,6 +51,8 @@ impl Remote {
                 ui.selectable_value(&mut scope, Scope::Files, "FTP / SFTP");
                 ui.selectable_value(&mut scope, Scope::Ssh, "SSH");
                 #[cfg(windows)]
+                ui.selectable_value(&mut scope, Scope::Database, tr!("Database", "Veritabanı"));
+                #[cfg(windows)]
                 for k in [
                     crate::remote::work::Kind::Rdp,
                     crate::remote::work::Kind::Vnc,

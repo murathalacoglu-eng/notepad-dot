@@ -4,12 +4,21 @@ use std::{
     sync::mpsc,
     time::{Duration, Instant},
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_RETURN};
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, MSG, MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, PM_REMOVE,
-    PeekMessageW, QS_ALLINPUT, TranslateMessage, WM_KEYDOWN, WM_KEYUP, WM_QUIT,
+    PeekMessageW, QS_ALLINPUT, TranslateMessage, WM_KEYDOWN, WM_KEYUP, WM_QUIT, WM_SYSKEYDOWN,
+    WM_SYSKEYUP,
 };
 
-type Placement = (Option<egui::Rect>, f32, Option<egui::Rect>, bool);
+#[derive(Clone, Copy, PartialEq)]
+struct Placement {
+    area: Option<egui::Rect>,
+    scale: f32,
+    canvas: Option<egui::Rect>,
+    expanded: bool,
+    toolbar: Option<egui::Rect>,
+}
 type Status = Result<bool, String>;
 enum Event {
     Ready(bool),
@@ -23,6 +32,7 @@ pub(crate) struct Rdp {
     events: mpsc::Receiver<Update>,
     shown: Option<Placement>,
     pub(crate) canvas: Option<egui::Rect>,
+    pub(crate) toolbar: Option<egui::Rect>,
     last_change: Instant,
     ready: bool,
     fullscreen: Option<bool>,
@@ -55,6 +65,7 @@ impl Rdp {
             events,
             shown: None,
             canvas: None,
+            toolbar: None,
             last_change: Instant::now(),
             ready: false,
             fullscreen: None,
@@ -90,7 +101,13 @@ impl Rdp {
         Ok(self.ready)
     }
     pub(crate) fn place(&mut self, area: Option<egui::Rect>, scale: f32) {
-        let update = (area, scale, area.and(self.canvas), self.expanded);
+        let update = Placement {
+            area,
+            scale,
+            canvas: area.and(self.canvas),
+            expanded: self.expanded,
+            toolbar: area.and(self.toolbar).filter(|_| self.expanded),
+        };
         if self.shown != Some(update) {
             self.shown = Some(update);
             let _ = self.positions.send(update);
@@ -127,8 +144,13 @@ fn run(
                 Err(mpsc::TryRecvError::Empty) => break,
             }
         }
-        client.place(position.0, position.1, position.2);
-        if started.is_none() && position.0.is_some() {
+        client.place(
+            position.area,
+            position.scale,
+            position.canvas,
+            position.toolbar,
+        );
+        if started.is_none() && position.area.is_some() {
             started = Some(Instant::now());
             client.connect().map_err(|e| e.to_string())?;
         }
@@ -155,7 +177,7 @@ fn run(
                 }
             }
         }
-        if !pump(Some((tx, position.3))) {
+        if !pump(Some((tx, position.expanded))) {
             return Ok(());
         }
     }
@@ -174,13 +196,21 @@ fn pump(tx: Option<(&mpsc::Sender<Update>, bool)>) -> bool {
             if msg.message == WM_QUIT {
                 return false;
             }
-            // F11 belongs to this viewer even with focus inside the ActiveX child.
-            // Only consume keys from our own STA, ignoring auto-repeat.
+            // In a split view, the focused STA identifies the pane to expand.
             if let Some((tx, expanded)) = tx
-                && matches!(msg.message, WM_KEYDOWN | WM_KEYUP)
-                && (msg.wParam.0 == 122 || expanded && msg.wParam.0 == 27)
+                && matches!(
+                    msg.message,
+                    WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP
+                )
+                && (msg.wParam.0 == 122
+                    || expanded && msg.wParam.0 == 27
+                    || msg.wParam.0 == usize::from(VK_RETURN.0)
+                        && GetKeyState(i32::from(VK_CONTROL.0)) < 0
+                        && GetKeyState(i32::from(VK_MENU.0)) < 0)
             {
-                if msg.message == WM_KEYDOWN && msg.lParam.0 & (1 << 30) == 0 {
+                if matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN)
+                    && msg.lParam.0 & (1 << 30) == 0
+                {
                     let _ = tx.send(Ok(if msg.wParam.0 == 27 {
                         Event::ExitFullscreen
                     } else {

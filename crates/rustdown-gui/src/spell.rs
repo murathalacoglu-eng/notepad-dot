@@ -165,27 +165,15 @@ pub(crate) fn find_misspellings(text: &str, checker: &dyn Checker) -> Vec<Misspe
 /// ones touching it go.
 #[must_use]
 pub(crate) fn carry_over(old: &str, new: &str, misspellings: &[Misspelling]) -> Vec<Misspelling> {
-    if old == new {
+    if misspellings.is_empty() {
+        return Vec::new();
+    }
+    let (prefix, suffix) = crate::text_diff::unchanged(old, new);
+    if prefix == old.len() && prefix == new.len() {
         return misspellings.to_vec();
     }
-    let (a, b) = (old.as_bytes(), new.as_bytes());
-    let mut prefix = a.iter().zip(b).take_while(|(x, y)| x == y).count();
-    while !new.is_char_boundary(prefix) || !old.is_char_boundary(prefix) {
-        prefix -= 1;
-    }
-    let most = a.len().min(b.len()) - prefix;
-    let mut suffix = a
-        .iter()
-        .rev()
-        .zip(b.iter().rev())
-        .take(most)
-        .take_while(|(x, y)| x == y)
-        .count();
-    while !old.is_char_boundary(a.len() - suffix) || !new.is_char_boundary(b.len() - suffix) {
-        suffix -= 1;
-    }
-    let old_tail = a.len() - suffix;
-    let new_tail = b.len() - suffix;
+    let old_tail = old.len() - suffix;
+    let new_tail = new.len() - suffix;
     misspellings
         .iter()
         .filter_map(|misspelling| {

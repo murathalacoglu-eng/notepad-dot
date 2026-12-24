@@ -5,6 +5,14 @@ mod indent;
 use engine::Engine;
 mod options;
 mod structural;
+#[cfg(windows)]
+pub(crate) fn database_sql(text: &str, postgres: bool) -> Option<String> {
+    structural::sql(
+        text,
+        Style::default(),
+        if postgres { "postgresql" } else { "sql" },
+    )
+}
 #[cfg(test)]
 mod tests;
 mod tool;

@@ -44,6 +44,15 @@ fn endpoint(ui: &mut Ui, address: &str, reserved: f32) {
     ui.separator();
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DesktopAction {
+    Edit,
+    Favorite,
+    Reconnect,
+    Disconnect,
+    Fullscreen,
+}
+
 enum Engine {
     Boot,
     Rdp(Rdp),
@@ -115,6 +124,41 @@ impl Session {
             Kind::Vnc => viewer::Viewer::start(&self.profile, ctx).map(Engine::Vnc),
         }
         .unwrap_or_else(Engine::Failed);
+    }
+    pub(super) fn saved(&mut self, p: &Profile) {
+        self.was_saved = true;
+        if self.profile.kind == Kind::Rdp
+            && !self.ready
+            && (!self.profile.same(p)
+                || self.profile.password != p.password
+                || self.profile.resolution != p.resolution
+                || self.profile.clipboard != p.clipboard)
+        {
+            // Cancel only the stale attempt. Saving must not start a network operation.
+            self.engine = Engine::Failed(
+                tr!(
+                    "Settings saved. Ready to retry.",
+                    "Ayarlar kaydedildi. Yeniden bağlanabilirsiniz."
+                )
+                .into(),
+            );
+            self.profile = p.clone();
+            self.address = p.address();
+        } else if self.profile.same(p) {
+            self.profile.notes.clone_from(&p.notes);
+            self.profile.name.clone_from(&p.name);
+            if !p.remember {
+                use zeroize::Zeroize as _;
+                self.profile.remember = false;
+                self.profile.password.zeroize();
+            }
+        }
+    }
+    fn latest<'a>(&'a self, book: &'a super::Book) -> &'a Profile {
+        book.items
+            .iter()
+            .find(|p| p.id == self.profile.id && p.kind == self.profile.kind)
+            .unwrap_or(&self.profile)
     }
     pub(super) fn matches(&self, p: &Profile) -> bool {
         self.profile.same_target(p)
@@ -194,6 +238,136 @@ impl Session {
                 _ => false,
             }
     }
+    fn rdp_toolbar(&mut self, ui: &mut Ui, color: egui::Color32) -> Option<DesktopAction> {
+        use egui::{Align, Button, Color32, Layout, RichText, vec2};
+        let mut result = None;
+        let width = ui.available_width();
+        let wide = width >= 540.;
+        let zoom = width >= 350. && self.ready;
+        let edit = width >= 210.;
+        let reconnect = width >= 445.;
+        let hint = tr!("Full screen", "Tam ekran");
+        let shortcut = format!("{hint}  ·  Ctrl+Alt+Enter  /  F11");
+        let address = self.profile.address();
+        let status = if self.ready {
+            tr!("Connected", "Bağlı")
+        } else if self.failed() {
+            tr!("Disconnected", "Bağlantı kesildi")
+        } else {
+            tr!("Connecting", "Bağlanıyor")
+        };
+        let (icon, response) = ui.allocate_exact_size(vec2(24., 26.), egui::Sense::hover());
+        self.profile
+            .kind
+            .paint(ui.painter(), icon.center(), ui.visuals().dark_mode);
+        let at = icon.center() + vec2(7., 5.);
+        ui.painter().circle_filled(at, 4.5, ui.visuals().panel_fill);
+        ui.painter().circle_filled(at, 3.5, color);
+        response.on_hover_text(status);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let more = ui
+                .add(Button::new("•••").frame(false).min_size(vec2(30., 26.)))
+                .on_hover_text(tr!("Connection options", "Bağlantı seçenekleri"));
+            crate::menu::popup_menu(&more).show(|ui| {
+                ui.strong(&self.profile.name);
+                ui.weak(format!("{status}  ·  {address}"));
+                crate::menu::separator(ui);
+                if !edit && Symbol::Edit.row(ui, tr!("Edit connection", "Bağlantıyı düzenle")) {
+                    result = Some(DesktopAction::Edit);
+                }
+                if !reconnect && Symbol::Refresh.row(ui, tr!("Reconnect", "Yeniden bağlan")) {
+                    result = Some(DesktopAction::Reconnect);
+                }
+                if !zoom && self.ready {
+                    self.rdp_zoom.controls(ui, self.rdp_size);
+                }
+                if Symbol::Copy.row(ui, tr!("Copy address", "Adresi kopyala")) {
+                    ui.ctx().copy_text(address.clone());
+                    ui.close();
+                }
+                if Symbol::Favorite.row(ui, tr!("Save as favorite", "Favori olarak kaydet")) {
+                    result = Some(DesktopAction::Favorite);
+                }
+                crate::menu::separator(ui);
+                if Symbol::Disconnect.row(ui, tr!("Disconnect", "Bağlantıyı kes")) {
+                    result = Some(DesktopAction::Disconnect);
+                }
+                if result.is_some() {
+                    ui.close();
+                }
+            });
+            if wide && self.ready {
+                let button = ui.add(
+                    Button::new(RichText::new(hint).size(13.).strong().color(Color32::WHITE))
+                        .min_size(vec2(96., 27.))
+                        .corner_radius(6.)
+                        .fill(Color32::from_rgb(0, 100, 182)),
+                );
+                if button.on_hover_text(&shortcut).clicked() {
+                    result = Some(DesktopAction::Fullscreen);
+                }
+            } else if self.ready && action(ui, Symbol::Fullscreen, &shortcut, true).clicked() {
+                result = Some(DesktopAction::Fullscreen);
+            }
+            if zoom {
+                self.rdp_zoom.controls(ui, self.rdp_size);
+            }
+            if edit {
+                if zoom {
+                    ui.separator();
+                }
+                let pencil = action(
+                    ui,
+                    Symbol::Edit,
+                    tr!("Edit connection", "Bağlantıyı düzenle"),
+                    true,
+                );
+                if pencil.clicked() {
+                    result = Some(DesktopAction::Edit);
+                }
+                if !self.profile.notes.is_empty() {
+                    pencil.on_hover_text(&self.profile.notes);
+                }
+            }
+            if reconnect
+                && action(
+                    ui,
+                    Symbol::Refresh,
+                    tr!("Reconnect", "Yeniden bağlan"),
+                    true,
+                )
+                .clicked()
+            {
+                result = Some(DesktopAction::Reconnect);
+            }
+            if ui.available_width() > 32. {
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    let name = &self.profile.name;
+                    let custom = !name.is_empty() && name != &self.profile.host && name != &address;
+                    let title = if custom { name } else { &address };
+                    let response = ui.add(
+                        egui::Label::new(RichText::new(title).size(13.5).strong())
+                            .truncate()
+                            .sense(egui::Sense::click()),
+                    );
+                    if response.clicked() {
+                        result = Some(DesktopAction::Edit);
+                    }
+                    response
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text(tr!("Edit connection", "Bağlantıyı düzenle"));
+                    if custom && ui.available_width() > 100. {
+                        ui.add_space(5.);
+                        ui.add(
+                            egui::Label::new(RichText::new(&address).weak().size(12.5)).truncate(),
+                        );
+                    }
+                });
+            }
+        });
+        result
+    }
+
     fn render_rdp(
         &mut self,
         ui: &mut Ui,
@@ -233,6 +407,7 @@ impl Workspace {
         let enable = if let Some((_, previous)) = self.fullscreen.take() {
             previous
         } else {
+            self.rdp_bar = super::rdp_bar::Bar::default();
             self.exit_bar_until = ctx.input(|i| i.time) + 2.5;
             self.fullscreen = Some((id, ctx.input(|i| i.viewport().fullscreen.unwrap_or(false))));
             true
@@ -268,6 +443,22 @@ impl Workspace {
                 .filter(|_| parent != 0)
                 .map(|(x, y)| egui::pos2(x as f32, y as f32) / ui.ctx().pixels_per_point())
                 .or_else(|| ui.input(|i| i.pointer.hover_pos()));
+            if let Engine::Rdp(client) = &mut s.engine {
+                let bar = self.rdp_bar.show(
+                    ui,
+                    pointer,
+                    &mut self.exit_bar_until,
+                    &mut self.stretch,
+                    &s.profile.name,
+                );
+                client.toolbar = bar.rect;
+                if bar.exit || bar.disconnect {
+                    self.expand = Some(id);
+                    ui.ctx().request_repaint();
+                }
+                s.render_rdp(ui, id, &mut self.shown, Some(self.stretch));
+                return bar.disconnect;
+            }
             if pointer.is_some_and(|p| {
                 area.contains(p)
                     && p.y - area.top() <= if now < self.exit_bar_until { 42. } else { 6. }
@@ -333,6 +524,17 @@ impl Workspace {
             } else {
                 egui::Color32::from_rgb(217, 151, 22)
             };
+            if s.profile.kind == Kind::Rdp {
+                match s.rdp_toolbar(ui, color) {
+                    Some(DesktopAction::Edit) => edit = true,
+                    Some(DesktopAction::Favorite) => save = true,
+                    Some(DesktopAction::Reconnect) => restart = true,
+                    Some(DesktopAction::Disconnect) => close = true,
+                    Some(DesktopAction::Fullscreen) => capture = true,
+                    None => {}
+                }
+                return;
+            }
             if s.ready || s.failed() {
                 let (dot, response) =
                     ui.allocate_exact_size(egui::vec2(14., 22.), egui::Sense::hover());
@@ -455,9 +657,6 @@ impl Workspace {
                 if !tiny {
                     endpoint(ui, &s.profile.address(), reserved);
                 }
-                if matches!(s.engine, Engine::Rdp(_)) {
-                    s.rdp_zoom.controls(ui, s.rdp_size);
-                }
                 if let Engine::Vnc(v) = &mut s.engine {
                     if wide {
                         v.controls(ui);
@@ -531,13 +730,7 @@ impl Workspace {
         }
         if save || edit {
             // A running session may predate an edit to this account.
-            let mut copy = self
-                .book
-                .items
-                .iter()
-                .find(|p| p.id == s.profile.id && p.kind == s.profile.kind)
-                .unwrap_or(&s.profile)
-                .clone();
+            let mut copy = s.latest(&self.book).clone();
             if save {
                 copy.favorite = true;
                 if copy.kind == Kind::Browser && s.address != copy.host {
@@ -561,6 +754,12 @@ impl Workspace {
         }
         let rect = ui.available_rect_before_wrap();
         if rect.width() < 40. || rect.height() < 40. {
+            return close;
+        }
+        if restart && s.profile.kind == Kind::Rdp {
+            let current = s.latest(&self.book).clone();
+            self.request_connection(current, true);
+            ui.ctx().request_repaint();
             return close;
         }
         if restart || matches!(s.engine, Engine::Boot) {
@@ -652,7 +851,12 @@ impl Workspace {
                     ui.heading(&s.profile.name);
                     ui.colored_label(ui.visuals().error_fg_color, e.as_str());
                     if ui.button(tr!("Retry", "Yeniden dene")).clicked() {
-                        if s.profile.kind == Kind::Vnc && s.profile.password.is_empty() {
+                        if s.profile.kind == Kind::Rdp {
+                            let current = s.latest(&self.book).clone();
+                            self.request_connection(current, true);
+                            ui.ctx().request_repaint();
+                            return close;
+                        } else if s.profile.kind == Kind::Vnc && s.profile.password.is_empty() {
                             self.dialog = Some(Dialog::Login {
                                 profile: s.profile.clone(),
                                 rejected: false,
@@ -666,7 +870,7 @@ impl Workspace {
                         .button(tr!("Edit connection", "Bağlantıyı düzenle"))
                         .clicked()
                     {
-                        self.dialog = Some(Dialog::Edit(s.profile.clone()));
+                        self.dialog = Some(Dialog::Edit(s.latest(&self.book).clone()));
                     }
                     if s.profile.kind == Kind::Browser
                         && ui.button("Chrome").clicked()
@@ -729,6 +933,19 @@ impl RustdownApp {
             return true;
         }
         let expanded = self.remote.work.fullscreen();
+        let is_rdp = self
+            .remote
+            .work
+            .sessions
+            .get(&id)
+            .is_some_and(|s| s.profile.kind == Kind::Rdp);
+        let local = self
+            .remote
+            .work
+            .rdp_keys
+            .as_ref()
+            .is_some_and(crate::win_ffi::LocalKey::take_press)
+            && is_rdp;
         let native = self.remote.work.sessions.iter_mut().find_map(|(tab, s)| {
             if let Engine::Rdp(client) = &mut s.engine
                 && let Some(toggle) = client.take_fullscreen()
@@ -745,13 +962,19 @@ impl RustdownApp {
                 if let egui::Event::Key {
                     key,
                     physical_key,
+                    modifiers,
                     pressed,
                     repeat,
                     ..
                 } = event
                     && (*key == Key::F11
                         || *physical_key == Some(Key::F11)
-                        || expanded && *key == Key::Escape)
+                        || expanded && *key == Key::Escape
+                        || is_rdp
+                            && *key == Key::Enter
+                            && modifiers.ctrl
+                            && modifiers.alt
+                            && !modifiers.shift)
                 {
                     toggle |= *pressed && !*repeat;
                     return false;
@@ -761,7 +984,8 @@ impl RustdownApp {
             toggle
         });
         if let Some(tab) = self.remote.work.expand.take().or(native).or_else(|| {
-            (shortcut == Some(122) || expanded && shortcut == Some(27) || toggle_key).then_some(id)
+            (shortcut == Some(122) || expanded && shortcut == Some(27) || toggle_key || local)
+                .then_some(id)
         }) && (tab == id || self.remote.work.split.contains(&tab))
             && self.remote.work.sessions.get(&tab).is_some_and(|s| s.ready)
         {
@@ -834,10 +1058,20 @@ impl RustdownApp {
         work.sessions
             .retain(|id, _| self.tabs.iter().any(|t| t.id == *id));
         if let Some(p) = work.launch.take() {
+            let reconnect = std::mem::take(&mut work.reconnect);
             let existing = work
                 .sessions
                 .iter()
-                .find_map(|(id, s)| s.matches(&p).then_some(*id));
+                .find_map(|(id, s)| s.matches(&p).then_some(*id))
+                .or_else(|| {
+                    work.sessions.iter().find_map(|(id, s)| {
+                        (p.kind == Kind::Rdp
+                            && s.profile.kind == p.kind
+                            && s.profile.id == p.id
+                            && (reconnect || !s.ready))
+                            .then_some(*id)
+                    })
+                });
             if let Some(index) = existing.and_then(|id| self.tab_index(id)) {
                 let saved = self
                     .remote
@@ -847,7 +1081,8 @@ impl RustdownApp {
                     .iter()
                     .find(|item| item.id == p.id);
                 if let Some(session) = self.remote.work.sessions.get_mut(&self.tabs[index].id)
-                    && session.failed()
+                    && (session.failed()
+                        || (session.profile.id == p.id && (reconnect || !session.matches(&p))))
                 {
                     *session = Session::new(p, saved);
                     self.tabs[index].connection = Some(session.label());
@@ -1105,7 +1340,27 @@ impl RustdownApp {
         let quit = self.remote.work.dialogs(ctx);
         self.remote.desktop_upload_sheet(ctx);
         let blocked = self.dialog_open() || self.show_about || egui::Popup::is_any_open(ctx);
+        let parent = self.windows.parent_window();
+        let active = self.tab().id;
         let work = &mut self.remote.work;
+        // The embedded control may consume keys before our STA sees them.
+        // Stop handling them immediately when hidden, editing a form or outside RDP.
+        let expanded = work.fullscreen();
+        if parent != 0
+            && !blocked
+            && (expanded || work.split.is_empty())
+            && work.shown.iter().any(|(id, _)| *id == active)
+            && work
+                .sessions
+                .get(&active)
+                .is_some_and(|s| s.ready && matches!(s.engine, Engine::Rdp(_)))
+        {
+            work.rdp_keys
+                .get_or_insert_with(|| crate::win_ffi::LocalKey::for_rdp(parent, ctx, expanded))
+                .set_expanded(expanded);
+        } else {
+            work.rdp_keys = None;
+        }
         for (id, session) in &mut work.sessions {
             let area = work
                 .shown
@@ -1125,6 +1380,95 @@ impl RustdownApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn editing_a_bad_rdp_port_reuses_one_tab_and_its_saved_password() -> Result<(), String> {
+        use crate::test_harness::{Harness, find_text};
+        let ctx = Harness::new().ctx;
+        let mut app = RustdownApp::default();
+        let mut p = Profile::quick(Kind::Rdp, "demo.example:3399")?;
+        p.password = "fixture".into();
+        app.remote.work.save(p.clone());
+        app.remote.work.open(p.clone());
+        let frame = |app: &mut RustdownApp, events| {
+            let mut input = crate::diagnostics::diagnostics_raw_input();
+            input.events = events;
+            ctx.run(input, |ctx| {
+                app.workspace_keys(ctx);
+                app.workspace_frame(ctx);
+                app.workspace_finish(ctx);
+            })
+        };
+        frame(&mut app, vec![]);
+        let id = app.tab().id;
+        assert!(app.remote.work.sessions[&id].failed());
+        app.remote.work.dialog = Some(Dialog::Edit(p.clone()));
+        for _ in 0..4 {
+            frame(&mut app, vec![]);
+        }
+        let out = frame(&mut app, vec![]);
+        let pos = find_text(&out, "3399").ok_or("missing port")?.center();
+        for pressed in [true, false] {
+            frame(
+                &mut app,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        frame(&mut app, vec![egui::Event::Text("3389".into())]);
+        assert_eq!(app.remote.work.editing_port, "3389");
+        frame(
+            &mut app,
+            vec![egui::Event::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        frame(&mut app, vec![]);
+        let work = &app.remote.work;
+        assert!(!work.modal(), "{}", work.edit_error);
+        assert_eq!(app.tab().id, id);
+        assert_eq!(work.sessions.len(), 1);
+        let item = work.book.find(&p.id).ok_or("missing profile")?;
+        assert_eq!(item.port, 3389);
+        assert_eq!(item.password, "fixture");
+        assert!(work.sessions[&id].profile == *item);
+        Ok(())
+    }
+
+    #[test]
+    fn save_does_not_redirect_a_live_session_or_leave_a_pending_attempt_on_the_old_port()
+    -> Result<(), String> {
+        let mut work = Workspace::default();
+        let mut p = Profile::quick(Kind::Rdp, "server.example:3399")?;
+        p.password = "fixture".into();
+        work.save(p.clone());
+        let mut s = Session::new(p.clone(), Some(&p));
+        s.ready = true;
+        work.sessions.insert(1, s);
+        p.port = 3389;
+        work.save(p.clone());
+        let session = &work.sessions[&1];
+        assert!(session.ready && session.profile.port == 3399);
+        assert_eq!(session.latest(&work.book).port, 3389);
+        assert!(work.launch.is_none());
+        work.sessions.insert(1, Session::new(p.clone(), Some(&p)));
+        p.port = 3390;
+        work.save(p);
+        assert!(work.sessions[&1].failed());
+        assert_eq!(work.sessions[&1].profile.port, 3390);
+        Ok(())
+    }
 
     #[test]
     fn rdp_profile_keeps_local_keyboard_input() -> Result<(), String> {
@@ -1190,6 +1534,70 @@ mod tests {
             }
         }
         assert!(matches!(work.dialog, Some(Dialog::Edit(ref p)) if p.notes == "latest notes"));
+        Ok(())
+    }
+    #[test]
+    fn rdp_toolbar_places_actions_on_the_right_and_new_shortcut_restores_tab() -> Result<(), String>
+    {
+        use crate::test_harness::{Harness, find_text};
+        let ctx = Harness::new().ctx;
+        let mut app = RustdownApp::default();
+        let id = app.tab().id;
+        let mut profile = Profile::quick(Kind::Rdp, "demo.example:3391")?;
+        profile.name = "Office".into();
+        let mut s = Session::new(profile, None);
+        s.ready = true;
+        // Exercise the real toolbar without booting an ActiveX client on the test host.
+        let mut clicked = None;
+        let mut pos = egui::Pos2::ZERO;
+        for step in 0..3 {
+            let mut input = crate::diagnostics::diagnostics_raw_input();
+            if step > 0 {
+                input.events.push(egui::Event::PointerMoved(pos));
+                input.events.push(egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: step == 1,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            let output = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        clicked = s.rdp_toolbar(ui, egui::Color32::GREEN);
+                    });
+                });
+            });
+            if step == 0 {
+                let title = find_text(&output, "Office").ok_or("no name")?;
+                let addr = find_text(&output, "demo.example:3391").ok_or("no address")?;
+                pos = find_text(&output, tr!("Full screen", "Tam ekran"))
+                    .ok_or("no fullscreen")?
+                    .center();
+                assert!(title.right() < addr.left() && addr.right() < pos.x && pos.x > 800.);
+                assert!((title.center().y - pos.y).abs() < 5.);
+            }
+        }
+        assert!(matches!(clicked, Some(DesktopAction::Fullscreen)));
+        app.remote.work.sessions.insert(id, s);
+        app.remote.work.expand = Some(id);
+        for expected in [true, false] {
+            let mut input = crate::diagnostics::diagnostics_raw_input();
+            if !expected {
+                input.events.push(egui::Event::Key {
+                    key: Key::Enter,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::CTRL | egui::Modifiers::ALT,
+                });
+            }
+            let _ = ctx.run(input, |ctx| {
+                app.workspace_keys(ctx);
+            });
+            assert_eq!(app.remote.work.fullscreen(), expected);
+            assert!(app.remote.work.sessions[&id].ready);
+        }
         Ok(())
     }
     #[test]

@@ -14,6 +14,9 @@ struct Document {
     #[cfg(windows)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     workspace: Option<super::work::portable::Portable>,
+    #[cfg(windows)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    databases: Option<super::database::Book>,
 }
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
@@ -64,6 +67,8 @@ pub(super) enum Scope {
     Ssh,
     #[cfg(windows)]
     Desktop(super::work::Kind),
+    #[cfg(windows)]
+    Database,
 }
 impl Scope {
     pub(super) fn accepts(self, account: &Account) -> bool {
@@ -72,7 +77,7 @@ impl Scope {
             Self::Files => account.protocol != Protocol::Ssh,
             Self::Ssh => account.protocol == Protocol::Ssh,
             #[cfg(windows)]
-            Self::Desktop(_) => false,
+            Self::Desktop(_) | Self::Database => false,
         }
     }
 }
@@ -125,6 +130,8 @@ fn document(items: &[Account], include: bool) -> Document {
         accounts,
         #[cfg(windows)]
         workspace: None,
+        #[cfg(windows)]
+        databases: None,
     }
 }
 fn render(items: &[Account], include: bool) -> Result<Zeroizing<String>> {
@@ -338,7 +345,24 @@ impl Edit {
                 }
             }
         }
+        #[cfg(windows)]
+        if matches!(scope, Scope::All | Scope::Database)
+            && let Some(b) = if self.source.is_some() {
+                self.book.as_ref()
+            } else {
+                Some(&remote.work.book)
+            }
+            && b.databases.count() > 0
+        {
+            doc.databases = Some(b.databases.stored(include));
+        }
         let count = doc.accounts.len();
+        #[cfg(windows)]
+        let count = count
+            + doc
+                .databases
+                .as_ref()
+                .map_or(0, super::database::Book::count);
         #[cfg(windows)]
         let count = count
             + doc
@@ -426,13 +450,19 @@ impl Remote {
         };
         let mut details = Vec::new();
         #[cfg(windows)]
-        let book = if let Some(data) = doc.workspace {
+        let mut book = if let Some(data) = doc.workspace {
             let plan = data.plan(&self.work.book)?;
             details = plan.rows;
             Some(plan.next)
         } else {
             None
         };
+        #[cfg(windows)]
+        if let Some(db) = doc.databases {
+            book.get_or_insert_with(|| self.work.book.clone())
+                .databases
+                .merge(db, &mut details)?;
+        }
         let mut links = Vec::new();
         let mut favorites = Vec::new();
         let mut current = HashMap::new();
@@ -554,6 +584,10 @@ impl Remote {
             }
             self.accounts = before;
             return false;
+        }
+        #[cfg(windows)]
+        if old_book.is_some() {
+            self.db.invalidate_profiles();
         }
         if !changes.links.is_empty() || !changes.favorites.is_empty() {
             self.desktop

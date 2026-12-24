@@ -734,6 +734,11 @@ impl RustdownApp {
             ] {
                 submenu(ui, page.title(), |ui| self.workspace_menu(ui, page));
             }
+            let page = crate::explorer::SidebarPage::Database;
+            if plain_row(ui, page.title(), Mark::Check(self.page_open(page))) {
+                self.show_sidebar_page(page);
+                ui.close();
+            }
         });
         for mode in Mode::ALL {
             let mark = Mark::Radio(self.mode == mode);

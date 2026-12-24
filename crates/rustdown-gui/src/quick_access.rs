@@ -175,6 +175,7 @@ pub(crate) struct Launcher {
     selecting: bool,
     filter: Option<Kind>,
     catalog: Catalog,
+    cached_list: Option<tools::VisibleList>,
     grid_focus: bool,
     icons: crate::shell_icons::Icons,
     pending: Vec<mpsc::Receiver<(PathBuf, std::io::Result<()>)>>,

@@ -384,7 +384,7 @@ impl Launcher {
                     b.groups[slot.0].title(slot.0),
                 ]
                 .iter()
-                .any(|s| crate::explorer_ui::fold_name(s).contains(&needle))
+                .any(|s| crate::explorer_ui::name_matches(s, &needle))
                 .then_some(slot)
             })
             .collect()

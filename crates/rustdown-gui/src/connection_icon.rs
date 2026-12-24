@@ -4,6 +4,12 @@ use egui::{Color32, Painter, Pos2, Rect, Stroke, vec2};
 
 impl Kind {
     pub(crate) fn paint(self, paint: &Painter, center: Pos2, dark: bool) {
+        self.paint_scaled(paint, center, dark, 1.);
+    }
+    pub(crate) fn paint_scaled(self, paint: &Painter, center: Pos2, dark: bool, scale: f32) {
+        let vec2 = |x, y| egui::vec2(x, y) * scale;
+        let x = |delta: f32| delta.mul_add(scale, center.x);
+        let y = |delta: f32| delta.mul_add(scale, center.y);
         let ink = match (self, dark) {
             (Self::Browser, false) => Color32::from_rgb(0, 127, 122),
             (Self::Browser, true) => Color32::from_rgb(78, 215, 199),
@@ -12,11 +18,11 @@ impl Kind {
             (Self::Vnc, false) => Color32::from_rgb(116, 73, 197),
             (Self::Vnc, true) => Color32::from_rgb(190, 158, 255),
         };
-        let pen = Stroke::new(1.4, ink);
+        let pen = Stroke::new(1.4 * scale, ink);
         match self {
             Self::Browser => {
-                paint.circle_stroke(center, 7., pen);
-                paint.hline(center.x - 7. ..=center.x + 7., center.y, pen);
+                paint.circle_stroke(center, 7. * scale, pen);
+                paint.hline(x(-7.)..=x(7.), center.y, pen);
                 paint.add(egui::Shape::ellipse_stroke(center, vec2(3., 7.), pen));
             }
             Self::Rdp => {
@@ -31,7 +37,7 @@ impl Kind {
                     1.5,
                     ink,
                 );
-                paint.hline(center.x - 6. ..=center.x + 2., center.y + 7., pen);
+                paint.hline(x(-6.)..=x(2.), y(7.), pen);
             }
             Self::Vnc => {
                 paint.rect_filled(
@@ -45,9 +51,9 @@ impl Kind {
                         center + vec2(0., 2.5),
                         center + vec2(3.5, -4.),
                     ],
-                    Stroke::new(1.7, Color32::WHITE),
+                    Stroke::new(1.7 * scale, Color32::WHITE),
                 ));
-                paint.hline(center.x - 5. ..=center.x + 5., center.y + 6.5, pen);
+                paint.hline(x(-5.)..=x(5.), y(6.5), pen);
             }
         }
     }

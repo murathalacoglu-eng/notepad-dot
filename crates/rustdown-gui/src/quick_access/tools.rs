@@ -2,6 +2,17 @@ use super::{Action, Board, Kind, Launcher, Rename, Slot, Sort};
 use crate::menu::Symbol;
 use egui::{Color32, RichText, Ui, vec2};
 
+use std::sync::Arc;
+
+pub(super) struct VisibleList {
+    revision: u64,
+    group: usize,
+    query: String,
+    filter: Option<Kind>,
+    counts: [usize; Kind::ALL.len()],
+    slots: Arc<[Slot]>,
+}
+
 pub(super) fn move_menu(
     ui: &mut Ui,
     board: &Board,
@@ -80,7 +91,20 @@ impl Launcher {
             *action = Some(Action::Redo);
         }
     }
-    pub(super) fn actions(&mut self, ui: &mut Ui, action: &mut Option<Action>) -> Vec<Slot> {
+    pub(super) fn visible_list(&mut self) -> ([usize; Kind::ALL.len()], Arc<[Slot]>) {
+        let revision = self.catalog.revision;
+        let group = self.board.current;
+        if self.cached_list.as_ref().is_none_or(|c| {
+            c.revision != revision
+                || c.group != group
+                || c.filter != self.filter
+                || c.query != self.query
+        }) {
+            self.cached_list = None;
+        }
+        if let Some(c) = &self.cached_list {
+            return (c.counts, c.slots.clone());
+        }
         let base = self.search_results();
         let mut counts = [0_usize; Kind::ALL.len()];
         for &s in &base {
@@ -91,7 +115,19 @@ impl Launcher {
         if self.filter.is_some_and(|k| counts[k as usize] == 0) {
             self.filter = None;
         }
-        let visible = self.filter_results(base);
+        let slots = self.filter_results(base).into();
+        let c = self.cached_list.insert(VisibleList {
+            revision,
+            group,
+            query: self.query.clone(),
+            filter: self.filter,
+            counts,
+            slots,
+        });
+        (c.counts, c.slots.clone())
+    }
+    pub(super) fn actions(&mut self, ui: &mut Ui, action: &mut Option<Action>) -> Arc<[Slot]> {
+        let (counts, visible) = self.visible_list();
         ui.scope(|ui| {
             if self.edit.is_some() {
                 ui.disable();

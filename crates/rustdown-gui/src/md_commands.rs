@@ -312,8 +312,7 @@ impl Change {
         }
 
         let old = &text[region.clone()];
-        let prefix = common_prefix_len(old, &replacement);
-        let suffix = common_suffix_len(&old[prefix..], &replacement[prefix..]);
+        let (prefix, suffix) = crate::text_diff::unchanged(old, &replacement);
         let start = region.start + prefix;
         let end = region.end - suffix;
         let insert = replacement[prefix..replacement.len() - suffix].to_owned();
@@ -337,22 +336,6 @@ impl Change {
             selection,
         }
     }
-}
-
-fn common_prefix_len(a: &str, b: &str) -> usize {
-    a.char_indices()
-        .zip(b.chars())
-        .find(|&((_, x), y)| x != y)
-        .map_or_else(|| a.len().min(b.len()), |((i, _), _)| i)
-}
-
-fn common_suffix_len(a: &str, b: &str) -> usize {
-    a.chars()
-        .rev()
-        .zip(b.chars().rev())
-        .take_while(|(x, y)| x == y)
-        .map(|(x, _)| x.len_utf8())
-        .sum()
 }
 
 /// Where byte `pos` of the original text ends up after `splices`.  A

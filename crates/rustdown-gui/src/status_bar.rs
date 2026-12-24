@@ -7,7 +7,7 @@
 use eframe::egui;
 
 use crate::{
-    AppCommand, Mode, RustdownApp, edit_ops::line_col, line_ending::LineEnding, live_format,
+    AppCommand, Mode, RustdownApp, edit_ops::char_to_byte, line_ending::LineEnding, live_format,
     tab::TabId,
 };
 
@@ -20,6 +20,55 @@ pub(crate) struct StatusCache {
     line_ending: Option<LineEnding>,
     caret_key: Option<(TabId, u64, usize)>,
     line_col: (usize, usize),
+    caret_byte: usize,
+}
+
+impl StatusCache {
+    // Reuse the previous position only within the same immutable revision.
+    // For a long jump towards the start, scanning from zero is cheaper.
+    fn locate(&mut self, text: &str, key: (TabId, u64, usize)) -> (usize, usize) {
+        if self.caret_key == Some(key) {
+            return self.line_col;
+        }
+        let caret = key.2;
+        let (prev, byte, line) = self
+            .caret_key
+            .filter(|&(id, seq, c)| {
+                (id, seq) == (key.0, key.1)
+                    && self.caret_byte < text.len()
+                    && c.abs_diff(caret) < caret
+                    && c.saturating_sub(caret) < 4096
+            })
+            .map_or((0, 0, 1), |(_, _, c)| (c, self.caret_byte, self.line_col.0));
+        let (end, row) = if caret >= prev {
+            let end = byte + char_to_byte(&text[byte..], caret - prev);
+            (
+                end,
+                line + crate::md::bytecount_newlines(&text.as_bytes()[byte..end]),
+            )
+        } else {
+            let end = text[..byte]
+                .char_indices()
+                .rev()
+                .nth(prev - caret - 1)
+                .map_or(0, |(i, _)| i);
+            (
+                end,
+                line - crate::md::bytecount_newlines(&text.as_bytes()[end..byte]),
+            )
+        };
+        let col = if prev != 0 && line == row && end < text.len() {
+            (self.line_col.1 + caret) - prev
+        } else {
+            let start = memchr::memrchr(b'\n', &text.as_bytes()[..end]).map_or(0, |i| i + 1);
+            1 + text[start..end].chars().count()
+        };
+        self.line_col = (row, col);
+        self.caret_byte = end;
+        // A transient out-of-range selection must never become an anchor.
+        self.caret_key = Some(key);
+        self.line_col
+    }
 }
 
 /// Status-bar hint shown left of the mode switch while Edit shows a large
@@ -60,14 +109,7 @@ impl RustdownApp {
             cache.doc_key = Some((tab.id, seq));
         }
 
-        let line_col = selection.map(|(caret, _)| {
-            let key = (tab.id, seq, caret);
-            if cache.caret_key != Some(key) {
-                cache.line_col = line_col(text, caret);
-                cache.caret_key = Some(key);
-            }
-            cache.line_col
-        });
+        let line_col = selection.map(|(caret, _)| cache.locate(text, (tab.id, seq, caret)));
         StatusInfo {
             line_col,
             selections: if self.mode.uses_editor() {
@@ -114,6 +156,11 @@ impl RustdownApp {
             .show(ctx, |ui| {
                 ui.style_mut().override_text_style = Some(egui::TextStyle::Small);
                 ui.horizontal(|ui| {
+                    #[cfg(windows)]
+                    if self.remote.db.busy_count() > 0 {
+                        ui.spinner();
+                        ui.small(format!("SQL · {}", self.remote.db.busy_count()));
+                    }
                     if let Some(info) = info {
                         if let Some((line, col)) = info.line_col {
                             let position = if info.selections > 1 {
@@ -275,6 +322,22 @@ mod app_tests {
         state.store(ctx, id);
     }
 
+    #[test]
+    fn status_caret_tracks_jumps_across_unicode_lines_and_revisions() {
+        let mut cache = StatusCache::default();
+        let id = RustdownApp::default().tab().id;
+        for (seq, text) in [(1, "İ\r\n💻abc\n def\n"), (2, "a\nbcç\r\n\n 🎈şxyz")] {
+            for caret in (0..=text.len())
+                .chain((0..=text.len()).rev())
+                .chain([9, 8, 10, 1, 5, 4])
+            {
+                assert_eq!(
+                    cache.locate(text, (id, seq, caret)),
+                    crate::edit_ops::line_col(text, caret)
+                );
+            }
+        }
+    }
     #[test]
     fn status_info_reports_caret_selection_chars_and_line_ending() {
         let ctx = egui::Context::default();

@@ -479,6 +479,12 @@ impl Shortcuts {
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     let mut count = 0;
+                    #[cfg(windows)]
+                    {
+                    let title=tr!("Database","Veritabanı");
+                    let body=tr!("Add a connection with +. Double-click a table. Edit with F2 and review with Ctrl+S. Run SQL with Ctrl+Enter.","Sağdaki DB sekmesinde + ile bağlantı ekleyin. Tabloyu çift tıklayın. F2 ile düzenleyin, Ctrl+S ile inceleyin. SQL sekmesinde Ctrl+Enter ile çalıştırın.");
+                    if normalize(title).contains(&q)||normalize(body).contains(&q){count+=1;ui.strong(title);ui.label(body);ui.separator();}
+                    }
                     for (title, body, command) in help::guide() {
                         if !normalize(title).contains(&q) && !normalize(body).contains(&q) {
                             continue;

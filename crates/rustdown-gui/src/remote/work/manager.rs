@@ -592,6 +592,59 @@ impl Workspace {
             }
         });
     }
+    fn validate_edit(&self, p: &mut Profile) -> Result<()> {
+        if p.kind != Kind::Browser {
+            p.port = self
+                .editing_port
+                .trim()
+                .parse::<u16>()
+                .ok()
+                .filter(|port| *port != 0)
+                .ok_or_else(|| {
+                    tr!(
+                        "Enter a port from 1 to 65535.",
+                        "1 ile 65535 arasında bir port girin."
+                    )
+                    .to_owned()
+                })?;
+        }
+        p.normalize()?;
+        let original = self
+            .book
+            .items
+            .iter()
+            .find(|item| item.id == p.id)
+            .or_else(|| {
+                self.sessions
+                    .values()
+                    .find(|s| s.profile.id == p.id)
+                    .map(|s| &s.profile)
+            });
+        if let Some(old) = original
+            && (old.host != p.host || old.port != p.port)
+        {
+            p.certificate = None;
+            // A port correction on the same desktop host keeps its credentials.
+            // Never silently forward a stored password to a different host.
+            if (old.host != p.host || old.kind != p.kind || p.kind == Kind::Browser)
+                && !p.password.is_empty()
+                && !self.password_edited
+                && old.password == p.password
+            {
+                p.password.zeroize();
+                return Err(tr!(
+                    "Re-enter the password for the new address",
+                    "Yeni adres için parolayı tekrar girin"
+                )
+                .into());
+            }
+        }
+        if p.group.is_empty() {
+            p.shared = false;
+        }
+        Ok(())
+    }
+
     pub(super) fn dialogs(&mut self, ctx: &egui::Context) -> bool {
         let mut quit = false;
         if !self.error.is_empty() {
@@ -631,12 +684,17 @@ impl Workspace {
                 ui.spacing_mut().button_padding = egui::vec2(10., 4.);
                 match &mut d {
                     Dialog::Edit(p) => {
+                        let first = self.editing_profile.as_ref() != Some(&p.id);
+                        if first {
+                            self.editing_port = p.port.to_string();
+                            self.password_edited = false;
+                            self.edit_error.clear();
+                        }
+                        let mut port_enter = false;
                         crate::remote::ui::dialog::card(ui, |ui| {
                             ui.columns(2, |c| {
                                 let name = field(&mut c[0], tr!("Name", "Ad"), &mut p.name, false);
-                                if self.editing_profile.as_ref() != Some(&p.id)
-                                    && !c[0].is_sizing_pass()
-                                {
+                                if first && !c[0].is_sizing_pass() {
                                     self.editing_profile = Some(p.id.clone());
                                     name.request_focus();
                                 }
@@ -692,16 +750,40 @@ impl Workspace {
                                         field(ui, tr!("Host", "Sunucu"), &mut p.host, false);
                                     });
                                     ui.vertical(|ui| {
-                                        ui.weak(tr!("Port", "Port"));
-                                        ui.add_sized(
-                                            [72., 26.],
-                                            egui::DragValue::new(&mut p.port).range(1..=65535),
+                                        ui.set_width(76.);
+                                        let port = field(
+                                            ui,
+                                            tr!("Port", "Port"),
+                                            &mut self.editing_port,
+                                            false,
                                         );
+                                        if port.gained_focus()
+                                            && let Some(mut state) =
+                                                TextEdit::load_state(ui.ctx(), port.id)
+                                        {
+                                            let end = egui::text::CCursor::new(
+                                                self.editing_port.chars().count(),
+                                            );
+                                            state.cursor.set_char_range(Some(
+                                                egui::text::CCursorRange::two(
+                                                    egui::text::CCursor::new(0),
+                                                    end,
+                                                ),
+                                            ));
+                                            state.store(ui.ctx(), port.id);
+                                        }
+                                        port_enter = port.lost_focus()
+                                            && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                                        if port.changed() {
+                                            self.edit_error.clear();
+                                        }
                                     });
                                 });
                             }
                             if p.kind == Kind::Vnc {
-                                field(ui, tr!("Password", "Parola"), &mut p.password, true);
+                                self.password_edited |=
+                                    field(ui, tr!("Password", "Parola"), &mut p.password, true)
+                                        .changed();
                             } else {
                                 ui.columns(2, |c| {
                                     field(
@@ -710,12 +792,13 @@ impl Workspace {
                                         &mut p.user,
                                         false,
                                     );
-                                    field(
+                                    self.password_edited |= field(
                                         &mut c[1],
                                         tr!("Password", "Parola"),
                                         &mut p.password,
                                         true,
-                                    );
+                                    )
+                                    .changed();
                                 });
                             }
                         });
@@ -795,41 +878,39 @@ impl Workspace {
                                 .desired_rows(2)
                                 .desired_width(f32::INFINITY),
                         );
+                        if !self.edit_error.is_empty() {
+                            ui.colored_label(ui.visuals().error_fg_color, &self.edit_error);
+                        }
                         ui.separator();
                         ui.horizontal_wrapped(|ui| {
                             if ui.button(tr!("Cancel", "İptal")).clicked() {
                                 keep = false;
+                                return;
                             }
-                            let save = ui.button(tr!("Save", "Kaydet")).clicked();
-                            let connect = primary(ui, tr!("Save and connect", "Kaydet ve bağlan"));
+                            let save = ui
+                                .button(tr!("Save", "Kaydet"))
+                                .on_hover_text("Ctrl+S")
+                                .clicked()
+                                || ui.input_mut(|i| {
+                                    i.consume_key(egui::Modifiers::CTRL, egui::Key::S)
+                                });
+                            let retry = p.kind == Kind::Rdp
+                                && self.sessions.values().any(|s| s.profile.id == p.id);
+                            let label = if retry {
+                                tr!("Save and reconnect", "Kaydet ve yeniden bağlan")
+                            } else {
+                                tr!("Save and connect", "Kaydet ve bağlan")
+                            };
+                            let connect = primary(ui, label)
+                                || ui.input_mut(|i| {
+                                    i.consume_key(egui::Modifiers::CTRL, egui::Key::Enter)
+                                })
+                                || (port_enter && retry);
+                            let save = save || port_enter;
                             if save || connect {
-                                if let Err(e) = p.normalize() {
-                                    self.error = e;
+                                if let Err(e) = self.validate_edit(p) {
+                                    self.edit_error = e;
                                     return;
-                                }
-                                if self
-                                    .book
-                                    .find(&p.id)
-                                    .is_some_and(|old| old.host != p.host || old.port != p.port)
-                                {
-                                    p.certificate = None;
-                                    if !p.password.is_empty()
-                                        && self
-                                            .book
-                                            .find(&p.id)
-                                            .is_some_and(|old| old.password == p.password)
-                                    {
-                                        p.password.zeroize();
-                                        self.error = tr!(
-                                            "Re-enter the password for the new address",
-                                            "Yeni adres için parolayı tekrar girin"
-                                        )
-                                        .into();
-                                        return;
-                                    }
-                                }
-                                if p.group.is_empty() {
-                                    p.shared = false;
                                 }
                                 self.save(p.clone());
                                 keep = false;
@@ -877,6 +958,15 @@ impl Workspace {
                             &mut p.remember,
                             tr!("Remember password", "Parolayı hatırla"),
                         );
+                        if p.kind == Kind::Rdp
+                            && ui
+                                .button(tr!("Edit connection", "Bağlantıyı düzenle"))
+                                .clicked()
+                        {
+                            self.dialog = Some(Dialog::Edit(p.clone()));
+                            keep = false;
+                            return;
+                        }
                         let allowed = !*rejected || !p.password.is_empty();
                         if ui
                             .add_enabled_ui(allowed, |ui| primary(ui, tr!("Connect", "Bağlan")))
@@ -893,6 +983,7 @@ impl Workspace {
                                 item.remember = false;
                                 self.dirty = true;
                             }
+                            self.reconnect = true;
                             self.launch = Some(p.clone());
                             keep = false;
                         }
@@ -986,12 +1077,41 @@ impl Workspace {
         if keep && !closed {
             self.dialog = Some(d);
         }
+        if self.dialog.is_none() {
+            self.editing_profile = None;
+            self.edit_error.clear();
+        }
         if let Some(p) = request {
-            self.open(p);
+            let reconnect = p.kind == Kind::Rdp;
+            self.request_connection(p, reconnect);
+            ctx.request_repaint();
         }
         quit
     }
 }
+#[test]
+fn changing_port_is_not_changing_the_host() -> Result<()> {
+    let mut work = Workspace::default();
+    let mut original = Profile::quick(Kind::Rdp, "server.example")?;
+    original.password = "fixture".into();
+    work.save(original.clone());
+    let mut draft = original.clone();
+    for invalid in ["", "0", "65536", "3x"] {
+        work.editing_port = invalid.into();
+        assert!(work.validate_edit(&mut draft).is_err());
+        assert_eq!(draft.password, "fixture");
+    }
+    work.editing_port = "3399".into();
+    work.validate_edit(&mut draft)?;
+    assert_eq!(draft.port, 3399);
+    assert_eq!(draft.password, "fixture");
+    draft.host = "other.example".into();
+    assert!(work.validate_edit(&mut draft).is_err());
+    assert!(draft.password.is_empty());
+    assert!(work.book.items[0] == original);
+    Ok(())
+}
+
 fn prefixes(folders: &mut BTreeSet<String>, path: &str) {
     let mut g = path;
     while !g.is_empty() {

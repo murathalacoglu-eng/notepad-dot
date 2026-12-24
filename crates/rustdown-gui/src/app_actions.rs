@@ -322,6 +322,10 @@ impl RustdownApp {
     }
 
     fn request_tab_close_with_exit(&mut self, id: TabId, exit_if_last: bool) {
+        #[cfg(windows)]
+        if !self.remote.db.confirm(Some(id)) {
+            return;
+        }
         if self.remote.writing(id) {
             if self.tabs.len() == 1 && exit_if_last {
                 self.request_exit();
@@ -398,7 +402,7 @@ impl RustdownApp {
     /// ignored.
     pub(crate) fn dialog_open(&self) -> bool {
         #[cfg(windows)]
-        if self.terminal.confirming_paste() || self.remote.work.modal() {
+        if self.remote.db.modal() || self.terminal.confirming_paste() || self.remote.work.modal() {
             return true;
         }
         self.editing_section()
@@ -421,7 +425,7 @@ impl RustdownApp {
     /// tab (activating the first) and returns `false`.
     pub(crate) fn begin_window_close(&mut self) -> bool {
         #[cfg(windows)]
-        if !self.remote.work.confirm_exit() {
+        if !self.remote.db.confirm(None) || !self.remote.work.confirm_exit() {
             return false;
         }
         if !self.remote.stop_for_exit() {

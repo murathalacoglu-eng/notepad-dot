@@ -5,9 +5,10 @@ mod display;
 mod drop_files;
 mod manager;
 pub(super) mod portable;
+mod rdp_bar;
 mod sessions;
 mod transfer;
-mod tree;
+pub(super) mod tree;
 mod viewer;
 use super::{Result, RustdownApp, err, vault};
 use crate::explorer::SidebarPage;
@@ -344,6 +345,7 @@ impl Profile {
 #[derive(Default, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct Book {
+    pub(super) databases: super::database::Book,
     items: Vec<Profile>,
     folders: BTreeSet<(Kind, String)>,
     collapsed: BTreeSet<(Kind, String)>,
@@ -358,6 +360,7 @@ impl Book {
     }
     pub(super) fn stored(&self) -> Self {
         let mut copy = self.clone();
+        copy.databases = self.databases.stored(true);
         for p in &mut copy.items {
             if !p.remember {
                 p.password.zeroize();
@@ -445,6 +448,10 @@ pub(crate) struct Workspace {
     panels: [Panel; 3],
     dialog: Option<Dialog>,
     editing_profile: Option<String>,
+    editing_port: String,
+    edit_error: String,
+    password_edited: bool,
+    reconnect: bool,
     launch: Option<Profile>,
     sessions: HashMap<u64, sessions::Session>,
     dirty: bool,
@@ -463,6 +470,8 @@ pub(crate) struct Workspace {
     fullscreen: Option<(u64, bool)>,
     stretch: bool,
     exit_bar_until: f64,
+    rdp_bar: rdp_bar::Bar,
+    rdp_keys: Option<crate::win_ffi::LocalKey>,
     expand: Option<u64>,
 }
 impl Workspace {
@@ -495,32 +504,32 @@ impl Workspace {
         for session in self
             .sessions
             .values_mut()
-            .filter(|s| s.profile.id == p.id && s.profile.same(&p))
+            .filter(|s| s.profile.id == p.id && s.profile.kind == p.kind)
         {
-            session.profile.notes.clone_from(&p.notes);
-            session.profile.name.clone_from(&p.name);
+            session.saved(&p);
         }
         self.book.upsert(p);
         self.dirty = true;
     }
     fn open(&mut self, p: Profile) {
+        self.request_connection(p, false);
+    }
+    fn request_connection(&mut self, p: Profile, reconnect: bool) {
         if p.kind == Kind::Browser && p.open != OpenWith::Internal {
             if let Err(e) = p.open.open(&p.host) {
                 self.error = e;
             }
-        } else if self
-            .sessions
-            .values()
-            .any(|session| session.matches(&p) && !session.failed())
+        } else if matches!(p.kind, Kind::Vnc | Kind::Rdp)
+            && p.password.is_empty()
+            && (reconnect || !self.sessions.values().any(|s| s.matches(&p) && !s.failed()))
         {
-            self.launch = Some(p);
-        } else if matches!(p.kind, Kind::Vnc | Kind::Rdp) && p.password.is_empty() {
             self.dialog = Some(Dialog::Login {
                 profile: p,
                 rejected: false,
                 focus: true,
             });
         } else {
+            self.reconnect = reconnect;
             self.launch = Some(p);
         }
     }

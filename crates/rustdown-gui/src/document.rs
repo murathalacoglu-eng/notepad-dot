@@ -139,6 +139,28 @@ pub struct DocumentStats {
     pub words: usize,
 }
 
+// Count word starts without materializing each word. On ASCII documents
+// adjacent bytes can be tested independently, including vertical tab.
+fn count_words(text: &str) -> usize {
+    if text.is_ascii() {
+        let space = |b| matches!(b, 9..=13 | 32);
+        let bytes = text.as_bytes();
+        return usize::from(bytes.first().is_some_and(|&b| !space(b)))
+            + bytes
+                .windows(2)
+                .map(|pair| usize::from(space(pair[0]) && !space(pair[1])))
+                .sum::<usize>();
+    }
+    let mut words = 0;
+    let mut gap = true;
+    for c in text.chars() {
+        let space = c.is_whitespace();
+        words += usize::from(gap && !space);
+        gap = space;
+    }
+    words
+}
+
 impl DocumentStats {
     #[must_use]
     pub fn from_text(text: &str) -> Self {
@@ -147,7 +169,7 @@ impl DocumentStats {
         } else {
             1 + crate::md::bytecount_newlines(text.as_bytes())
         };
-        let words = text.split_whitespace().count();
+        let words = count_words(text);
         Self { lines, words }
     }
 }
@@ -303,6 +325,23 @@ mod tests {
     use egui::TextBuffer as _;
 
     // ── DocumentStats::from_text ──────────────────────────────────────
+
+    #[test]
+    fn stats_match_unicode_word_boundaries() {
+        let ascii = (0..=127).map(char::from).collect::<String>();
+        for text in [
+            "",
+            " \t\r\n",
+            "a\u{b}b\u{c}z",
+            &ascii,
+            "a\u{a0}İstanbul\u{2003}🎈\r\n你好\u{3000}",
+        ] {
+            assert_eq!(
+                DocumentStats::from_text(text).words,
+                text.split_whitespace().count()
+            );
+        }
+    }
 
     #[test]
     fn stats_line_counting_cases() {

@@ -3,7 +3,7 @@
 //! Renders parsed Markdown (via `pulldown-cmark`) directly into egui widgets,
 //! supporting configurable heading colours/sizes and viewport-culled scrolling.
 
-mod highlight;
+pub(crate) mod highlight;
 mod html;
 mod parse;
 pub(crate) mod render;

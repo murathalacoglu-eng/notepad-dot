@@ -1,9 +1,16 @@
 //! Full-width hit areas with a fixed, left aligned tree column.
 use super::{Kind, Profile};
-use egui::{Align2, Color32, FontId, Rect, Response, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{
+    Align2, Color32, FontId, Rect, Response, Sense, Stroke, StrokeKind, Ui,
+    emath::GuiRounding as _, pos2, vec2,
+};
 
 #[derive(Clone, Copy)]
-pub(super) enum Node {
+pub(in crate::remote) enum Node {
+    Database(bool, bool),
+    Server(bool, bool),
+    Schema(bool),
+    Table,
     Folder(bool),
     Host(Kind, bool),
     History(bool),
@@ -44,9 +51,17 @@ pub(super) fn label(p: &Profile) -> String {
     }
 }
 
-pub(super) fn row(ui: &mut Ui, node: Node, depth: usize, label: &str, selected: bool) -> Response {
+pub(in crate::remote) const ROW_HEIGHT: f32 = 20.;
+
+pub(in crate::remote) fn row(
+    ui: &mut Ui,
+    node: Node,
+    depth: usize,
+    label: &str,
+    selected: bool,
+) -> Response {
     let width = ui.available_width().max(36.);
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 23.), Sense::click_and_drag());
+    let (rect, response) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::click_and_drag());
     if !ui.is_rect_visible(rect) {
         return response;
     }
@@ -65,30 +80,43 @@ pub(super) fn row(ui: &mut Ui, node: Node, depth: usize, label: &str, selected: 
         );
         if selected {
             paint.rect_filled(
-                Rect::from_min_size(rect.min + vec2(0., 3.), vec2(3., 17.)),
+                Rect::from_min_size(rect.min + vec2(0., 3.), vec2(2., 14.)),
                 2.,
                 accent,
             );
         }
     }
-    let guide = Stroke::new(1., ui.visuals().weak_text_color().gamma_multiply(0.45));
+    // A single physical pixel even on high-DPI displays.
+    let scale = paint.pixels_per_point();
+    let guide = Stroke::new(
+        1. / scale,
+        ui.visuals().weak_text_color().gamma_multiply(0.42),
+    );
     let level = depth.min(12);
+    let indent = ((width - 82.) / 6.).clamp(8., 10.);
     let y = rect.center().y;
-    let x = (level as f32).mul_add(16., rect.left() + 12.);
+    let column = |n: usize| (n as f32).mul_add(indent, rect.left() + 10.);
+    let x = column(level);
     for n in 0..level {
-        let line = (n as f32).mul_add(16., rect.left() + 12.);
+        let line = column(n).round_to_pixel_center(scale);
         paint.vline(line, rect.y_range(), guide);
     }
-    if depth > 0 {
-        paint.hline(x - 16.0..=x - 4., y, guide);
+    if level > 0 {
+        let end = if matches!(node, Node::Host(..)) {
+            x + 9.
+        } else {
+            x - 5.
+        };
+        let start = column(level - 1).round_to_pixel_center(scale);
+        paint.hline(start..=end, y.round_to_pixel_center(scale), guide);
     }
-    let mut offset = 15.;
+    let mut offset = 12.;
     match node {
         Node::Folder(closed) | Node::History(closed) => {
             let center_box = pos2(x, y);
             let outline = Stroke::new(1., ui.visuals().weak_text_color());
             paint.rect_stroke(
-                Rect::from_center_size(center_box, vec2(11., 11.)),
+                Rect::from_center_size(center_box, vec2(10., 10.)),
                 2.,
                 outline,
                 StrokeKind::Inside,
@@ -97,7 +125,7 @@ pub(super) fn row(ui: &mut Ui, node: Node, depth: usize, label: &str, selected: 
             if closed {
                 paint.vline(x, y - 3.0..=y + 3., outline);
             }
-            let center = pos2(x + 18., y);
+            let center = pos2(x + 16., y);
             if matches!(node, Node::History(_)) {
                 paint.circle_stroke(center, 6., Stroke::new(1.4, accent));
                 paint.line_segment([center, center + vec2(0., -4.)], outline);
@@ -109,28 +137,96 @@ pub(super) fn row(ui: &mut Ui, node: Node, depth: usize, label: &str, selected: 
                     Color32::from_rgb(219, 146, 30),
                 );
                 paint.rect_filled(
-                    Rect::from_center_size(center + vec2(0., 1.), vec2(15., 10.)),
+                    Rect::from_center_size(center + vec2(0., 1.), vec2(13., 9.)),
                     2.,
                     Color32::from_rgb(239, 181, 61),
                 );
             }
-            offset = 31.;
+            offset = 27.;
+        }
+        Node::Database(closed, connected) | Node::Server(closed, connected) => {
+            let center = pos2(x + 16., y);
+            paint.text(
+                pos2(x, y),
+                Align2::CENTER_CENTER,
+                if closed { "▸" } else { "▾" },
+                FontId::proportional(13.),
+                accent,
+            );
+            if matches!(node, Node::Server(..)) {
+                for dy in [-3.8, 3.8] {
+                    let p = center + vec2(0., dy);
+                    paint.rect_stroke(
+                        Rect::from_center_size(p, vec2(15., 6.)),
+                        1.4,
+                        Stroke::new(1.25, accent),
+                        StrokeKind::Inside,
+                    );
+                    paint.circle_filled(p + vec2(-4., 0.), 1.15, accent);
+                    paint.hline(p.x..=p.x + 4., p.y, Stroke::new(1., accent));
+                }
+            } else {
+                crate::remote::database::icon(&paint, center, accent);
+            }
+            if connected {
+                paint.circle_filled(center + vec2(6., 4.), 3., Color32::from_rgb(15, 178, 109));
+            }
+            offset = 28.;
         }
         Node::Host(k, running) => {
-            let center = pos2(x + 2., y);
-            k.paint(&paint, center, dark);
+            let center = pos2(if depth > 0 { x + 16. } else { x + 1. }, y);
+            offset = center.x - x + 11.;
+            k.paint_scaled(&paint, center, dark, 0.82);
             if running {
                 let dot = center + vec2(6., 4.);
-                paint.circle_filled(dot, 4., ui.visuals().panel_fill);
-                paint.circle_filled(dot, 3., Color32::from_rgb(17, 173, 106));
+                paint.circle_filled(dot, 3.5, ui.visuals().panel_fill);
+                paint.circle_filled(dot, 2.5, Color32::from_rgb(17, 173, 106));
             }
+        }
+        Node::Schema(closed) => {
+            paint.text(
+                pos2(x, y),
+                Align2::CENTER_CENTER,
+                if closed { "▸" } else { "▾" },
+                FontId::proportional(13.),
+                accent,
+            );
+            let ink = Color32::from_rgb(144, 112, 209);
+            let pen = Stroke::new(1.2, ink);
+            paint.vline(x + 16., y - 3. ..=y, pen);
+            paint.hline(x + 11. ..=x + 21., y, pen);
+            for (dx, dy) in [(16., -5.), (11., 4.), (21., 4.)] {
+                let p = pos2(x + dx, y + dy);
+                paint.vline(p.x, y.min(p.y)..=p.y.max(y), pen);
+                paint.rect_filled(Rect::from_center_size(p, vec2(6., 4.)), 1., ink);
+            }
+            offset = 28.;
+        }
+        Node::Table => {
+            let ink = Color32::from_rgb(22, 157, 141);
+            let pen = Stroke::new(1., ink);
+            let center = pos2(x + 4., y);
+            paint.rect_stroke(
+                Rect::from_center_size(center, vec2(14., 12.)),
+                1.,
+                pen,
+                StrokeKind::Inside,
+            );
+            paint.rect_filled(
+                Rect::from_center_size(center - vec2(0., 4.), vec2(14., 3.)),
+                1.,
+                ink,
+            );
+            paint.vline(center.x - 2., y - 3. ..=y + 5., pen);
+            paint.hline(center.x - 6. ..=center.x + 6., y + 1.5, pen);
+            offset = 16.;
         }
         Node::Root => {
             paint.text(
                 pos2(x, y),
                 Align2::CENTER_CENTER,
                 "▦",
-                FontId::proportional(16.),
+                FontId::proportional(14.),
                 accent,
             );
         }
@@ -138,7 +234,7 @@ pub(super) fn row(ui: &mut Ui, node: Node, depth: usize, label: &str, selected: 
     let start = x + offset;
     let text = paint.layout_no_wrap(
         label.into(),
-        FontId::proportional(14.),
+        FontId::proportional(12.8),
         ui.visuals().text_color(),
     );
     paint.galley(
@@ -147,4 +243,38 @@ pub(super) fn row(ui: &mut Ui, node: Node, depth: usize, label: &str, selected: 
         ui.visuals().text_color(),
     );
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn compact_children_align_inside_their_groups() -> Result<(), String> {
+        let ctx = crate::test_harness::Harness::new().ctx;
+        for kind in [Kind::Rdp, Kind::Vnc, Kind::Browser] {
+            let output = ctx.run(crate::diagnostics::diagnostics_raw_input(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.set_width(260.);
+                    ui.spacing_mut().item_spacing.y = 0.;
+                    let group = row(ui, Node::Folder(false), 0, "A group", false);
+                    let child = row(ui, Node::Host(kind, true), 1, "A server", true);
+                    assert!((child.rect.top() - group.rect.top() - 20.).abs() < 0.1);
+                    assert!((child.rect.height() - 20.).abs() < 0.1);
+                    row(ui, Node::Folder(false), 1, "A folder", false);
+                    row(ui, Node::Host(kind, false), 2, "A website", false);
+                });
+            });
+            let guides = output.shapes.iter().filter(|item| matches!(
+                &item.shape, egui::Shape::LineSegment {stroke, ..} if stroke.width.mul_add(ctx.pixels_per_point(), -1.).abs() < 0.01
+            )).count();
+            assert!(guides >= 7);
+            let find = |label| crate::test_harness::find_text(&output, label).ok_or("text missing");
+            let group = find("A group")?;
+            let server = find("A server")?;
+            assert!((server.left() - group.left() - 10.).abs() < 1.);
+            assert!((find("A folder")?.left() - server.left()).abs() < 1.);
+            assert!((find("A website")?.left() - server.left() - 10.).abs() < 1.);
+        }
+        Ok(())
+    }
 }

@@ -40,6 +40,7 @@ pub(crate) enum Outcome {
 struct Entry {
     path: PathBuf,
     search: String,
+    name_start: usize,
 }
 
 impl Entry {
@@ -48,7 +49,12 @@ impl Entry {
             .and_then(|dir| path.strip_prefix(dir).ok())
             .unwrap_or(&path);
         let search = shown.to_string_lossy().to_lowercase();
-        Self { path, search }
+        let name_start = search.rfind(['/', '\\']).map_or(0, |i| i + 1);
+        Self {
+            path,
+            search,
+            name_start,
+        }
     }
 }
 
@@ -61,6 +67,9 @@ pub(crate) struct QuickOpen {
     files: Vec<Entry>,
     /// Indices into files. Rebuilt only on input or when the scan completes.
     results: Vec<usize>,
+    // All matches, including the ones below the visible top 50.
+    prefix: String,
+    candidates: Vec<(std::cmp::Reverse<i32>, usize)>,
     /// The folder scan, until it has reported.
     scan: Option<mpsc::Receiver<Vec<Entry>>>,
 }
@@ -98,6 +107,8 @@ impl QuickOpen {
                 .map(|path| Entry::new(path, root))
                 .collect(),
             results: Vec::new(),
+            prefix: String::new(),
+            candidates: Vec::new(),
             scan,
         };
         dialog.refresh_results();
@@ -111,6 +122,7 @@ impl QuickOpen {
         match scan.try_recv() {
             Ok(found) => {
                 self.files.extend(found);
+                self.prefix.clear();
                 self.scan = None;
                 self.refresh_results();
             }
@@ -121,25 +133,39 @@ impl QuickOpen {
 
     fn refresh_results(&mut self) {
         let query = self.query.trim().to_lowercase();
-        let mut ranked: Vec<_> = self
-            .files
-            .iter()
-            .enumerate()
-            .filter_map(|(index, entry)| {
-                let path = entry.search.as_str();
-                let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
-                score(&query, path, name).map(|value| (std::cmp::Reverse(value), index))
-            })
-            .collect();
-        // The original index breaks ties in favour of open tabs.
-        if ranked.len() > MAX_RESULTS {
-            ranked.select_nth_unstable(MAX_RESULTS);
-            ranked.truncate(MAX_RESULTS);
+        let files = &self.files;
+        let rank = |index: usize| {
+            let entry = &files[index];
+            let path = &entry.search;
+            score(&query, path, &path[entry.name_start..])
+                .map(|value| (std::cmp::Reverse(value), index))
+        };
+        let ranked = &mut self.candidates;
+        // Every substring or ordered-letter match also matches all prefixes.
+        // Backspace, a different query or a completed scan requires a full pass.
+        if !self.prefix.is_empty() && query.starts_with(&self.prefix) {
+            ranked.retain_mut(|pair| {
+                if let Some(next) = rank(pair.1) {
+                    *pair = next;
+                    true
+                } else {
+                    false
+                }
+            });
+        } else {
+            ranked.clear();
+            ranked.extend((0..files.len()).filter_map(rank));
         }
-        ranked.sort_unstable();
+        self.prefix = query;
+        // The original index breaks ties in favour of open tabs.
+        let top = if ranked.len() > MAX_RESULTS {
+            ranked.select_nth_unstable(MAX_RESULTS).0
+        } else {
+            ranked.as_mut_slice()
+        };
+        top.sort_unstable();
         self.results.clear();
-        self.results
-            .extend(ranked.into_iter().map(|(_, index)| index));
+        self.results.extend(top.iter().map(|pair| pair.1));
         self.selected = self.selected.min(self.results.len().saturating_sub(1));
     }
 
@@ -436,6 +462,9 @@ fn score(query: &str, path_lower: &str, name_lower: &str) -> Option<i32> {
                 rest.next();
                 run += 1;
                 bonus += run;
+                if rest.peek().is_none() {
+                    break;
+                }
             } else {
                 run = 0;
             }
@@ -574,6 +603,31 @@ mod tests {
             frame(&mut dialog, vec![key(egui::Key::Escape)]),
             Outcome::Cancelled
         );
+    }
+
+    #[test]
+    fn incremental_search_keeps_hidden_matches_and_resets_on_scan_or_backspace() {
+        let ctx = egui::Context::default();
+        let paths = (0..120)
+            .map(|i| PathBuf::from(format!("A/file{i:03}.txt")))
+            .collect();
+        let mut q = QuickOpen::new(&ctx, None, true, paths);
+        for term in ["f", "fi", "fi1", "fi119", "fi", "a", "x", "z"] {
+            q.query = term.into();
+            q.refresh_results();
+            let narrowed = q.results.clone();
+            q.prefix.clear();
+            q.refresh_results();
+            assert_eq!(narrowed, q.results);
+            if term == "fi119" {
+                assert_eq!(narrowed, [119]);
+            }
+        }
+        let (tx, rx) = mpsc::channel();
+        q.scan = Some(rx);
+        assert!(tx.send(vec![Entry::new("zzz.md".into(), None)]).is_ok());
+        q.poll_scan();
+        assert_eq!(q.results, [120]);
     }
 
     #[test]

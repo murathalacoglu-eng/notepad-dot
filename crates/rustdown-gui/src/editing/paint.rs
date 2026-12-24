@@ -177,20 +177,12 @@ impl Local {
         self.stack.clear();
         self.last_edit = cursor.map(|r| r.primary.index);
         if !self.auto_pairs.is_empty() || !self.marks.is_empty() || !self.folds.is_empty() {
-            let pos = before
-                .bytes()
-                .zip(after.bytes())
-                .take_while(|(a, b)| a == b)
-                .count();
+            let pos = crate::text_diff::prefix(before.as_bytes(), after.as_bytes());
             // Preserve blocks wholly outside the edit. A modified boundary must
             // be expanded until the background analysis has matched it again.
             if !self.folds.is_empty() {
-                let suffix = before.as_bytes()[pos..]
-                    .iter()
-                    .rev()
-                    .zip(after.as_bytes()[pos..].iter().rev())
-                    .take_while(|(a, b)| a == b)
-                    .count();
+                let suffix =
+                    crate::text_diff::suffix(&before.as_bytes()[pos..], &after.as_bytes()[pos..]);
                 self.folds.retain_mut(|body| {
                     if body.end > before.len() || body.start == 0 {
                         return false;

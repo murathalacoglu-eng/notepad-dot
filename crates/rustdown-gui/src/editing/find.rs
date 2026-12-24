@@ -154,11 +154,7 @@ impl Report {
             self.filtered.push_str(&input[last_row..]);
             if allowed {
                 output.push_str(&input[last..]);
-                let difference = input
-                    .bytes()
-                    .zip(output.bytes())
-                    .take_while(|(a, begin)| a == begin)
-                    .count();
+                let difference = crate::text_diff::prefix(input.as_bytes(), output.as_bytes());
                 let pos = input.floor_char_boundary(difference.saturating_sub(20));
                 self.original = input[pos..].chars().take(150).collect();
                 let after = output.floor_char_boundary(difference.saturating_sub(20));

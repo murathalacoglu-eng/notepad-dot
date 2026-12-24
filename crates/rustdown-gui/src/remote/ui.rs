@@ -651,6 +651,11 @@ impl Remote {
         self.account_tabs(ui);
         let scope = self.manager_scope;
         #[cfg(windows)]
+        if scope == Scope::Database {
+            self.database_accounts(ui);
+            return;
+        }
+        #[cfg(windows)]
         if let Scope::Desktop(k) = scope {
             self.desktop_accounts(ui, k);
             return;

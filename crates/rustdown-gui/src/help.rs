@@ -4,7 +4,7 @@ use eframe::egui;
 
 const BUTTON_ID: &str = "shortcut_keyboard_button";
 
-pub(crate) fn contextual() -> [(&'static str, &'static str); 8] {
+pub(crate) fn contextual() -> [(&'static str, &'static str); 13] {
     [
         (
             "Tab",
@@ -29,6 +29,26 @@ pub(crate) fn contextual() -> [(&'static str, &'static str); 8] {
         ("Shift+← / →", tr!("Extend selection", "Seçimi genişlet")),
         ("Ctrl+Shift+Z", shortcuts::name(&AppCommand::Redo)),
         ("Esc", tr!("Cancel", "İptal")),
+        (
+            "Ctrl+Enter",
+            tr!(
+                "Run SQL selection or statement",
+                "SQL seçimini veya imleçteki ifadeyi çalıştır"
+            ),
+        ),
+        (
+            "Ctrl+Shift+Enter",
+            tr!("Run SQL script", "SQL betiğini çalıştır"),
+        ),
+        ("Ctrl+Space", tr!("SQL suggestions", "SQL önerileri")),
+        (
+            "Ctrl+S",
+            tr!("Review table changes", "Tablo değişikliklerini incele"),
+        ),
+        (
+            "F5",
+            tr!("Refresh database page", "Veritabanı sayfasını yenile"),
+        ),
     ]
 }
 

@@ -98,6 +98,7 @@ pub(super) struct Catalog {
     worker: Option<(mpsc::Sender<PathBuf>, Results)>,
     pending: std::collections::HashSet<PathBuf>,
     dirty: bool,
+    pub(super) revision: u64,
 }
 impl Catalog {
     pub(super) fn sync(&mut self, ctx: &egui::Context, board: &Board) {
@@ -128,6 +129,7 @@ impl Catalog {
             for (path, kind) in results.try_iter() {
                 self.pending.remove(&path);
                 self.known.insert(path, kind);
+                self.revision = self.revision.wrapping_add(1);
             }
             if std::mem::take(&mut self.dirty) {
                 for (_, item) in board.slots() {
@@ -142,6 +144,7 @@ impl Catalog {
         }
     }
     pub(super) const fn changed(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
         self.dirty = true;
     }
     pub(super) fn kind(&self, link: &Link) -> Option<Kind> {
@@ -387,6 +390,23 @@ mod tests {
             .iter()
             .map(|l| l.label.as_str())
             .collect()
+    }
+    #[test]
+    fn cached_shortcuts_track_edits_types_search_and_undo() {
+        let mut q = launcher();
+        let ctx = Context::default();
+        let (_, initial) = q.visible_list();
+        assert!(std::sync::Arc::ptr_eq(&initial, &q.visible_list().1));
+        q.query = "doc".into();
+        assert_eq!(q.visible_list().1.len(), 2);
+        q.apply(&ctx, Action::Remove(Slot(0, 0)));
+        assert_eq!(q.visible_list().1.as_ref(), q.filtered());
+        q.apply(&ctx, Action::Undo);
+        assert_eq!(q.visible_list().1.as_ref(), initial.as_ref());
+        q.filter = Some(Kind::Document);
+        assert_eq!(q.visible_list().1.len(), 2);
+        q.apply(&ctx, Action::Select(1));
+        assert!(q.visible_list().1.is_empty());
     }
     #[test]
     fn natural_order_and_type_filters_keep_folder_names_and_extensions_separate() {

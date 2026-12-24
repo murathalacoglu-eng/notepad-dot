@@ -1,6 +1,6 @@
 //! Code documents keep editor history, encodings, storage and remote saves on the
 //! existing tab. Analysis only reads immutable versions and never writes files.
-mod beautify;
+pub(crate) mod beautify;
 mod colors;
 pub(crate) mod input;
 mod language;

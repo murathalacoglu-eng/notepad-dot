@@ -191,7 +191,7 @@ fn await_greeting(stream: &TcpStream, progress: &Progress, timeout: Duration) ->
 #[cfg(windows)]
 pub(super) mod shell;
 
-fn dial(a: &Account, progress: &Progress) -> Result<(TcpStream, Duration)> {
+pub(super) fn dial(a: &Account, progress: &Progress) -> Result<(TcpStream, Duration)> {
     progress.check()?;
     a.validate()?;
     let timeout = Duration::from_secs(u64::from(a.timeout.clamp(3, 120)));
@@ -220,7 +220,7 @@ fn dial(a: &Account, progress: &Progress) -> Result<(TcpStream, Duration)> {
 }
 
 // A previously unseen key is returned before any credentials are sent.
-fn authenticate(
+pub(super) fn authenticate(
     a: &Account,
     stream: TcpStream,
 ) -> Result<std::result::Result<ssh2::Session, String>> {

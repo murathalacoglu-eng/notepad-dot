@@ -903,10 +903,10 @@ pub(crate) fn error_box(title: &str, text: &str) {
     };
 }
 
-/// Give Ctrl+B priority only during document editing. A global shortcut
-/// (e.g. Everything's new-window command) can preempt ordinary window input.
+/// Foreground-only shortcuts for the editor and the embedded RDP control.
+/// Each scope handles its own commands, never both at once.
 /// Use a dedicated message pump so rendering and modal UI cannot time out the hook.
-mod bold_key {
+mod local_key {
     use super::{GetAsyncKeyState, GetModuleHandleW, HWND, ptr};
     use std::{
         cell::Cell,
@@ -920,8 +920,8 @@ mod bold_key {
         System::Threading::GetCurrentThreadId,
         UI::{
             Input::KeyboardAndMouse::{
-                VK_B, VK_CONTROL, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_RCONTROL, VK_RMENU,
-                VK_RSHIFT, VK_RWIN,
+                VK_B, VK_CONTROL, VK_ESCAPE, VK_F11, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN,
+                VK_MENU, VK_RCONTROL, VK_RETURN, VK_RMENU, VK_RSHIFT, VK_RWIN,
             },
             WindowsAndMessaging::{
                 CallNextHookEx, GetForegroundWindow, GetMessageW, KBDLLHOOKSTRUCT, MSG,
@@ -980,28 +980,84 @@ mod bold_key {
         }
     }
 
+    // The RDP control can process keys before they reach its host's message
+    // queue. Keep only these three button latches, including across an exit.
+    #[derive(Clone, Copy, Default)]
+    struct DesktopKeys {
+        held: u8,
+        expanded: bool,
+    }
+
+    impl DesktopKeys {
+        fn event(&mut self, key: u32, released: bool, ctrl_alt: bool) -> (bool, bool) {
+            let (bit, enabled) = if key == u32::from(VK_F11) {
+                (1, true)
+            } else if key == u32::from(VK_ESCAPE) {
+                (2, self.expanded)
+            } else if key == u32::from(VK_RETURN) {
+                (4, ctrl_alt)
+            } else {
+                return (false, false);
+            };
+            let held = self.held & bit != 0;
+            if released {
+                self.held &= !bit;
+                (held, false)
+            } else {
+                if enabled {
+                    self.held |= bit;
+                }
+                (enabled || held, enabled && !held)
+            }
+        }
+    }
+    const SET_EXPANDED: u32 = WM_APP + 1;
     thread_local! {
+        static DESKTOP: Cell<Option<DesktopKeys>> = const { Cell::new(None) };
         static TARGET: Cell<HWND> = const { Cell::new(ptr::null_mut()) };
         static CHORD: Cell<Chord> = const { Cell::new(Chord { modifiers: 0, held: false }) };
     }
 
-    pub(crate) struct BoldKey {
+    pub(crate) struct LocalKey {
         thread_id: u32,
         pending: Arc<AtomicBool>,
+        expanded: Option<bool>,
     }
 
-    impl BoldKey {
+    impl LocalKey {
         pub(crate) fn for_editor(window: isize, ctx: &eframe::egui::Context) -> Self {
+            Self::start(window, ctx, None)
+        }
+
+        pub(crate) fn for_rdp(window: isize, ctx: &eframe::egui::Context, expanded: bool) -> Self {
+            Self::start(window, ctx, Some(expanded))
+        }
+
+        #[allow(unsafe_code)]
+        pub(crate) fn set_expanded(&mut self, expanded: bool) {
+            if self.expanded != Some(expanded) && self.thread_id != 0 {
+                // SAFETY: this queue is created by our worker before startup returns.
+                if unsafe {
+                    PostThreadMessageW(self.thread_id, SET_EXPANDED, usize::from(expanded), 0)
+                } != 0
+                {
+                    self.expanded = Some(expanded);
+                }
+            }
+        }
+
+        fn start(window: isize, ctx: &eframe::egui::Context, expanded: Option<bool>) -> Self {
             let (ready, started) = mpsc::channel();
             let pending = Arc::new(AtomicBool::new(false));
             let signal = pending.clone();
             let ui = ctx.clone();
             let _ = std::thread::Builder::new()
-                .name("editor-bold".into())
-                .spawn(move || pump(window, &ready, &signal, &ui));
+                .name("local-shortcut".into())
+                .spawn(move || pump(window, &ready, &signal, &ui, expanded));
             Self {
                 thread_id: started.recv().unwrap_or_default(),
                 pending,
+                expanded,
             }
         }
 
@@ -1010,7 +1066,7 @@ mod bold_key {
         }
     }
 
-    impl Drop for BoldKey {
+    impl Drop for LocalKey {
         #[allow(unsafe_code)]
         fn drop(&mut self) {
             if self.thread_id != 0 {
@@ -1028,6 +1084,7 @@ mod bold_key {
         ready: &mpsc::Sender<u32>,
         pending: &AtomicBool,
         ctx: &eframe::egui::Context,
+        expanded: Option<bool>,
     ) {
         let mut msg = MSG::default();
         // SAFETY: this thread owns the queue and hook. The module and callback
@@ -1050,10 +1107,16 @@ mod bold_key {
                 }
             }
             CHORD.set(chord);
+            DESKTOP.set(expanded.map(|expanded| DesktopKeys { held: 0, expanded }));
             TARGET.set(window as HWND);
             if ready.send(GetCurrentThreadId()).is_ok() {
                 while GetMessageW(&raw mut msg, ptr::null_mut(), 0, 0) > 0 {
-                    if msg.message == WM_APP {
+                    if msg.message == SET_EXPANDED {
+                        if let Some(mut keys) = DESKTOP.get() {
+                            keys.expanded = msg.wParam != 0;
+                            DESKTOP.set(Some(keys));
+                        }
+                    } else if msg.message == WM_APP {
                         pending.store(true, Ordering::Relaxed);
                         ctx.request_repaint();
                     }
@@ -1071,12 +1134,26 @@ mod bold_key {
         if code == 0 && !hwnd.is_null() && data != 0 && unsafe { GetForegroundWindow() == hwnd } {
             // SAFETY: at HC_ACTION (0) Windows supplies a KBDLLHOOKSTRUCT for this call.
             let key = unsafe { (*(data as *const KBDLLHOOKSTRUCT)).vkCode };
-            let mut chord = CHORD.get();
-            let was_held = chord.held;
-            let consumed = chord.event(key, message);
-            CHORD.set(chord);
+            let (consumed, trigger) = if let Some(mut keys) = DESKTOP.get() {
+                let released = message == WM_KEYUP as usize || message == WM_SYSKEYUP as usize;
+                // SAFETY: only query the chord modifiers for Enter, never other input.
+                let ctrl_alt = key == u32::from(VK_RETURN)
+                    && unsafe {
+                        GetAsyncKeyState(i32::from(VK_CONTROL)) < 0
+                            && GetAsyncKeyState(i32::from(VK_MENU)) < 0
+                    };
+                let result = keys.event(key, released, ctrl_alt);
+                DESKTOP.set(Some(keys));
+                result
+            } else {
+                let mut chord = CHORD.get();
+                let was_held = chord.held;
+                let consumed = chord.event(key, message);
+                CHORD.set(chord);
+                (consumed, !was_held && chord.held)
+            };
             if consumed {
-                if !was_held && chord.held {
+                if trigger {
                     // SAFETY: post only a command to this worker's own queue.
                     // Defer repaint until after returning from the callback.
                     unsafe {
@@ -1088,6 +1165,23 @@ mod bold_key {
         }
         // SAFETY: unchanged callback arguments, first parameter is ignored.
         unsafe { CallNextHookEx(ptr::null_mut(), code, message, data) }
+    }
+
+    #[test]
+    fn desktop_shortcuts_latch_once_and_release_after_switching_modes() {
+        let mut keys = DesktopKeys::default();
+        let esc = u32::from(VK_ESCAPE);
+        let enter = u32::from(VK_RETURN);
+        assert_eq!(keys.event(esc, false, false), (false, false));
+        assert_eq!(keys.event(enter, false, false), (false, false));
+        assert_eq!(keys.event(u32::from(VK_B), false, false), (false, false));
+        for key in [enter, u32::from(VK_F11), esc] {
+            keys.expanded = key == esc;
+            assert_eq!(keys.event(key, false, key == enter), (true, true));
+            keys.expanded = !keys.expanded;
+            assert_eq!(keys.event(key, false, false), (true, false));
+            assert_eq!(keys.event(key, true, false), (true, false));
+        }
     }
 
     #[test]
@@ -1115,7 +1209,7 @@ mod bold_key {
     }
 }
 
-pub(crate) use bold_key::BoldKey;
+pub(crate) use local_key::LocalKey;
 
 /// Protect a per-user account vault with Windows DPAPI.
 #[allow(unsafe_code)]

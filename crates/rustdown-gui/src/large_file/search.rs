@@ -46,6 +46,9 @@ fn scan(
     } else {
         [first..at, at..limit]
     };
+    // Preprocess the needle once for the entire scan (including wraparound).
+    let mut next = None;
+    let mut previous = None;
     let mut bytes = Vec::new();
     for mut range in ranges {
         while !range.is_empty() {
@@ -70,9 +73,12 @@ fn scan(
             let mut hi = bytes.len();
             while lo < hi {
                 let pos = if forward {
-                    memchr::memmem::find(&bytes[lo..hi], &needle)
+                    next.get_or_insert_with(|| memchr::memmem::Finder::new(&needle))
+                        .find(&bytes[lo..hi])
                 } else {
-                    memchr::memmem::rfind(&bytes[lo..hi], &needle)
+                    previous
+                        .get_or_insert_with(|| memchr::memmem::FinderRev::new(&needle))
+                        .rfind(&bytes[lo..hi])
                 };
                 let Some(i) = pos.map(|i| i + lo) else {
                     break;

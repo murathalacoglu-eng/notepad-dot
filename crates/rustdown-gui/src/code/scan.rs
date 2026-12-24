@@ -74,34 +74,28 @@ pub(super) fn line_starts(s: &str) -> Vec<usize> {
         .chain(memchr::memchr_iter(b'\n', s.as_bytes()).map(|x| x + 1))
         .collect()
 }
-fn position(s: &str, n: usize) -> Point {
-    Point::new(
-        memchr::memchr_iter(b'\n', &s.as_bytes()[..n]).count(),
-        s[..n].rsplit('\n').next().map_or(0, str::len),
-    )
+fn advance(start: Point, text: &str) -> Point {
+    let bytes = text.as_bytes();
+    match memchr::memrchr(b'\n', bytes) {
+        Some(last) => Point::new(
+            start.row + 1 + memchr::memchr_iter(b'\n', &bytes[..last]).count(),
+            bytes.len() - last - 1,
+        ),
+        None => Point::new(start.row, start.column + bytes.len()),
+    }
 }
 pub(super) fn edit(old: &str, new: &str) -> InputEdit {
-    let a = old.floor_char_boundary(
-        old.bytes()
-            .zip(new.bytes())
-            .take_while(|(x, y)| x == y)
-            .count(),
-    );
-    let n = old[a..]
-        .bytes()
-        .rev()
-        .zip(new[a..].bytes().rev())
-        .take_while(|(x, y)| x == y)
-        .count();
-    let b = old.ceil_char_boundary(old.len() - n);
-    let c = new.len() - (old.len() - b);
+    let (a, suffix) = crate::text_diff::unchanged(old, new);
+    let b = old.len() - suffix;
+    let c = new.len() - suffix;
+    let start_position = advance(Point::new(0, 0), &old[..a]);
     InputEdit {
         start_byte: a,
         old_end_byte: b,
         new_end_byte: c,
-        start_position: position(old, a),
-        old_end_position: position(old, b),
-        new_end_position: position(new, c),
+        start_position,
+        old_end_position: advance(start_position, &old[a..b]),
+        new_end_position: advance(start_position, &new[a..c]),
     }
 }
 pub(super) fn parse(lang: &str, text: &str, previous: Option<&Report>) -> Option<Tree> {
@@ -206,19 +200,21 @@ impl Report {
         if self.tokens.is_empty() || text.len() > 1024 * 1024 {
             return vec![];
         }
-        let change = edit(&self.source, text);
+        let (start, tail) = crate::text_diff::unchanged(&self.source, text);
+        let old_end = self.source.len() - tail;
+        let new_end = text.len() - tail;
         let mut result = Vec::with_capacity(self.tokens.len());
         for t in &self.tokens {
-            if t.r.end <= change.start_byte {
+            if t.r.end <= start {
                 result.push(t.clone());
-            } else if t.r.start >= change.old_end_byte {
-                let shift = |i| i - change.old_end_byte + change.new_end_byte;
+            } else if t.r.start >= old_end {
+                let shift = |i| i - old_end + new_end;
                 result.push(Token {
                     r: shift(t.r.start)..shift(t.r.end),
                     kind: t.kind,
                 });
-            } else if t.r.start <= change.start_byte && t.r.end >= change.old_end_byte {
-                let end = t.r.end - change.old_end_byte + change.new_end_byte;
+            } else if t.r.start <= start && t.r.end >= old_end {
+                let end = t.r.end - old_end + new_end;
                 if end > t.r.start {
                     result.push(Token {
                         r: t.r.start..end,

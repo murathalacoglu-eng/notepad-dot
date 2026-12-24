@@ -74,9 +74,11 @@ impl Icons {
         }
     }
     pub(crate) fn for_entry(&mut self, name: &str, folder: bool) -> Option<egui::TextureId> {
-        let mut key = PathBuf::from(if folder { "folder" } else { "file" });
-        if !folder
-            && let Some(ext) = Path::new(name).extension().and_then(|e| e.to_str())
+        if folder {
+            return self.get(Path::new("folder"));
+        }
+        let mut key = PathBuf::from("file");
+        if let Some(ext) = Path::new(name).extension().and_then(|e| e.to_str())
             && ext.len() <= 32
             && ext
                 .chars()
@@ -88,7 +90,10 @@ impl Icons {
     }
 
     pub(crate) fn get(&mut self, path: &Path) -> Option<egui::TextureId> {
-        if !self.cache.contains_key(path) {
+        if let Some(hit) = self.cache.get(path) {
+            return hit.as_ref().map(egui::TextureHandle::id);
+        }
+        {
             self.worker
                 .as_ref()?
                 .send
@@ -102,7 +107,7 @@ impl Icons {
             self.order.push_back(path.to_path_buf());
             self.cache.insert(path.to_path_buf(), None);
         }
-        self.cache.get(path)?.as_ref().map(egui::TextureHandle::id)
+        None
     }
 }
 
