@@ -570,7 +570,8 @@ impl Db {
                 };
                 let tmp = tempfile::NamedTempFile::new_in(path.parent().ok_or_else(invalid)?)
                     .map_err(err)?;
-                c.backup("main", tmp.path(), None).map_err(err)?;
+                c.backup("main", tmp.path(), None::<fn(rusqlite::backup::Progress)>)
+                    .map_err(err)?;
                 let check = rusqlite::Connection::open(tmp.path()).map_err(err)?;
                 if check
                     .query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))
