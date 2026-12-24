@@ -60,6 +60,9 @@ pub(crate) struct Tab {
     pub(crate) id: TabId,
     /// A single-click file preview, independent of Markdown's display mode.
     pub(crate) temporary: bool,
+    pub(crate) connection: Option<String>,
+    #[cfg(windows)]
+    pub(crate) browser_id: Option<String>,
     pub(crate) doc: Document,
     pub(crate) multi: crate::multi::Multi,
     pub(crate) code: crate::code::Local,
@@ -114,6 +117,9 @@ impl Default for Tab {
         Self {
             id: next_tab_id(),
             temporary: false,
+            connection: None,
+            #[cfg(windows)]
+            browser_id: None,
             doc: Document::default(),
             multi: crate::multi::Multi::default(),
             code: crate::code::Local::default(),
@@ -152,7 +158,7 @@ pub(crate) fn canonical_path(path: &Path) -> PathBuf {
 
 impl Tab {
     pub(crate) const fn text_editor(&self) -> bool {
-        self.reader.is_none() && self.media.is_none()
+        self.connection.is_none() && self.reader.is_none() && self.media.is_none()
     }
     /// Open `path` into a new tab.  A missing file becomes an empty document
     /// bound to that path (saved on first Save).
@@ -185,6 +191,9 @@ impl Tab {
 
     #[must_use]
     pub(crate) fn title(&self) -> Cow<'_, str> {
+        if let Some(label) = &self.connection {
+            return Cow::Borrowed(label);
+        }
         if let Some(o) = &self.remote {
             return Cow::Owned(format!(
                 "{} · {}",
@@ -209,7 +218,10 @@ impl Tab {
     /// tab instead of adding a new one (as Notepad does).
     #[must_use]
     pub(crate) fn is_untouched(&self) -> bool {
-        self.doc.path.is_none() && !self.doc.dirty && self.doc.text.is_empty()
+        self.connection.is_none()
+            && self.doc.path.is_none()
+            && !self.doc.dirty
+            && self.doc.text.is_empty()
     }
 
     /// Whether this tab shows the file at `canonical` (see [`canonical_path`]).

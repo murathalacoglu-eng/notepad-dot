@@ -105,7 +105,8 @@ impl RustdownApp {
     fn rename_input(&mut self, ui: &mut egui::Ui, views: &[TabVisual]) {
         let mut started = false;
         for (tab, view) in self.tabs.iter().zip(views) {
-            if tab.doc.path.is_none()
+            if tab.connection.is_none()
+                && tab.doc.path.is_none()
                 && ui
                     .ctx()
                     .read_response(egui::Id::new(("tab", view.id)))
@@ -296,7 +297,11 @@ fn tab_button(
         .interact(close_rect, response.id.with("close"), Sense::click())
         .on_hover_text(tr!("Close tab", "Sekmeyi kapat"));
     let response = response.on_hover_ui(|ui| {
-        ui.label(tab.doc.path_label());
+        if tab.connection.is_some() {
+            ui.label(tab.title());
+        } else {
+            ui.label(tab.doc.path_label());
+        }
         if tab.is_preview_tab() {
             ui.weak(tr!(
                 "Double-click to keep this tab open",

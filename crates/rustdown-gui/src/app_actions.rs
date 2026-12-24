@@ -304,7 +304,9 @@ impl RustdownApp {
         }
         let remote = self.tab().remote.is_some() || self.remote.keep_window_open();
         #[cfg(windows)]
-        let remote = remote || self.page_open(crate::explorer::SidebarPage::Ssh);
+        let remote = remote
+            || self.tab().connection.is_some()
+            || self.page_open(crate::explorer::SidebarPage::Ssh);
         // Ctrl+W may close the document, but never tear down a remote workspace.
         self.request_tab_close_with_exit(self.tab().id, !remote && self.tabs.len() == 1);
     }
@@ -391,7 +393,7 @@ impl RustdownApp {
     /// ignored.
     pub(crate) fn dialog_open(&self) -> bool {
         #[cfg(windows)]
-        if self.terminal.confirming_paste() {
+        if self.terminal.confirming_paste() || self.remote.work.modal() {
             return true;
         }
         self.editing_section()
@@ -413,6 +415,10 @@ impl RustdownApp {
     /// the window may close now; otherwise queues a prompt for every dirty
     /// tab (activating the first) and returns `false`.
     pub(crate) fn begin_window_close(&mut self) -> bool {
+        #[cfg(windows)]
+        if !self.remote.work.confirm_exit() {
+            return false;
+        }
         if !self.remote.stop_for_exit() {
             return false;
         }

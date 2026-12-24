@@ -1029,6 +1029,29 @@ pub(crate) fn sidebar_tabs(
                 );
             }
             Some(SidebarPage::Folders) => paint_folder(painter, center),
+            #[cfg(windows)]
+            Some(SidebarPage::Rdp | SidebarPage::Vnc) => {
+                let stroke = Stroke::new(1.4, accent);
+                painter.rect_stroke(
+                    Rect::from_center_size(center - vec2(0., 2.), vec2(17., 12.)),
+                    2.,
+                    stroke,
+                    egui::StrokeKind::Inside,
+                );
+                painter.line_segment([center + vec2(0., 4.), center + vec2(0., 7.)], stroke);
+                painter.line_segment([center + vec2(-5., 7.), center + vec2(5., 7.)], stroke);
+            }
+            #[cfg(windows)]
+            Some(SidebarPage::Browser) => {
+                let stroke = Stroke::new(1.35, accent);
+                painter.circle_stroke(center, 7.5, stroke);
+                painter.add(egui::epaint::EllipseShape::stroke(
+                    center,
+                    vec2(3.6, 7.5),
+                    stroke,
+                ));
+                painter.line_segment([center - vec2(7., 0.), center + vec2(7., 0.)], stroke);
+            }
             Some(SidebarPage::Drafts) => paint_file(painter, center, false, accent),
             Some(SidebarPage::Recent) => {
                 let stroke = Stroke::new(1.5, accent);

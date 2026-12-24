@@ -101,6 +101,10 @@ impl WindowsState {
     pub(crate) const fn set_window(&mut self, hwnd: isize) {
         self.hwnd = hwnd;
     }
+    #[cfg(windows)]
+    pub(crate) const fn parent_window(&self) -> isize {
+        self.hwnd
+    }
 
     #[cfg(windows)]
     pub(crate) fn drop_position(&self, scale: f32) -> Option<egui::Pos2> {

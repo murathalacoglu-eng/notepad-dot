@@ -84,13 +84,27 @@ pub(crate) enum SidebarPage {
     Drafts,
     #[cfg(windows)]
     Ssh,
+    #[cfg(windows)]
+    Rdp,
+    #[cfg(windows)]
+    Vnc,
+    #[cfg(windows)]
+    Browser,
 }
 
 impl SidebarPage {
     #[cfg(not(windows))]
     pub(crate) const ALL: [Self; 3] = [Self::Folders, Self::Recent, Self::Drafts];
     #[cfg(windows)]
-    pub(crate) const ALL: [Self; 4] = [Self::Folders, Self::Recent, Self::Drafts, Self::Ssh];
+    pub(crate) const ALL: [Self; 7] = [
+        Self::Folders,
+        Self::Recent,
+        Self::Drafts,
+        Self::Ssh,
+        Self::Rdp,
+        Self::Vnc,
+        Self::Browser,
+    ];
 
     pub(crate) fn title(self) -> &'static str {
         match self {
@@ -99,6 +113,12 @@ impl SidebarPage {
             Self::Drafts => tr!("Drafts", "Taslaklar"),
             #[cfg(windows)]
             Self::Ssh => "SSH",
+            #[cfg(windows)]
+            Self::Rdp => "RDP",
+            #[cfg(windows)]
+            Self::Vnc => "VNC",
+            #[cfg(windows)]
+            Self::Browser => tr!("Browser", "Tarayıcı"),
         }
     }
 }
@@ -118,6 +138,12 @@ impl SidebarTab {
             Self::Page(SidebarPage::Drafts) => "drafts",
             #[cfg(windows)]
             Self::Page(SidebarPage::Ssh) => "ssh",
+            #[cfg(windows)]
+            Self::Page(SidebarPage::Rdp) => "rdp",
+            #[cfg(windows)]
+            Self::Page(SidebarPage::Vnc) => "vnc",
+            #[cfg(windows)]
+            Self::Page(SidebarPage::Browser) => "browser",
             Self::Ftp => "ftp",
         }
     }
@@ -156,6 +182,12 @@ impl Default for SidebarOrder {
                 SidebarTab::Ftp,
                 #[cfg(windows)]
                 SidebarTab::Page(SidebarPage::Ssh),
+                #[cfg(windows)]
+                SidebarTab::Page(SidebarPage::Rdp),
+                #[cfg(windows)]
+                SidebarTab::Page(SidebarPage::Vnc),
+                #[cfg(windows)]
+                SidebarTab::Page(SidebarPage::Browser),
             ],
         }
     }
@@ -1022,6 +1054,16 @@ impl RustdownApp {
                 });
                 self.remote.ssh_panel(ui);
             }
+            #[cfg(windows)]
+            SidebarTab::Page(
+                page @ (SidebarPage::Rdp | SidebarPage::Vnc | SidebarPage::Browser),
+            ) => {
+                ui.horizontal(|ui| {
+                    explorer_ui::pin_button(ui, self.explorer.pinned, commands);
+                    self.remote.work.header(ui, page);
+                });
+                self.remote.work.panel(ui, page);
+            }
             SidebarTab::Page(page) => explorer_ui::file_list_panel(
                 ui,
                 &mut self.explorer,
@@ -1657,8 +1699,9 @@ mod tests {
         let mut h = crate::test_harness::Harness::with_sidebars();
         let mut app = RustdownApp::default();
         // Exercise the original all-left layout and a drop on an empty edge.
-        app.explorer.tab_order =
-            toml::from_str(r#"left = ["folders", "recent", "drafts", "ssh", "ftp"]"#)?;
+        app.explorer.tab_order = toml::from_str(
+            r#"left = ["folders", "recent", "drafts", "ssh", "ftp", "rdp", "vnc", "browser"]"#,
+        )?;
         app.explorer.pinned = true;
         app.show_sidebar_page(SidebarPage::Folders);
         h.settle(&mut app);

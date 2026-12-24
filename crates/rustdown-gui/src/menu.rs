@@ -630,6 +630,16 @@ impl RustdownApp {
     }
 
     fn view_menu(&mut self, ui: &mut egui::Ui) {
+        #[cfg(windows)]
+        submenu(ui, tr!("Connections", "Bağlantılar"), |ui| {
+            for page in [
+                crate::explorer::SidebarPage::Rdp,
+                crate::explorer::SidebarPage::Vnc,
+                crate::explorer::SidebarPage::Browser,
+            ] {
+                submenu(ui, page.title(), |ui| self.workspace_menu(ui, page));
+            }
+        });
         for mode in Mode::ALL {
             let mark = Mark::Radio(self.mode == mode);
             let label = mode.short_label();

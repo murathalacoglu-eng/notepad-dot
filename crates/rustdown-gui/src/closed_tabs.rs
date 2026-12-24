@@ -10,6 +10,8 @@ const MAX_TABS: usize = 20;
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 
 enum Source {
+    #[cfg(windows)]
+    Browser(String),
     Local(PathBuf),
     Remote {
         account: String,
@@ -45,7 +47,19 @@ impl ClosedTabs {
         !self.entries.is_empty()
     }
     pub(crate) fn remember(&mut self, tab: &Tab, index: usize) {
-        let source = if let Some(o) = &tab.remote {
+        let source = if tab.connection.is_some() {
+            #[cfg(windows)]
+            {
+                let Some(id) = &tab.browser_id else {
+                    return;
+                };
+                Source::Browser(id.clone())
+            }
+            #[cfg(not(windows))]
+            {
+                return;
+            }
+        } else if let Some(o) = &tab.remote {
             Source::Remote {
                 account: o.account.clone(),
                 path: o.path.clone(),
@@ -85,6 +99,13 @@ impl RustdownApp {
         }
         while let Some(entry) = self.closed_tabs.entries.pop() {
             let mut tab = match entry.source {
+                #[cfg(windows)]
+                Source::Browser(id) => {
+                    if self.remote.work.reopen(&id) {
+                        return;
+                    }
+                    continue;
+                }
                 Source::Remote { account, path } => {
                     self.open_remote(&account, path);
                     return;

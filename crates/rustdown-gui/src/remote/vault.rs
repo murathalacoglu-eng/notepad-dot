@@ -124,21 +124,48 @@ fn contents(path: &Path) -> Result<Zeroizing<Vec<u8>>> {
     Ok(raw)
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, test))]
 pub(super) fn save_local(path: &Path, items: &[Account]) -> Result<()> {
-    let raw = serialize(items, None)?;
+    save_store(path, items, &super::work::Book::default())
+}
+#[cfg(windows)]
+#[derive(Serialize, Deserialize, Default)]
+struct Extra {
+    #[serde(default)]
+    workspace: super::work::Book,
+}
+#[cfg(windows)]
+pub(super) fn save_store(path: &Path, items: &[Account], book: &super::work::Book) -> Result<()> {
+    let mut raw = serialize(items, None)?;
+    let more = Zeroizing::new(
+        toml::to_string(&Extra {
+            workspace: book.stored(),
+        })
+        .map_err(|_| error())?,
+    );
+    raw.push('\n');
+    raw.push_str(&more);
+    if raw.len() > MAX_BYTES - 4096 {
+        return Err(error());
+    }
     let encrypted = crate::win_ffi::protect_profile(raw.as_bytes(), true).map_err(super::err)?;
     write(path, &encrypted)
 }
 #[cfg(windows)]
 pub(super) fn load_local(path: &Path) -> Result<Vec<Account>> {
+    load_store(path).map(|pair| pair.0)
+}
+#[cfg(windows)]
+pub(super) fn load_store(path: &Path) -> Result<(Vec<Account>, super::work::Book)> {
     if !path.try_exists().map_err(super::err)? {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), super::work::Book::default()));
     }
     let data = contents(path)?;
     let decoded =
         Zeroizing::new(crate::win_ffi::protect_profile(&data, false).map_err(|_| error())?);
-    parse(&decoded, false)
+    let extra: Extra =
+        toml::from_str(std::str::from_utf8(&decoded).map_err(|_| error())?).map_err(|_| error())?;
+    Ok((parse(&decoded, false)?, extra.workspace))
 }
 #[cfg(not(windows))]
 pub(super) fn save_local(_path: &Path, _items: &[Account]) -> Result<()> {

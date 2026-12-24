@@ -11,6 +11,8 @@ mod recovery;
 mod server;
 mod ui;
 mod vault;
+#[cfg(windows)]
+pub(crate) mod work;
 use crate::{RustdownApp, encoding::Encoding, tab::Tab};
 use eframe::egui;
 use serde::{Deserialize, Serialize};
@@ -427,6 +429,8 @@ impl View {
 #[derive(Default)]
 #[allow(clippy::struct_excessive_bools)]
 pub(crate) struct Remote {
+    #[cfg(windows)]
+    pub(crate) work: work::Workspace,
     links: links::State,
     pub(crate) desktop: desktop::Desktop,
     peer: Option<String>,
@@ -497,7 +501,12 @@ impl Remote {
             self.message.clone_from(e);
             return false;
         }
-        match vault_path().and_then(|p| vault::save_local(&p, &self.accounts)) {
+        #[cfg(windows)]
+        let saved =
+            vault_path().and_then(|p| vault::save_store(&p, &self.accounts, &self.work.book));
+        #[cfg(not(windows))]
+        let saved = vault_path().and_then(|p| vault::save_local(&p, &self.accounts));
+        match saved {
             Ok(()) => true,
             Err(e) => {
                 self.message = e;
@@ -1140,7 +1149,17 @@ impl RustdownApp {
         }
         if !self.remote.checked {
             self.remote.checked = true;
-            match vault_path().and_then(|path| vault::load_local(&path)) {
+            #[cfg(windows)]
+            let loaded =
+                vault_path()
+                    .and_then(|path| vault::load_store(&path))
+                    .map(|(accounts, book)| {
+                        self.remote.work.book = book;
+                        accounts
+                    });
+            #[cfg(not(windows))]
+            let loaded = vault_path().and_then(|path| vault::load_local(&path));
+            match loaded {
                 Ok(accounts) => {
                     self.remote.accounts = accounts;
                     if self.windows.is_primary() {

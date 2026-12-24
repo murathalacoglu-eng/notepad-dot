@@ -712,7 +712,13 @@ impl eframe::App for RustdownApp {
         self.code_tick(ctx);
         self.tick_spelling(ctx);
         self.poll_pdf_export(ctx);
-        self.handle_keyboard_shortcuts(ctx);
+        #[cfg(windows)]
+        let work_keys = self.workspace_keys(ctx);
+        #[cfg(not(windows))]
+        let work_keys = false;
+        if !work_keys {
+            self.handle_keyboard_shortcuts(ctx);
+        }
         if self.tab().text_editor() {
             self.watch_image_paste(ctx);
         }
@@ -738,7 +744,11 @@ impl eframe::App for RustdownApp {
         if self.search.visible && self.tab().text_editor() {
             self.show_search_bar(ctx);
         }
-        self.show_content_panels(ctx);
+        #[cfg(windows)]
+        self.workspace_frame(ctx);
+        if self.tab().connection.is_none() {
+            self.show_content_panels(ctx);
+        }
 
         #[cfg(windows)]
         if self.terminal.confirming_paste() {
@@ -769,6 +779,8 @@ impl eframe::App for RustdownApp {
         }
         #[cfg(windows)]
         self.sync_bold_key(ctx);
+        #[cfg(windows)]
+        self.workspace_finish(ctx);
         self.track_window_state(ctx);
         self.update_viewport_title(ctx);
         self.flush_window_close(ctx);

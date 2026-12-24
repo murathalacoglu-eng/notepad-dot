@@ -1,0 +1,682 @@
+//! Native child controls. All COM references live on the winit UI apartment.
+use crate::remote::work::{Certificate, Profile};
+use eframe::egui;
+use std::{cell::RefCell, rc::Rc};
+use webview2_com::{
+    BasicAuthenticationRequestedEventHandler, CreateCoreWebView2ControllerCompletedHandler,
+    CreateCoreWebView2EnvironmentCompletedHandler,
+    Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_ALWAYS_ALLOW,
+        COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_CANCEL, COREWEBVIEW2_WEB_ERROR_STATUS,
+        COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_COMMON_NAME_IS_INCORRECT,
+        COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_EXPIRED,
+        COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID,
+        CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2, ICoreWebView2_10,
+        ICoreWebView2_14, ICoreWebView2Controller, ICoreWebView2Settings4,
+    },
+    NavigationCompletedEventHandler, NavigationStartingEventHandler,
+    ServerCertificateErrorDetectedEventHandler, take_pwstr,
+};
+use windows::{
+    Win32::{
+        Foundation::{E_FAIL, HWND, RECT},
+        System::{
+            Com::{
+                DISPATCH_FLAGS, DISPATCH_METHOD, DISPATCH_PROPERTYGET, DISPATCH_PROPERTYPUT,
+                DISPPARAMS, IDispatch,
+            },
+            LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW},
+            Ole::{OleInitialize, OleUninitialize},
+            Variant::VARIANT,
+        },
+        UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, SW_HIDE, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW,
+            SetWindowPos, ShowWindow, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+        },
+    },
+    core::{GUID, HSTRING, IUnknown, Interface as _, PCWSTR, PWSTR, s, w},
+};
+type Result<T> = windows::core::Result<T>;
+fn fail() -> windows::core::Error {
+    E_FAIL.into()
+}
+struct Apartment;
+impl Apartment {
+    #[allow(unsafe_code)]
+    fn start() -> Result<Self> {
+        // SAFETY: UI thread only. Each successful initialization has one Drop.
+        unsafe {
+            OleInitialize(None)?;
+        }
+        Ok(Self)
+    }
+}
+impl Drop for Apartment {
+    #[allow(unsafe_code)]
+    fn drop(&mut self) {
+        // SAFETY: last field dropped on the creating apartment.
+        unsafe {
+            OleUninitialize();
+        }
+    }
+}
+
+fn bounds(area: egui::Rect, scale: f32) -> RECT {
+    RECT {
+        left: (area.left() * scale).round() as i32,
+        top: (area.top() * scale).round() as i32,
+        right: (area.right() * scale).round() as i32,
+        bottom: (area.bottom() * scale).round() as i32,
+    }
+}
+#[allow(unsafe_code)]
+fn invoke(
+    object: &IDispatch,
+    key: &str,
+    flags: DISPATCH_FLAGS,
+    mut arg: Option<VARIANT>,
+) -> Result<VARIANT> {
+    let name = HSTRING::from(key);
+    let mut id = 0;
+    let mut put = -3;
+    let mut params = DISPPARAMS::default();
+    if let Some(value) = arg.as_mut() {
+        params.rgvarg = value;
+        params.cArgs = 1;
+        params.rgdispidNamedArgs = &raw mut put;
+        params.cNamedArgs = 1;
+    }
+    let mut result = VARIANT::default();
+    // SAFETY: params refer to one live VARIANT and property id for the duration of Invoke.
+    unsafe {
+        object.GetIDsOfNames(
+            &GUID::zeroed(),
+            &PCWSTR(name.as_ptr()),
+            1,
+            0x409,
+            &raw mut id,
+        )?;
+        object.Invoke(
+            id,
+            &GUID::zeroed(),
+            0x409,
+            flags,
+            &raw const params,
+            Some(&raw mut result),
+            None,
+            None,
+        )?;
+    }
+    Ok(result)
+}
+fn put(object: &IDispatch, key: &str, value: impl Into<VARIANT>) -> Result<()> {
+    invoke(object, key, DISPATCH_PROPERTYPUT, Some(value.into())).map(drop)
+}
+fn get(object: &IDispatch, key: &str) -> Result<VARIANT> {
+    invoke(object, key, DISPATCH_PROPERTYGET, None)
+}
+struct Child(HWND);
+impl Drop for Child {
+    #[allow(unsafe_code)]
+    fn drop(&mut self) {
+        // SAFETY: the UI thread owns this child (never the application's parent).
+        unsafe {
+            let _ = DestroyWindow(self.0);
+        }
+    }
+}
+pub(crate) struct Rdp {
+    client: IDispatch,
+    child: Child,
+    shown: Option<RECT>,
+    _ole: Apartment,
+}
+impl Rdp {
+    #[allow(unsafe_code)]
+    pub(crate) fn new(parent: isize, p: &Profile, width: i32, height: i32) -> Result<Self> {
+        let ole = Apartment::start()?;
+        if parent == 0 {
+            return Err(fail());
+        }
+        // SAFETY: load only Windows ATL. Keep its window class registered for the process.
+        // AtlAxGetControl supplies an owned IUnknown. The CLSID is fixed, never user input.
+        let (child, client) = unsafe {
+            static ATL: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+            let handle = *ATL.get_or_init(|| {
+                LoadLibraryExW(w!("atl.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32)
+                    .map_or(0, |m| m.0 as usize)
+            });
+            if handle == 0 {
+                return Err(fail());
+            }
+            let lib = windows::Win32::Foundation::HMODULE(handle as _);
+            let init: unsafe extern "system" fn() -> i32 =
+                std::mem::transmute(GetProcAddress(lib, s!("AtlAxWinInit")).ok_or_else(fail)?);
+            let control: unsafe extern "system" fn(
+                HWND,
+                *mut *mut std::ffi::c_void,
+            ) -> windows::core::HRESULT =
+                std::mem::transmute(GetProcAddress(lib, s!("AtlAxGetControl")).ok_or_else(fail)?);
+            if init() == 0 {
+                return Err(fail());
+            }
+            let child = Child(CreateWindowExW(
+                windows::Win32::UI::WindowsAndMessaging::WINDOW_EX_STYLE::default(),
+                w!("AtlAxWin"),
+                w!("{A0C63C30-F08D-4AB4-907C-34905D770C7D}"),
+                WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+                0,
+                0,
+                width,
+                height,
+                Some(HWND(parent as _)),
+                None,
+                None,
+                None,
+            )?);
+            let mut raw = std::ptr::null_mut();
+            control(child.0, &raw mut raw).ok()?;
+            if raw.is_null() {
+                return Err(fail());
+            }
+            let client = IUnknown::from_raw(raw).cast::<IDispatch>()?;
+            (child, client)
+        };
+        put(&client, "Server", p.host.as_str())?;
+        if let Some((domain, user)) = p.user.split_once('\\') {
+            put(&client, "Domain", domain)?;
+            put(&client, "UserName", user)?;
+        } else if !p.user.is_empty() {
+            put(&client, "UserName", p.user.as_str())?;
+        }
+        put(&client, "DesktopWidth", width.clamp(800, 4096))?;
+        put(&client, "DesktopHeight", height.clamp(600, 2160))?;
+        put(&client, "ColorDepth", 32_i32)?;
+        let adv = IDispatch::try_from(&get(&client, "AdvancedSettings9")?)?;
+        put(&adv, "RDPPort", i32::from(p.port))?;
+        put(&adv, "EnableCredSspSupport", true)?;
+        put(&adv, "AuthenticationLevel", 2_i32)?;
+        put(&adv, "RedirectClipboard", p.clipboard)?;
+        for field in [
+            "RedirectDrives",
+            "RedirectPrinters",
+            "RedirectSmartCards",
+            "RedirectPorts",
+        ] {
+            put(&adv, field, false)?;
+        }
+        put(&adv, "SmartSizing", true)?;
+        put(&adv, "EnableAutoReconnect", true)?;
+        put(&adv, "MaxReconnectAttempts", 3_i32)?;
+        if !p.password.is_empty() {
+            put(&adv, "ClearTextPassword", p.password.as_str())?;
+        }
+        Ok(Self {
+            client,
+            child,
+            shown: None,
+            _ole: ole,
+        })
+    }
+    pub(crate) fn connect(&self) -> Result<()> {
+        invoke(&self.client, "Connect", DISPATCH_METHOD, None).map(drop)
+    }
+    pub(crate) fn state(&self) -> i32 {
+        get(&self.client, "Connected")
+            .and_then(|v| i32::try_from(&v))
+            .unwrap_or(-1)
+    }
+    pub(crate) fn reason(&self) -> i32 {
+        get(&self.client, "ExtendedDisconnectReason")
+            .and_then(|v| i32::try_from(&v))
+            .unwrap_or(-1)
+    }
+    #[allow(unsafe_code)]
+    pub(crate) fn place(&mut self, area: Option<egui::Rect>, scale: f32) {
+        let rect = area.map(|r| bounds(r, scale));
+        if self.shown == rect {
+            return;
+        }
+        self.shown = rect;
+        // SAFETY: resize/show our own live ATL child, never transfer activation on layout.
+        unsafe {
+            if let Some(r) = rect {
+                let _ = SetWindowPos(
+                    self.child.0,
+                    None,
+                    r.left,
+                    r.top,
+                    r.right - r.left,
+                    r.bottom - r.top,
+                    SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOZORDER,
+                );
+            } else {
+                let _ = ShowWindow(self.child.0, SW_HIDE);
+            }
+        }
+    }
+}
+impl Drop for Rdp {
+    fn drop(&mut self) {
+        if self.state() > 0 {
+            let _ = invoke(&self.client, "Disconnect", DISPATCH_METHOD, None);
+        }
+    }
+}
+#[derive(Default)]
+pub(crate) struct WebState {
+    pub url: String,
+    pub title: String,
+    pub error: String,
+    pub ready: bool,
+    pub warning: Option<Certificate>,
+    pub excepted: bool,
+    shortcut: Option<u32>,
+    control: Option<ICoreWebView2Controller>,
+    view: Option<ICoreWebView2>,
+}
+#[derive(Clone, Copy)]
+pub(crate) enum WebAction {
+    Back,
+    Forward,
+    Reload,
+    DevTools,
+    Zoom(f64),
+}
+pub(crate) struct Web {
+    state: Rc<RefCell<WebState>>,
+    shown: Option<RECT>,
+    _ole: Apartment,
+}
+fn origin(value: &str) -> Option<String> {
+    url::Url::parse(value)
+        .ok()
+        .filter(|u| {
+            matches!(u.scheme(), "https" | "http")
+                && u.host().is_some()
+                && u.username().is_empty()
+                && u.password().is_none()
+        })
+        .map(|u| u.origin().ascii_serialization())
+}
+#[allow(unsafe_code)]
+fn configure(view: &ICoreWebView2, p: &Profile, state: &Rc<RefCell<WebState>>) -> Result<()> {
+    let mut token = 0;
+    // SAFETY: WebView2 invokes these handlers on the owning UI apartment. Strings
+    // returned by COM are consumed exactly once, callbacks only retain weak state.
+    unsafe {
+        let settings = view.Settings()?;
+        settings.SetIsWebMessageEnabled(false)?;
+        settings.SetAreHostObjectsAllowed(false)?;
+        settings
+            .cast::<ICoreWebView2Settings4>()?
+            .SetIsPasswordAutosaveEnabled(p.remember)?;
+        let start = NavigationStartingEventHandler::create(Box::new(move |_, args| {
+            if let Some(a) = args {
+                let mut ptr = PWSTR::null();
+                a.Uri(&raw mut ptr)?;
+                if origin(&take_pwstr(ptr)).is_none() {
+                    a.SetCancel(true)?;
+                }
+            }
+            Ok(())
+        }));
+        view.add_NavigationStarting(&start, &raw mut token)?;
+        let weak = Rc::downgrade(state);
+        let done = NavigationCompletedEventHandler::create(Box::new(move |sender, args| {
+            if let (Some(s), Some(v), Some(a)) = (weak.upgrade(), sender, args) {
+                let mut success = windows::core::BOOL::default();
+                a.IsSuccess(&raw mut success)?;
+                let mut url = PWSTR::null();
+                let mut title = PWSTR::null();
+                v.Source(&raw mut url)?;
+                v.DocumentTitle(&raw mut title)?;
+                let (url, title) = (take_pwstr(url), take_pwstr(title));
+                if let Ok(mut s) = s.try_borrow_mut() {
+                    s.ready = success.as_bool();
+                    s.url = url;
+                    s.title = title;
+                }
+            }
+            Ok(())
+        }));
+        view.add_NavigationCompleted(&done, &raw mut token)?;
+        let weak = Rc::downgrade(state);
+        let allowed = p.certificate.clone();
+        let home = origin(&p.host);
+        let cert = ServerCertificateErrorDetectedEventHandler::create(Box::new(move |_, args| {
+            let Some(a) = args else { return Ok(()) };
+            a.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_CANCEL)?;
+            let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
+            a.ErrorStatus(&raw mut status)?;
+            if !matches!(
+                status,
+                COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_COMMON_NAME_IS_INCORRECT
+                    | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_EXPIRED
+                    | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID
+            ) {
+                return Ok(());
+            }
+            let mut ptr = PWSTR::null();
+            a.RequestUri(&raw mut ptr)?;
+            let Some(site) = origin(&take_pwstr(ptr)) else {
+                return Ok(());
+            };
+            if Some(&site) != home.as_ref() {
+                return Ok(());
+            }
+            let mut pem = PWSTR::null();
+            a.ServerCertificate()?.ToPemEncoding(&raw mut pem)?;
+            use sha2::{Digest as _, Sha256};
+            let body = take_pwstr(pem);
+            use base64::Engine as _;
+            let der = base64::engine::general_purpose::STANDARD
+                .decode(
+                    body.lines()
+                        .filter(|s| !s.starts_with('-'))
+                        .map(str::trim)
+                        .collect::<String>(),
+                )
+                .map_err(|_| fail())?;
+            let current = Certificate {
+                site,
+                hash: format!("{:x}", Sha256::digest(der)),
+                status: status.0,
+            };
+            if let Some(s) = weak.upgrade() {
+                if allowed.as_ref() == Some(&current) {
+                    s.borrow_mut().excepted = true;
+                    a.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_ALWAYS_ALLOW)?;
+                } else {
+                    s.borrow_mut().warning = Some(current);
+                }
+            }
+            Ok(())
+        }));
+        view.cast::<ICoreWebView2_14>()?
+            .add_ServerCertificateErrorDetected(&cert, &raw mut token)?;
+        if !p.user.is_empty()
+            && !p.password.is_empty()
+            && p.host.starts_with("https://")
+            && p.certificate.is_none()
+        {
+            let site = origin(&p.host);
+            let user = p.user.clone();
+            let password = zeroize::Zeroizing::new(p.password.clone());
+            let mut answered = false;
+            let auth =
+                BasicAuthenticationRequestedEventHandler::create(Box::new(move |_, args| {
+                    if let Some(a) = args {
+                        let mut ptr = PWSTR::null();
+                        a.Uri(&raw mut ptr)?;
+                        let request_origin = origin(&take_pwstr(ptr));
+                        if !answered && site == request_origin {
+                            answered = true;
+                            let response = a.Response()?;
+                            response.SetUserName(&HSTRING::from(&user))?;
+                            response.SetPassword(&HSTRING::from(password.as_str()))?;
+                        }
+                    }
+                    Ok(())
+                }));
+            view.cast::<ICoreWebView2_10>()?
+                .add_BasicAuthenticationRequested(&auth, &raw mut token)?;
+        }
+    }
+    Ok(())
+}
+impl Web {
+    #[allow(unsafe_code)]
+    pub(crate) fn new(parent: isize, p: &Profile) -> Result<Self> {
+        let ole = Apartment::start()?;
+        let state = Rc::new(RefCell::new(WebState::default()));
+        let mut folder = crate::app_identity::local_data_dir()
+            .ok_or_else(fail)?
+            .join("web")
+            .join(p.browser_key());
+        if p.certificate.is_some() {
+            folder = folder
+                .join(format!("exception-{}", std::process::id()))
+                .join(
+                    p.certificate
+                        .as_ref()
+                        .map_or("", |c| c.hash.as_str())
+                        .chars()
+                        .filter(char::is_ascii_hexdigit)
+                        .collect::<String>(),
+                );
+        }
+        let weak = Rc::downgrade(&state);
+        let profile = p.clone();
+        if parent == 0 {
+            return Err(fail());
+        }
+        // SAFETY: both asynchronous stages are tied to the UI apartment. Dropping
+        // a pending tab cancels setup before any navigation.
+        unsafe {
+            let make = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(
+                move |hr, env| {
+                    let Some(s) = weak.upgrade() else {
+                        return Ok(());
+                    };
+                    let result = hr.and_then(|()| env.ok_or_else(fail)).and_then(|env| {
+                        let handler = CreateCoreWebView2ControllerCompletedHandler::create(
+                            Box::new(move |hr, c| {
+                                let Some(s) = weak.upgrade() else {
+                                    return Ok(());
+                                };
+                                let result = hr.and_then(|()| c.ok_or_else(fail)).and_then(|c| {
+                                    c.SetIsVisible(false)?;
+                                    let sink=Rc::downgrade(&s);
+                                    let keys=webview2_com::AcceleratorKeyPressedEventHandler::create(Box::new(move |_,args|{
+                                        use webview2_com::Microsoft::Web::WebView2::Win32::{COREWEBVIEW2_KEY_EVENT_KIND,COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN};
+                                        use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState,VK_CONTROL,VK_SHIFT};
+                                        if let (Some(a),Some(state))=(args,sink.upgrade()){
+                                            let mut key=0;
+                                            let mut event=COREWEBVIEW2_KEY_EVENT_KIND::default();
+                                            a.KeyEventKind(&raw mut event)?;
+                                            a.VirtualKey(&raw mut key)?;
+                                            if event==COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && (key==122||GetKeyState(i32::from(VK_CONTROL.0))<0&&matches!(key,68|76|84|87)){
+                                                if key==84&&GetKeyState(i32::from(VK_SHIFT.0))<0{key=340;}
+                                                if let Ok(mut state)=state.try_borrow_mut(){state.shortcut=Some(key);a.SetHandled(true)?;}
+                                            }
+                                        }
+                                        Ok(())
+                                    }));
+                                    let mut token=0;
+                                    c.add_AcceleratorKeyPressed(&keys,&raw mut token)?;
+                                    let view = c.CoreWebView2()?;
+                                    configure(&view, &profile, &s)?;
+                                    view.Navigate(&HSTRING::from(&profile.host))?;
+                                    let mut data = s.borrow_mut();
+                                    data.view = Some(view);
+                                    data.control = Some(c);
+                                    Ok(())
+                                });
+                                if let Err(e) = result {
+                                    s.borrow_mut().error = e.to_string();
+                                }
+                                Ok(())
+                            }),
+                        );
+                        env.CreateCoreWebView2Controller(HWND(parent as _), &handler)
+                    });
+                    if let Err(e) = result {
+                        s.borrow_mut().error = e.to_string();
+                    }
+                    Ok(())
+                },
+            ));
+            CreateCoreWebView2EnvironmentWithOptions(
+                PCWSTR::null(),
+                &HSTRING::from(folder.as_os_str()),
+                None,
+                &make,
+            )?;
+        }
+        Ok(Self {
+            state,
+            shown: None,
+            _ole: ole,
+        })
+    }
+    pub(crate) fn shortcut(&self) -> Option<u32> {
+        self.state.borrow_mut().shortcut.take()
+    }
+    #[allow(unsafe_code)]
+    pub(crate) fn focus_parent(parent: isize) {
+        // SAFETY: the frame passes its own live HWND on the UI thread.
+        if parent != 0 {
+            unsafe {
+                let _ =
+                    windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(HWND(parent as _)));
+            }
+        }
+    }
+    pub(crate) fn data(&self) -> std::cell::Ref<'_, WebState> {
+        self.state.borrow()
+    }
+    #[allow(unsafe_code)]
+    pub(crate) fn navigate(&self, url: &str) -> Result<()> {
+        if origin(url).is_none() {
+            return Err(fail());
+        }
+        let view = self.state.borrow().view.clone().ok_or_else(fail)?;
+        // SAFETY: live WebView2 on its owning thread, with a validated HTTP(S) URL.
+        unsafe { view.Navigate(&HSTRING::from(url)) }
+    }
+    #[allow(unsafe_code)]
+    pub(crate) fn action(&self, a: WebAction) {
+        let Some(v) = self.state.borrow().view.clone() else {
+            return;
+        };
+        // SAFETY: commands apply only to this tab's live UI-thread interfaces.
+        unsafe {
+            let _ = match a {
+                WebAction::Back => v.GoBack(),
+                WebAction::Forward => v.GoForward(),
+                WebAction::Reload => v.Reload(),
+                WebAction::DevTools => v.OpenDevToolsWindow(),
+                WebAction::Zoom(z) => {
+                    if let Some(c) = self.state.borrow().control.clone() {
+                        c.SetZoomFactor(z)
+                    } else {
+                        return;
+                    }
+                }
+            };
+        }
+    }
+    #[allow(unsafe_code)]
+    pub(crate) fn place(&mut self, area: Option<egui::Rect>, scale: f32) {
+        let Some(c) = self.state.borrow().control.clone() else {
+            return;
+        };
+        let rect = area.map(|r| bounds(r, scale));
+        if self.shown == rect {
+            return;
+        }
+        self.shown = rect;
+        // SAFETY: coordinates are physical client pixels of the controller's parent.
+        unsafe {
+            if let Some(r) = rect {
+                let _ = c.SetBounds(r);
+            }
+            let _ = c.SetIsVisible(rect.is_some());
+        }
+    }
+}
+impl Drop for Web {
+    #[allow(unsafe_code)]
+    fn drop(&mut self) {
+        let c = self.state.borrow_mut().control.take();
+        // SAFETY: close the owned controller before releasing the apartment.
+        if let Some(c) = c {
+            unsafe {
+                let _ = c.Close();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage, WS_OVERLAPPEDWINDOW,
+    };
+    #[allow(unsafe_code)]
+    fn parent() -> Result<Child> {
+        // SAFETY: hidden, thread-owned window used only by the native smoke tests.
+        unsafe {
+            CreateWindowExW(
+                windows::Win32::UI::WindowsAndMessaging::WINDOW_EX_STYLE::default(),
+                w!("STATIC"),
+                w!("Notepad. QA"),
+                WS_OVERLAPPEDWINDOW,
+                0,
+                0,
+                800,
+                600,
+                None,
+                None,
+                None,
+                None,
+            )
+            .map(Child)
+        }
+    }
+    #[test]
+    #[ignore = "requires installed Windows RDP ActiveX"]
+    fn native_desktop_rdp_configure_without_connecting() -> Result<()> {
+        let host = parent()?;
+        let mut p = Profile::default();
+        p.host = "example.invalid".into();
+        p.user = "tester".into();
+        p.password = "dummy".into();
+        p.port = 3389;
+        p.clipboard = true;
+        let c = Rdp::new(host.0.0 as isize, &p, 1024, 768)?;
+        assert_eq!(c.state(), 0);
+        Ok(())
+    }
+    #[test]
+    #[ignore = "requires installed WebView2 Runtime"]
+    #[allow(unsafe_code)]
+    fn native_desktop_browser_loopback() -> std::result::Result<(), Box<dyn std::error::Error>> {
+        use std::io::{Read as _, Write as _};
+        let parent = parent()?;
+        let l = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let host = format!("http://{}/", l.local_addr()?);
+        let _worker = std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = l.accept() {
+                let _ = stream.read(&mut [0u8; 2048]);
+                let _=stream.write_all(b"HTTP/1.1 200 OK\r\nContent-type: text/html\r\nConnection: close\r\n\r\n<title>NotepadQA</title>ok");
+            }
+        });
+        let mut p = Profile::default();
+        p.host = host;
+        p.test_key();
+        let control = Web::new(parent.0.0 as isize, &p)?;
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while std::time::Instant::now() < until {
+            // SAFETY: process only this test thread's queued window messages.
+            unsafe {
+                let mut msg = MSG::default();
+                while PeekMessageW(&raw mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                    let _ = TranslateMessage(&raw const msg);
+                    DispatchMessageW(&raw const msg);
+                }
+            }
+            let s = control.data();
+            if !s.error.is_empty() {
+                return Err(s.error.clone().into());
+            }
+            if s.ready {
+                return Ok(());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        Err("browser timeout".into())
+    }
+}

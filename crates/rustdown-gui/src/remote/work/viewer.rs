@@ -1,0 +1,426 @@
+use super::{Profile, Result, egui, err};
+use std::{
+    sync::mpsc,
+    time::{Duration, Instant},
+};
+use tokio::sync::mpsc as channel;
+use vnc::{PixelFormat, VncConnector, VncEncoding, VncEvent, X11Event};
+enum Message {
+    Name(String),
+    Update(VncEvent),
+    Failure(String),
+}
+#[allow(clippy::struct_excessive_bools)]
+pub(super) struct Viewer {
+    rx: mpsc::Receiver<Message>,
+    tx: channel::Sender<X11Event>,
+    texture: Option<egui::TextureHandle>,
+    _stop: tokio::sync::oneshot::Sender<()>,
+    scale: bool,
+    buttons: u8,
+    mods: [bool; 3],
+    focus: bool,
+    clipboard: bool,
+    pub name: String,
+    pub error: String,
+    pub active: bool,
+}
+fn send(tx: &mpsc::SyncSender<Message>, msg: Message, ctx: &egui::Context) -> Result<()> {
+    tx.send(msg).map_err(err)?;
+    ctx.request_repaint();
+    Ok(())
+}
+async fn worker(
+    p: Profile,
+    tx: &mpsc::SyncSender<Message>,
+    rx: &mut channel::Receiver<X11Event>,
+    ctx: &egui::Context,
+) -> Result<()> {
+    let client = tokio::time::timeout(Duration::from_secs(20), async {
+        let stream = tokio::net::TcpStream::connect((p.host.as_str(), p.port))
+            .await
+            .map_err(err)?;
+        stream.set_nodelay(true).map_err(err)?;
+        let password = p.password.clone();
+        let client = VncConnector::new(stream)
+            .set_auth_method(async move { Ok(password) })
+            .add_encoding(VncEncoding::Zrle)
+            .add_encoding(VncEncoding::Raw)
+            .add_encoding(VncEncoding::DesktopSizePseudo)
+            .allow_shared(true)
+            .set_pixel_format(PixelFormat::rgba())
+            .build()
+            .map_err(err)?
+            .try_start()
+            .await
+            .map_err(err)?
+            .finish()
+            .map_err(err)?;
+        Ok::<_, String>(client)
+    })
+    .await
+    .map_err(err)??;
+    send(
+        tx,
+        Message::Name(
+            client
+                .server_name()
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(128)
+                .collect(),
+        ),
+        ctx,
+    )?;
+    let mut refresh = Instant::now();
+    loop {
+        for _ in 0..48 {
+            let Some(e) = client.poll_event().await.map_err(err)? else {
+                break;
+            };
+            if let VncEvent::Error(e) = e {
+                return Err(e);
+            }
+            send(tx, Message::Update(e), ctx)?;
+        }
+        if refresh.elapsed() >= Duration::from_millis(45) {
+            client.input(X11Event::Refresh).await.map_err(err)?;
+            refresh = Instant::now();
+        }
+        match tokio::time::timeout(Duration::from_millis(12), rx.recv()).await {
+            Ok(Some(input)) => client.input(input).await.map_err(err)?,
+            Ok(None) => break,
+            Err(_) => {}
+        }
+    }
+    client.close().await.map_err(err)
+}
+impl Viewer {
+    pub fn start(p: &Profile, ctx: &egui::Context) -> Result<Self> {
+        let (output, rx) = mpsc::sync_channel(16);
+        let (tx, mut input) = channel::channel(512);
+        let (stop, cancel) = tokio::sync::oneshot::channel();
+        let ctx = ctx.clone();
+        let profile = p.clone();
+        std::thread::Builder::new()
+            .name("vnc-session".into())
+            .spawn(move || {
+                let run = || {
+                    let rt = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .map_err(err)?;
+                    rt.block_on(async {
+                        // A dropped tab cancels DNS, authentication and reads as well as a live session.
+                        tokio::select! {
+                            result=worker(profile,&output,&mut input,&ctx)=>result,
+                            _=cancel=>Ok(()),
+                        }
+                    })
+                };
+                if let Err(e) = run() {
+                    let _ = send(&output, Message::Failure(e), &ctx);
+                }
+            })
+            .map_err(err)?;
+        Ok(Self {
+            rx,
+            tx,
+            _stop: stop,
+            texture: None,
+            scale: true,
+            buttons: 0,
+            mods: [false; 3],
+            focus: false,
+            clipboard: p.clipboard,
+            name: String::new(),
+            error: String::new(),
+            active: false,
+        })
+    }
+    pub fn poll(&mut self, ctx: &egui::Context, foreground: bool) {
+        for _ in 0..48 {
+            match self.rx.try_recv() {
+                Ok(Message::Name(name)) => self.name = name,
+                Ok(Message::Update(VncEvent::SetResolution(size))) => {
+                    let size = [usize::from(size.width), usize::from(size.height)];
+                    if size.contains(&0)
+                        || size.iter().any(|v| *v > ctx.input(|i| i.max_texture_side))
+                        || size[0] * size[1] > 16_777_216
+                    {
+                        self.error = "VNC · resolution".into();
+                        return;
+                    }
+                    self.texture = Some(ctx.load_texture(
+                        "desktop",
+                        egui::ColorImage::filled(size, egui::Color32::BLACK),
+                        egui::TextureOptions::LINEAR,
+                    ));
+                    self.active = true;
+                }
+                Ok(Message::Update(VncEvent::RawImage(rect_info, mut bytes))) => {
+                    if let Some(texture) = self.texture.as_mut() {
+                        let [x, y, w, h] =
+                            [rect_info.x, rect_info.y, rect_info.width, rect_info.height]
+                                .map(usize::from);
+                        if w == 0
+                            || h == 0
+                            || x + w > texture.size()[0]
+                            || y + h > texture.size()[1]
+                            || bytes.len() != w * h * 4
+                        {
+                            continue;
+                        }
+                        for pixel in bytes.chunks_exact_mut(4) {
+                            pixel[3] = 255;
+                        }
+                        texture.set_partial(
+                            [x, y],
+                            egui::ColorImage::from_rgba_unmultiplied([w, h], &bytes),
+                            egui::TextureOptions::LINEAR,
+                        );
+                    }
+                }
+                Ok(Message::Update(VncEvent::Text(s)))
+                    if foreground && self.clipboard && self.focus && s.len() <= 1024 * 1024 =>
+                {
+                    ctx.copy_text(s);
+                }
+                Ok(Message::Failure(e)) => {
+                    self.error = e;
+                    break;
+                }
+                Ok(_) => {}
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.error = tr!("Disconnected", "Bağlantı kesildi").into();
+                    break;
+                }
+                Err(mpsc::TryRecvError::Empty) => break,
+            }
+        }
+        if !foreground || !ctx.input(|i| i.focused) {
+            self.release();
+        }
+    }
+    fn input(&self, e: X11Event) {
+        let _ = self.tx.try_send(e);
+    }
+    fn key(&self, key: u32, down: bool) {
+        self.input(X11Event::KeyEvent((key, down).into()));
+    }
+    fn modifiers(&mut self, v: [bool; 3]) {
+        for (i, k) in [0xffe3, 0xffe1, 0xffe9].into_iter().enumerate() {
+            if v[i] != self.mods[i] {
+                self.key(k, v[i]);
+            }
+        }
+        self.mods = v;
+    }
+    fn combo(&mut self, k: u32) {
+        self.modifiers([true, false, false]);
+        self.key(k, true);
+        self.key(k, false);
+        self.modifiers([false; 3]);
+    }
+    pub fn attention(&mut self) {
+        self.modifiers([true, false, true]);
+        self.key(0xffff, true);
+        self.key(0xffff, false);
+        self.modifiers([false; 3]);
+    }
+    fn release(&mut self) {
+        if self.focus {
+            self.modifiers([false; 3]);
+            if self.buttons != 0 {
+                self.input(X11Event::PointerEvent((0, 0, 0).into()));
+                self.buttons = 0;
+            }
+            self.focus = false;
+        }
+    }
+    pub const fn focused(&self) -> bool {
+        self.focus
+    }
+    pub fn show(&mut self, ui: &mut egui::Ui) {
+        let Some(texture) = &self.texture else {
+            ui.spinner();
+            return;
+        };
+        let size = texture.size_vec2();
+        let area = ui.available_rect_before_wrap();
+        let ratio = (area.width() / size.x).min(area.height() / size.y);
+        let rect = egui::Rect::from_center_size(
+            area.center(),
+            size * if self.scale { ratio } else { ratio.min(1.) },
+        );
+        let rect_info = ui.allocate_rect(rect, egui::Sense::click_and_drag());
+        ui.painter().image(
+            texture.id(),
+            rect,
+            egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
+            egui::Color32::WHITE,
+        );
+        if rect_info.hovered() && ui.input(|i| i.pointer.any_pressed()) {
+            rect_info.request_focus();
+            self.focus = true;
+        }
+        if rect_info.clicked_elsewhere() || !rect_info.has_focus() {
+            self.release();
+        }
+        if rect_info.hovered() || self.buttons != 0 {
+            let (pos, buttons, delta, moved) = ui.input(|i| {
+                let ptr = &i.pointer;
+                (
+                    ptr.latest_pos(),
+                    u8::from(ptr.primary_down())
+                        | u8::from(ptr.middle_down()) << 1
+                        | u8::from(ptr.secondary_down()) << 2,
+                    i.raw_scroll_delta.y,
+                    ptr.delta() != egui::Vec2::ZERO,
+                )
+            });
+            if let Some(p) = pos
+                && (moved || self.buttons != buttons || delta != 0.)
+            {
+                let x = ((p.x - rect.left()) * size.x / rect.width()).clamp(0., size.x - 1.) as u16;
+                let y = ((p.y - rect.top()) * size.y / rect.height()).clamp(0., size.y - 1.) as u16;
+                self.buttons = buttons;
+                if delta != 0. {
+                    self.input(X11Event::PointerEvent(
+                        (x, y, buttons | if delta > 0. { 8 } else { 16 }).into(),
+                    ));
+                }
+                self.input(X11Event::PointerEvent((x, y, buttons).into()));
+            }
+        }
+        if !self.focus {
+            return;
+        }
+        ui.input(|i| {
+            let m = i.modifiers;
+            self.modifiers([m.ctrl, m.shift, m.alt]);
+            for e in &i.events {
+                match e {
+                    egui::Event::Paste(text) if self.clipboard => {
+                        self.input(X11Event::CopyText(text.clone()));
+                        self.combo(118);
+                    }
+                    egui::Event::Copy => self.combo(99),
+                    egui::Event::Cut => self.combo(120),
+                    egui::Event::Text(s) if !m.ctrl || m.alt => {
+                        let saved = self.mods;
+                        self.modifiers([false; 3]);
+                        for c in s.chars() {
+                            let k = if c as u32 <= 255 {
+                                c as u32
+                            } else {
+                                0x0100_0000 | c as u32
+                            };
+                            self.key(k, true);
+                            self.key(k, false);
+                        }
+                        self.modifiers(saved);
+                    }
+                    egui::Event::Key { key, pressed, .. } => {
+                        if let Some(code) = keysym(*key, m.ctrl || m.alt) {
+                            self.key(code, *pressed);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        });
+    }
+}
+fn keysym(key: egui::Key, shortcut: bool) -> Option<u32> {
+    use egui::Key as K;
+    Some(match key {
+        K::ArrowLeft => 0xff51,
+        K::ArrowRight => 0xff53,
+        K::ArrowUp => 0xff52,
+        K::ArrowDown => 0xff54,
+        K::Backspace => 0xff08,
+        K::Tab => 0xff09,
+        K::Enter => 0xff0d,
+        K::Escape => 0xff1b,
+        K::Delete => 0xffff,
+        K::Insert => 0xff63,
+        K::Home => 0xff50,
+        K::End => 0xff57,
+        K::PageUp => 0xff55,
+        K::PageDown => 0xff56,
+        k if (K::F1..=K::F12).contains(&k) => 0xffbe + (k as u32 - K::F1 as u32),
+        k if shortcut && k.name().len() == 1 => {
+            u32::from(k.name().as_bytes()[0].to_ascii_lowercase())
+        }
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read as _, Write as _};
+    #[test]
+    fn native_desktop_vnc_loopback() -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let p = Profile::quick(super::super::Kind::Vnc, &listener.local_addr()?.to_string())?;
+        let server = std::thread::spawn(move || -> std::io::Result<()> {
+            let (mut socket, _) = listener.accept()?;
+            socket.set_read_timeout(Some(Duration::from_secs(6)))?;
+            socket.write_all(b"RFB 003.008\n")?;
+            let mut version = [0; 12];
+            socket.read_exact(&mut version)?;
+            socket.write_all(&[1, 1])?;
+            let mut choice = [0];
+            socket.read_exact(&mut choice)?;
+            socket.write_all(&[0; 4])?;
+            socket.read_exact(&mut choice)?;
+            socket.write_all(&[0, 32, 0, 32])?;
+            socket.write_all(&Vec::<u8>::from(PixelFormat::rgba()))?;
+            socket.write_all(b"\x00\x00\x00\x06Lab-PC")?;
+            let mut setup = [0; 24];
+            socket.read_exact(&mut setup)?;
+            let count = usize::from(u16::from_be_bytes([setup[22], setup[23]]));
+            socket.read_exact(&mut vec![0; count * 4])?;
+            socket.read_exact(&mut [0; 10])?;
+            socket.write_all(&[
+                0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 15, 22, 34, 255,
+            ])?;
+            socket.write_all(b"\x03\0\0\0\0\0\0\x04read")?;
+            loop {
+                let mut code = [0];
+                socket.read_exact(&mut code)?;
+                match code[0] {
+                    3 => socket.read_exact(&mut [0; 9])?,
+                    6 => {
+                        let mut copied = [0; 12];
+                        socket.read_exact(&mut copied)?;
+                        assert_eq!(&copied[7..], b"write");
+                        return Ok(());
+                    }
+                    _ => return Err(std::io::Error::other("unexpected client packet")),
+                }
+            }
+        });
+        let v = Viewer::start(&p, &egui::Context::default())?;
+        let mut name = false;
+        let mut frame = false;
+        loop {
+            match v.rx.recv_timeout(Duration::from_secs(7))? {
+                Message::Name(n) => name = n == "Lab-PC",
+                Message::Update(VncEvent::RawImage(_, data)) => frame = data == [15, 22, 34, 255],
+                Message::Update(VncEvent::Text(t)) => {
+                    assert_eq!(t, "read");
+                    break;
+                }
+                Message::Failure(e) => return Err(e.into()),
+                Message::Update(_) => {}
+            }
+        }
+        assert!(name && frame);
+        v.input(X11Event::CopyText("write".into()));
+        server.join().map_err(|_| "fixture failed")??;
+        Ok(())
+    }
+}

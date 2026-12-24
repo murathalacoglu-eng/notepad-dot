@@ -1,0 +1,556 @@
+//! Remote desktops and web panels. Profiles live in the local DPAPI store.
+//! A document tab only holds a display label, never a credential or a URL.
+mod manager;
+mod sessions;
+mod transfer;
+mod viewer;
+use super::{Result, RustdownApp, err, vault};
+use crate::explorer::SidebarPage;
+use crate::win_ffi::workspace::{Rdp, Web, WebAction};
+use eframe::egui;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeSet, HashMap};
+use zeroize::Zeroize as _;
+#[derive(
+    Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug, Ord, PartialOrd, Hash,
+)]
+pub(crate) enum Kind {
+    #[default]
+    Rdp,
+    Vnc,
+    Browser,
+}
+impl Kind {
+    const fn page(page: SidebarPage) -> Self {
+        match page {
+            SidebarPage::Rdp => Self::Rdp,
+            SidebarPage::Vnc => Self::Vnc,
+            _ => Self::Browser,
+        }
+    }
+    fn label(self) -> &'static str {
+        match self {
+            Self::Rdp => "RDP",
+            Self::Vnc => "VNC",
+            Self::Browser => tr!("Browser", "Tarayıcı"),
+        }
+    }
+    const fn port(self) -> u16 {
+        match self {
+            Self::Rdp => 3389,
+            Self::Vnc => 5900,
+            Self::Browser => 443,
+        }
+    }
+    const fn index(self) -> usize {
+        self as usize
+    }
+}
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Certificate {
+    pub site: String,
+    pub hash: String,
+    pub status: i32,
+}
+#[derive(Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+enum OpenWith {
+    #[default]
+    Internal,
+    Default,
+    Chrome,
+    Firefox,
+    Edge,
+    Brave,
+}
+impl OpenWith {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Internal => "Notepad.",
+            Self::Default => tr!("Default browser", "Varsayılan tarayıcı"),
+            Self::Chrome => "Chrome",
+            Self::Firefox => "Firefox",
+            Self::Edge => "Edge",
+            Self::Brave => "Brave",
+        }
+    }
+    fn path(self) -> Option<std::path::PathBuf> {
+        let suffix = match self {
+            Self::Chrome => r"Google\Chrome\Application\chrome.exe",
+            Self::Firefox => r"Mozilla Firefox\firefox.exe",
+            Self::Edge => r"Microsoft\Edge\Application\msedge.exe",
+            Self::Brave => r"BraveSoftware\Brave-Browser\Application\brave.exe",
+            _ => return None,
+        };
+        ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"]
+            .iter()
+            .filter_map(std::env::var_os)
+            .map(|path| std::path::PathBuf::from(path).join(suffix))
+            .find(|path| path.is_file())
+    }
+    fn open(self, address: &str) -> Result<()> {
+        let url = web_url(address)?;
+        if self == Self::Default {
+            return crate::win_ffi::shell_open(&url).map_err(err);
+        }
+        let program = self
+            .path()
+            .ok_or_else(|| format!("{} · {}", self.title(), tr!("Not found", "Bulunamadı")))?;
+        std::process::Command::new(program)
+            .arg(url)
+            .spawn()
+            .map(drop)
+            .map_err(err)
+    }
+}
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+#[allow(clippy::struct_excessive_bools)]
+pub(crate) struct Profile {
+    id: String,
+    kind: Kind,
+    name: String,
+    group: String,
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    pub password: String,
+    notes: String,
+    pub remember: bool,
+    pub clipboard: bool,
+    favorite: bool,
+    open: OpenWith,
+    pub certificate: Option<Certificate>,
+    shared: bool,
+    #[serde(skip)]
+    consent: bool,
+}
+
+fn invalid() -> String {
+    tr!(
+        "Check connection settings",
+        "Bağlantı ayarlarını kontrol edin"
+    )
+    .to_string()
+}
+fn web_url(input: &str) -> Result<String> {
+    let text = input.trim();
+    if text.is_empty() || text.chars().any(char::is_control) || text.contains('\\') {
+        return Err(invalid());
+    }
+    let url = if text.contains("://") {
+        text.to_owned()
+    } else {
+        format!("https://{text}")
+    };
+    let url = url::Url::parse(&url).map_err(|_| invalid())?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port() == Some(0)
+    {
+        return Err(invalid());
+    }
+    Ok(url.into())
+}
+fn clean_group(group: &str) -> String {
+    group
+        .split(['\\', '/'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+fn within(path: &str, base: &str) -> bool {
+    path == base || path.strip_prefix(base).is_some_and(|v| v.starts_with('/'))
+}
+impl Profile {
+    #[cfg(test)]
+    pub(crate) fn test_key(&mut self) {
+        self.id = vault::unique();
+    }
+    fn new(kind: Kind) -> Self {
+        Self {
+            kind,
+            port: kind.port(),
+            clipboard: true,
+            remember: true,
+            id: vault::unique(),
+            ..Self::default()
+        }
+    }
+    fn quick(kind: Kind, text: &str) -> Result<Self> {
+        let mut p = Self::new(kind);
+        let text = text.trim();
+        if kind != Kind::Browser
+            && let Some((user, host)) = text.rsplit_once('@')
+        {
+            user.clone_into(&mut p.user);
+            p.host = host.into();
+        } else {
+            p.host = text.into();
+        }
+        p.normalize()?;
+        Ok(p)
+    }
+    fn normalize(&mut self) -> Result<()> {
+        self.group = clean_group(&self.group);
+        self.user = self.user.trim().to_owned();
+        self.name = self.name.trim().to_owned();
+        self.host = self.host.trim().to_owned();
+        if self.host.is_empty()
+            || self.port == 0
+            || [
+                &self.host,
+                &self.user,
+                &self.name,
+                &self.group,
+                &self.password,
+            ]
+            .iter()
+            .any(|v| v.chars().any(char::is_control))
+        {
+            return Err(invalid());
+        }
+        if self.kind == Kind::Browser {
+            self.host = web_url(&self.host)?;
+        } else {
+            let (host, port) = if let Ok(ip) = self.host.parse::<std::net::IpAddr>() {
+                (ip.to_string(), None)
+            } else if let Some(addr) = self
+                .host
+                .strip_prefix('[')
+                .and_then(|v| v.strip_suffix(']'))
+            {
+                (
+                    addr.parse::<std::net::Ipv6Addr>()
+                        .map_err(|_| invalid())?
+                        .to_string(),
+                    None,
+                )
+            } else if let Some((h, p)) = self.host.rsplit_once(':') {
+                (
+                    h.trim_matches(['[', ']']).to_owned(),
+                    Some(p.parse::<u16>().map_err(|_| invalid())?),
+                )
+            } else {
+                (self.host.clone(), None)
+            };
+            if host.is_empty()
+                || host
+                    .chars()
+                    .any(|c| c.is_whitespace() || "@/\\?#[]".contains(c))
+                || port == Some(0)
+                || host.contains(':') && host.parse::<std::net::Ipv6Addr>().is_err()
+            {
+                return Err(invalid());
+            }
+            self.host = host.to_ascii_lowercase();
+            if let Some(port) = port {
+                self.port = port;
+            }
+        }
+        if self.name.is_empty() {
+            self.name = if self.kind == Kind::Browser {
+                url::Url::parse(&self.host)
+                    .ok()
+                    .and_then(|v| v.host_str().map(str::to_owned))
+                    .unwrap_or_default()
+            } else {
+                self.host.clone()
+            };
+        }
+        Ok(())
+    }
+    fn address(&self) -> String {
+        if self.kind == Kind::Browser {
+            return self.host.clone();
+        }
+        if self.host.contains(':') {
+            format!("[{}]:{}", self.host, self.port)
+        } else {
+            format!("{}:{}", self.host, self.port)
+        }
+    }
+    pub(crate) fn browser_key(&self) -> String {
+        use sha2::{Digest as _, Sha256};
+        let key = if self.shared && !self.group.is_empty() {
+            format!("group:{}", self.group)
+        } else {
+            format!("site:{}:{}", self.id, self.host)
+        };
+        format!("{:x}", Sha256::digest(format!("{key}:{}", self.remember)))
+    }
+    fn same(&self, b: &Self) -> bool {
+        self.kind == b.kind && self.host == b.host && self.port == b.port && self.user == b.user
+    }
+    fn public_copy(&self) -> Self {
+        let mut copy = self.clone();
+        copy.password.zeroize();
+        copy.notes.clear();
+        copy.certificate = None;
+        copy.shared = false;
+        if self.kind == Kind::Browser
+            && let Ok(mut u) = url::Url::parse(&self.host)
+        {
+            u.set_query(None);
+            u.set_fragment(None);
+            copy.host = u.into();
+        }
+        copy
+    }
+}
+#[derive(Default, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub(super) struct Book {
+    items: Vec<Profile>,
+    folders: BTreeSet<(Kind, String)>,
+    collapsed: BTreeSet<(Kind, String)>,
+    recent: Vec<Profile>,
+}
+impl Book {
+    pub(super) fn stored(&self) -> Self {
+        let mut copy = self.clone();
+        for p in &mut copy.items {
+            if !p.remember {
+                p.password.zeroize();
+            }
+        }
+        copy
+    }
+    fn record(&mut self, p: &Profile) {
+        let item = p.public_copy();
+        self.recent
+            .retain(|other| other.id != item.id && !other.same(&item));
+        self.recent.insert(0, item);
+        let mut count = 0;
+        self.recent.retain(|entry| {
+            if entry.kind != p.kind {
+                return true;
+            }
+            count += 1;
+            count <= 50
+        });
+    }
+    fn find(&self, id: &str) -> Option<&Profile> {
+        self.items.iter().chain(&self.recent).find(|p| p.id == id)
+    }
+    fn upsert(&mut self, p: Profile) {
+        self.recent
+            .retain(|r| r.id != p.id || r.same(&p.public_copy()));
+        if let Some(existing) = self.items.iter_mut().find(|o| o.id == p.id) {
+            *existing = p;
+        } else {
+            self.items.push(p);
+        }
+    }
+    fn move_group(&mut self, k: Kind, old: &str, new: &str) -> bool {
+        if old.is_empty() || new.is_empty() || within(new, old) {
+            return false;
+        }
+        let rename = |path: &mut String| {
+            if within(path, old) {
+                path.replace_range(..old.len(), new);
+            }
+        };
+        for p in self.items.iter_mut().filter(|p| p.kind == k) {
+            rename(&mut p.group);
+        }
+        for set in [&mut self.folders, &mut self.collapsed] {
+            *set = std::mem::take(set)
+                .into_iter()
+                .map(|(kind, mut g)| {
+                    if kind == k {
+                        rename(&mut g);
+                    }
+                    (kind, g)
+                })
+                .collect();
+        }
+        true
+    }
+}
+#[derive(Default)]
+struct Panel {
+    quick: String,
+    search: String,
+    selected: String,
+    group: String,
+    history: bool,
+}
+enum Dialog {
+    Edit(Profile),
+    Login(Profile, bool),
+    Remove(Profile, bool),
+    Folder(Kind, String, String),
+    RemoveFolder(Kind, String),
+    Import(Vec<Profile>, usize),
+    Text(String, bool),
+    Close,
+}
+#[derive(Default)]
+#[allow(clippy::struct_excessive_bools)]
+pub(crate) struct Workspace {
+    pub(super) book: Book,
+    panels: [Panel; 3],
+    dialog: Option<Dialog>,
+    launch: Option<(Profile, bool)>,
+    sessions: HashMap<u64, sessions::Session>,
+    dirty: bool,
+    error: String,
+    focus_address: bool,
+    focus_quick: bool,
+    show_transfer: bool,
+    open_notes: bool,
+    shown: Vec<(u64, egui::Rect)>,
+    split: Vec<u64>,
+    vertical: bool,
+    exit_ok: bool,
+}
+impl Workspace {
+    pub(crate) fn reopen(&mut self, id: &str) -> bool {
+        if let Some(mut p) = self
+            .book
+            .find(id)
+            .filter(|p| p.kind == Kind::Browser)
+            .cloned()
+        {
+            p.open = OpenWith::Internal;
+            self.open(p, false);
+            true
+        } else {
+            false
+        }
+    }
+    pub(crate) const fn modal(&self) -> bool {
+        self.dialog.is_some() || !self.error.is_empty()
+    }
+    fn save(&mut self, mut p: Profile) {
+        if !p.remember {
+            p.password.zeroize();
+        }
+        for session in self
+            .sessions
+            .values_mut()
+            .filter(|s| s.profile.id == p.id && s.profile.same(&p))
+        {
+            session.profile.notes.clone_from(&p.notes);
+            session.profile.name.clone_from(&p.name);
+        }
+        self.book.upsert(p);
+        self.dirty = true;
+    }
+    fn open(&mut self, p: Profile, extra: bool) {
+        if p.kind == Kind::Browser && p.open != OpenWith::Internal {
+            if let Err(e) = p.open.open(&p.host) {
+                self.error = e;
+            }
+        } else if !extra && self.sessions.values().any(|session| session.matches(&p)) {
+            self.launch = Some((p, false));
+        } else if (p.kind == Kind::Vnc && !p.consent)
+            || (p.kind == Kind::Rdp && p.password.is_empty())
+        {
+            self.dialog = Some(Dialog::Login(p, extra));
+        } else {
+            self.launch = Some((p, extra));
+        }
+    }
+    fn connect(&mut self, k: Kind, text: &str) -> Result<()> {
+        let mut p = Profile::quick(k, text)?;
+        // Quick connections must not choose a customer's saved credentials by IP.
+        if let Some(previous) = self.book.recent.iter().find(|item| item.same(&p)) {
+            p.name.clone_from(&previous.name);
+            if !self.book.items.iter().any(|item| item.id == previous.id) {
+                p.id.clone_from(&previous.id);
+            }
+        }
+        self.open(p, false);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn quick_connect_does_not_reuse_credentials_or_mutate_saved_accounts() -> Result<()> {
+        let mut work = Workspace::default();
+        let mut item = Profile::quick(Kind::Vnc, "192.0.2.8:5901")?;
+        item.password = "fixture".to_owned();
+        item.name = "Lab PC".to_owned();
+        work.book.record(&item);
+        let id = item.id.clone();
+        work.save(item);
+        work.connect(Kind::Vnc, "192.0.2.8:5901")?;
+        let Some(Dialog::Login(p, false)) = work.dialog else {
+            return Err(invalid());
+        };
+        assert!(p.password.is_empty() && id != p.id);
+        assert_eq!(p.name, "Lab PC");
+        work.book.recent.clear();
+        assert_eq!(work.book.items[0].password, "fixture");
+        Ok(())
+    }
+    #[test]
+    fn workspace_panels_and_connection_tabs_preserve_documents() -> Result<()> {
+        let mut app = RustdownApp::default();
+        let mut h = crate::test_harness::Harness::with_sidebars();
+        for page in [SidebarPage::Rdp, SidebarPage::Vnc, SidebarPage::Browser] {
+            let kind = Kind::page(page);
+            let mut p = Profile::quick(kind, "demo.example")?;
+            p.group = "Test/Lab".to_owned();
+            p.notes = "QA notes".to_owned();
+            app.remote.work.save(p.clone());
+            app.remote.work.book.record(&p);
+            app.remote.work.panels[kind.index()].selected = p.id;
+            app.show_sidebar_page(page);
+            h.settle(&mut app);
+            assert!(app.page_open(page));
+        }
+        app.tab_mut().doc.text = "local changes".to_owned().into();
+        let initial = app.tab().id;
+        let p = Profile::quick(Kind::Browser, "https://example.invalid")?;
+        app.remote.work.open(p, false);
+        // Exercise tab activation without an HWND, network or real credentials.
+        let _ = h
+            .ctx
+            .run(egui::RawInput::default(), |ctx| app.workspace_frame(ctx));
+        assert!(app.tab().connection.is_some() && !app.tab().text_editor());
+        assert!(app.tab_index(initial).is_some());
+        app.close_tab_shortcut();
+        let _ = h
+            .ctx
+            .run(egui::RawInput::default(), |ctx| app.workspace_frame(ctx));
+        assert_eq!(app.tab().id, initial);
+        assert!(app.remote.work.sessions.is_empty());
+        Ok(())
+    }
+    #[test]
+    fn new_store_retains_old_ftp_and_never_remembers_unchecked_secrets() -> Result<()> {
+        let dir = tempfile::tempdir().map_err(err)?;
+        let path = dir.path().join("accounts.npvault");
+        let mut account = super::super::Account::new();
+        account.user = "demo".into();
+        account.host = "demo.invalid".into();
+        account.name = "test".into();
+        account.secret = "fixture-password".into();
+        let accounts = vec![account];
+        let mut book = Book::default();
+        let mut saved = Profile::quick(Kind::Rdp, "user@host.example:33891")?;
+        saved.password = "test-secret".into();
+        saved.group = "Office/A".into();
+        book.upsert(saved);
+        let mut temp = Profile::quick(Kind::Vnc, "127.0.0.1")?;
+        temp.remember = false;
+        temp.password = "forget".into();
+        book.upsert(temp);
+        book.folders.insert((Kind::Browser, "sites".into()));
+        vault::save_store(&path, &accounts, &book)?;
+        let (ftp, restored) = vault::load_store(&path)?;
+        assert!(ftp == accounts);
+        assert_eq!(restored.items[0].password, "test-secret");
+        assert!(restored.items[1].password.is_empty());
+        assert_eq!(book.folders, restored.folders);
+        Ok(())
+    }
+}
