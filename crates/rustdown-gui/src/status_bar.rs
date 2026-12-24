@@ -86,9 +86,13 @@ impl RustdownApp {
 
     /// Bottom status bar (see the module docs).
     pub(crate) fn show_status_bar(&mut self, ctx: &egui::Context) {
+        #[cfg(windows)]
+        {
+            self.quick_access.button = None;
+        }
         let has_notice = self.tab().error.is_some();
         let show_stats = self.status_bar_visible && self.tab().text_editor();
-        if !show_stats && !has_notice {
+        if !self.status_bar_visible && !has_notice {
             return;
         }
         let info = show_stats.then(|| self.status_info(ctx));
@@ -100,6 +104,8 @@ impl RustdownApp {
         let mut cmds = Vec::new();
         let mut clear_error = false;
         let mut open_transfers = false;
+        #[cfg(windows)]
+        let mut open_quick = false;
         let frame = egui::Frame::new()
             .fill(ctx.style().visuals.panel_fill)
             .inner_margin(egui::Margin::symmetric(10, 2));
@@ -177,6 +183,11 @@ impl RustdownApp {
                                     ))
                                     .clicked();
                             }
+                            #[cfg(windows)]
+                            {
+                                open_quick =
+                                    self.quick_access.footer(ui, self.tabs[self.active].id);
+                            }
                             ui.separator();
                             if let Some(hover) = &large_file_hint {
                                 ui.weak(tr!("Raw (large file)", LARGE_FILE_LABEL))
@@ -184,11 +195,24 @@ impl RustdownApp {
                                 ui.separator();
                             }
                         }
+                        #[cfg(windows)]
+                        if info.is_none() && self.status_bar_visible {
+                            if !self.remote.panel_visible() {
+                                open_transfers = ui
+                                    .selectable_label(false, tr!("Transfers", "Aktarımlar"))
+                                    .clicked();
+                            }
+                            open_quick = self.quick_access.footer(ui, self.tabs[self.active].id);
+                        }
                         self.status_notices(ui, &mut clear_error);
                     });
                 });
             });
 
+        #[cfg(windows)]
+        if open_quick {
+            self.open_quick_access();
+        }
         if open_transfers {
             self.remote.hide_transfers = false;
             self.remote.show_queue = true;

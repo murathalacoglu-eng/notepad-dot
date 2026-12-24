@@ -15,6 +15,7 @@ pub(crate) struct Harness {
     pub(crate) maximized: bool,
     time: f64,
     sidebars: bool,
+    screen: Rect,
 }
 
 impl Harness {
@@ -28,6 +29,15 @@ impl Harness {
             maximized: false,
             time: 0.0,
             sidebars: false,
+            screen: SCREEN,
+        }
+    }
+
+    /// Exercise the overflow menu on a window where the full toolbar won't fit.
+    pub(crate) fn compact_toolbar() -> Self {
+        Self {
+            screen: Rect::from_min_max(Pos2::ZERO, pos2(930., SCREEN.height())),
+            ..Self::new()
         }
     }
 
@@ -41,7 +51,7 @@ impl Harness {
     /// One frame of the chrome over an empty document area.
     pub(crate) fn frame(&mut self, app: &mut RustdownApp, events: Vec<Event>) -> egui::FullOutput {
         let mut input = egui::RawInput {
-            screen_rect: Some(SCREEN),
+            screen_rect: Some(self.screen),
             time: Some(self.time),
             events,
             ..Default::default()

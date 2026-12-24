@@ -461,8 +461,12 @@ impl RustdownApp {
         if requests.is_empty() {
             return;
         }
+        #[cfg(windows)]
+        let restored = crate::win_ffi::tray::restore(self.windows.parent_window());
+        #[cfg(not(windows))]
+        let restored = false;
         for request in requests {
-            if request.paths.is_empty() {
+            if request.paths.is_empty() && !restored {
                 self.new_tab();
             }
             for path in request.paths {

@@ -91,6 +91,8 @@ mod multi;
 mod nav;
 mod preferences;
 mod print;
+#[cfg(windows)]
+mod quick_access;
 mod quick_open;
 mod remote;
 mod scroll_math;
@@ -366,6 +368,7 @@ struct RustdownApp {
     auto_save: bool,
     /// Formatting controls in the menu row (View → Formatting toolbar).
     show_format_toolbar: bool,
+    paper: md::Ink,
     /// Explorer side panel on the left (Phase 2C fills it in).
     show_explorer: bool,
     rename_tab: Option<(tab::TabId, String)>,
@@ -431,6 +434,10 @@ struct RustdownApp {
     /// When focus mode was entered (egui time), while its hint shows.
     focus_entered_at: Option<f64>,
     /// File → Quick open, while its box is open.
+    #[cfg(windows)]
+    quick_access: quick_access::Launcher,
+    #[cfg(windows)]
+    close_to_tray: bool,
     quick_open: Option<quick_open::QuickOpen>,
     /// About → Reset settings asked; waiting for the answer.
     confirm_reset: bool,
@@ -483,6 +490,7 @@ impl Default for RustdownApp {
             side_by_side_scroll_sync: false,
             auto_save: false,
             show_format_toolbar: true,
+            paper: md::Ink::default(),
             show_explorer: false,
             rename_tab: None,
             code: code::Code::default(),
@@ -516,6 +524,10 @@ impl Default for RustdownApp {
             window: window_state::WindowState::default(),
             focus_mode: false,
             focus_entered_at: None,
+            #[cfg(windows)]
+            quick_access: quick_access::Launcher::default(),
+            #[cfg(windows)]
+            close_to_tray: true,
             quick_open: None,
             confirm_reset: false,
             session_signature: 0,
@@ -715,7 +727,7 @@ impl eframe::App for RustdownApp {
         self.tick_spelling(ctx);
         self.poll_pdf_export(ctx);
         #[cfg(windows)]
-        let work_keys = self.workspace_keys(ctx);
+        let work_keys = self.quick_access_input(ctx) || self.workspace_keys(ctx);
         #[cfg(not(windows))]
         let work_keys = false;
         if !work_keys {
@@ -754,6 +766,8 @@ impl eframe::App for RustdownApp {
         }
         #[cfg(windows)]
         self.workspace_frame(ctx);
+        #[cfg(windows)]
+        self.quick_access_frame(ctx);
         if self.tab().connection.is_none() {
             self.show_content_panels(ctx);
         }

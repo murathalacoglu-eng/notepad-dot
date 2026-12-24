@@ -183,6 +183,11 @@ fn render_text(
         return;
     }
 
+    let align = match st.alignment {
+        crate::md::Justify::Left => egui::Align::Min,
+        crate::md::Justify::Center => egui::Align::Center,
+        crate::md::Justify::Right => egui::Align::Max,
+    };
     let has_links = st.has_links;
 
     // If there are links, render in a horizontal wrap so we can make links clickable.
@@ -221,6 +226,13 @@ fn render_text(
         }
     }
 
+    if align != egui::Align::Min {
+        job.halign = align;
+        ui.with_layout(egui::Layout::top_down(align), |ui| {
+            ui.label(job);
+        });
+        return;
+    }
     let galley = ui.fonts_mut(|f| f.layout_job(job));
     if all_bold && headings_glow(ui) {
         label_with_glow(ui, &galley, base_color);
@@ -278,13 +290,22 @@ pub(super) fn render_text_with_links(
                     .background_color(style.code_bg.unwrap_or_else(|| ui.visuals().faint_bg_color));
             }
 
+            let ink = st.ink(span.style);
+            if let Some([r, g, b]) = ink.background {
+                rt = rt.background_color(egui::Color32::from_rgb(r, g, b));
+            }
+            if let Some([r, g, b]) = ink.text {
+                rt = rt.color(egui::Color32::from_rgb(r, g, b));
+            }
             if let Some(url) = st.link_url(span.style.link_idx) {
                 if span.style.strong() {
                     rt = rt.strong();
                 }
                 ui.hyperlink_to(rt, url.as_ref());
             } else {
-                rt = rt.color(if span.style.strong() {
+                rt = rt.color(if let Some([r, g, b]) = ink.text {
+                    egui::Color32::from_rgb(r, g, b)
+                } else if span.style.strong() {
                     strengthen_color(base_color)
                 } else {
                     base_color
@@ -328,7 +349,10 @@ pub(super) fn build_layout_job(
         } else {
             size
         };
-        let color = if sf.strong {
+        let ink = st.ink(span.style);
+        let color = if let Some([r, g, b]) = ink.text {
+            egui::Color32::from_rgb(r, g, b)
+        } else if sf.strong {
             strengthen_color(sf.color)
         } else {
             sf.color
@@ -353,7 +377,9 @@ pub(super) fn build_layout_job(
             format: egui::TextFormat {
                 font_id: egui::FontId::new(span_size, sf.font_family),
                 color,
-                background: sf.background,
+                background: ink
+                    .background
+                    .map_or(sf.background, |[r, g, b]| egui::Color32::from_rgb(r, g, b)),
                 italics: sf.italics,
                 underline: stroke(sf.underline),
                 strikethrough: stroke(sf.strikethrough),

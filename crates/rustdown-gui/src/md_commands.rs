@@ -76,6 +76,122 @@ impl Edit {
     }
 }
 
+/// Replace an existing toolbar wrapper when the same selection is styled again.
+pub(crate) fn tint(
+    text: &str,
+    selection: Range<usize>,
+    background: bool,
+    color: Option<[u8; 3]>,
+) -> Edit {
+    use crate::md::Ink;
+    let mut sel = byte_selection(text, selection.clone());
+    let mut range = sel.clone();
+    let mut ink = Ink::default();
+    if let Some(start) = text[..sel.start].rfind("<span style=")
+        && let Some(existing) = Ink::parse(&text[start..sel.start])
+        && text[sel.end..].starts_with("</span>")
+    {
+        range = start..sel.end + 7;
+        ink = existing;
+    } else if let Some(end) = text[sel.clone()].find('>')
+        && let Some(existing) = Ink::parse(&text[sel.start..=sel.start + end])
+        && text[sel.clone()].ends_with("</span>")
+    {
+        ink = existing;
+        sel = sel.start + end + 1..sel.end - 7;
+    }
+    if background {
+        ink.background = color;
+    } else {
+        ink.text = color;
+    }
+    let body = &text[sel];
+    let (open, close) = if ink == Ink::default() {
+        (String::new(), "")
+    } else {
+        (ink.tag(), "</span>")
+    };
+    let start = byte_to_char(text, range.start);
+    let inner = start + open.len();
+    let insert = format!("{open}{body}{close}");
+    if text[range.clone()] == insert {
+        return Edit {
+            replace: 0..0,
+            insert: String::new(),
+            selection,
+        };
+    }
+    Edit {
+        replace: start..byte_to_char(text, range.end),
+        insert,
+        selection: inner..inner + body.chars().count(),
+    }
+}
+
+/// Alignment is a block operation. Keep Markdown inside the div parseable by
+/// separating the tags with blank lines. Preserve the document's line endings.
+pub(crate) fn align(
+    text: &str,
+    selection: Range<usize>,
+    eol: EndOfLine,
+    align: crate::md::Justify,
+) -> Edit {
+    use crate::md::Justify;
+    let eol = eol.as_str();
+    let sel = byte_selection(text, selection.clone());
+    let left = text[..sel.start].rfind('\n').map_or(0, |n| n + 1);
+    let end = if sel.end > sel.start && text[..sel.end].ends_with('\n') {
+        sel.end - 1
+    } else {
+        sel.end
+    };
+    let right = end + text[end..].find('\n').unwrap_or(text.len() - end);
+    let right = right - usize::from(text[left..right].ends_with('\r'));
+    let mut range = left..right;
+    let gap = eol.repeat(2);
+    let mut existing = None;
+    for a in [Justify::Left, Justify::Center, Justify::Right] {
+        let open = format!("{}{gap}", a.tag());
+        let close = format!("{gap}</div>");
+        if text[..left].ends_with(&open) && text[right..].starts_with(&close) {
+            range = left - open.len()..right + close.len();
+            if text[range.end..].starts_with(&gap) {
+                range.end += eol.len();
+            }
+            existing = Some(a);
+            break;
+        }
+    }
+    if existing.unwrap_or_default() == align {
+        return Edit {
+            replace: 0..0,
+            insert: String::new(),
+            selection,
+        };
+    }
+    let (open, close) = if align == Justify::Left {
+        (String::new(), String::new())
+    } else {
+        let tail = if text[range.end..].starts_with(eol) {
+            eol
+        } else {
+            ""
+        };
+        (
+            format!("{}{gap}", align.tag()),
+            format!("{gap}</div>{tail}"),
+        )
+    };
+    let start = byte_to_char(text, range.start);
+    let inner = start + open.len();
+    let body = &text[left..right];
+    Edit {
+        replace: start..byte_to_char(text, range.end),
+        insert: format!("{open}{body}{close}"),
+        selection: inner..inner + body.chars().count(),
+    }
+}
+
 /// Run `cmd` on `text` with `selection` (char indices, in either order);
 /// line breaks it adds are `eol`.
 #[must_use]
@@ -1497,5 +1613,71 @@ mod tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod color_tests {
+    use super::*;
+    use crate::md::{Justify, to_html};
+    #[test]
+    fn toolbar_colors_round_trip_on_unicode_text() {
+        let mut text = String::from("🍋 Türkçe!");
+        let mut selection = 2..8;
+        for (background, value) in [
+            (false, Some([4, 12, 96])),
+            (true, Some([255, 224, 16])),
+            (false, None),
+            (true, None),
+        ] {
+            let change = tint(&text, selection, background, value);
+            change.apply_to(&mut text);
+            selection = change.selection;
+            assert_eq!(
+                text.chars()
+                    .skip(selection.start)
+                    .take(selection.len())
+                    .collect::<String>(),
+                "Türkçe"
+            );
+            if background && value.is_some() {
+                assert_eq!(text.matches("<span").count(), 1);
+                assert!(to_html(&text).contains(
+                    "<span style=\"color:#040C60;background-color:#FFE010;\">Türkçe</span>"
+                ));
+            }
+        }
+        assert_eq!(text, "🍋 Türkçe!");
+        assert!(
+            !to_html("<span style=\"color:red;position:absolute\">abc</span>")
+                .contains("<span style=")
+        );
+    }
+    #[test]
+    fn toolbar_alignment_preserves_following_lines() {
+        let input = "ilk\norta\nson";
+        let mut text = input.to_owned();
+        let change = align(input, 5..5, EndOfLine::Lf, Justify::Right);
+        change.apply_to(&mut text);
+        assert!(to_html(&text).contains("<p>son</p>"));
+        align(&text, change.selection, EndOfLine::Lf, Justify::Left).apply_to(&mut text);
+        assert_eq!(text, input);
+    }
+    #[test]
+    fn toolbar_align_replaces_wrappers_preserving_markdown() {
+        let mut text = "**Başlık**".to_string();
+        let mut sel = 1..1;
+        for a in [Justify::Center, Justify::Right, Justify::Left] {
+            let change = align(&text, sel, EndOfLine::CrLf, a);
+            change.apply_to(&mut text);
+            sel = change.selection;
+            if a != Justify::Left {
+                assert_eq!(text.matches("<div").count(), 1);
+                assert!(text.contains("\r\n\r\n"));
+                assert!(to_html(&text).contains(a.tag()));
+                assert!(to_html(&text).contains("<strong>Başlık</strong>"));
+            }
+        }
+        assert_eq!(text, "**Başlık**");
     }
 }

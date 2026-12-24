@@ -231,6 +231,11 @@ impl RustdownApp {
         self.word_wrap = defaults.word_wrap;
         self.status_bar_visible = defaults.show_status_bar;
         self.show_format_toolbar = defaults.show_format_toolbar;
+        self.set_paper(defaults.paper);
+        #[cfg(windows)]
+        {
+            self.close_to_tray = defaults.close_to_tray;
+        }
         self.close_window_with_last_tab = defaults.close_window_with_last_tab;
         self.zoom = crate::clamped_zoom_factor(defaults.zoom_factor);
         self.window = crate::window_state::WindowState::default();

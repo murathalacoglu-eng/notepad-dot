@@ -40,10 +40,15 @@ pub struct UserPreferences {
     pub(crate) spell_languages: crate::spell::Languages,
     /// View → Status bar.
     pub show_status_bar: bool,
+    #[cfg(windows)]
+    pub(crate) close_to_tray: bool,
+    #[cfg(windows)]
+    pub(crate) quick_access: crate::quick_access::Board,
     pub hide_transfers: bool,
     pub expand_transfers: bool,
     /// View → Formatting toolbar.
     pub show_format_toolbar: bool,
+    pub(crate) paper: crate::md::Ink,
     /// Settings → Close window with last tab: closing the last tab closes
     /// the window (Notepad), or leaves an empty Untitled tab.
     pub close_window_with_last_tab: bool,
@@ -85,9 +90,14 @@ impl Default for UserPreferences {
             spell_check: true,
             spell_languages: crate::spell::Languages::default(),
             show_status_bar: true,
+            #[cfg(windows)]
+            close_to_tray: true,
+            #[cfg(windows)]
+            quick_access: crate::quick_access::Board::default(),
             hide_transfers: false,
             expand_transfers: false,
             show_format_toolbar: true,
+            paper: crate::md::Ink::default(),
             close_window_with_last_tab: false,
             recent_files: Vec::new(),
             window_position: None,

@@ -32,3 +32,5 @@ pub(crate) use render::{MarkdownCache, MarkdownViewer, bytecount_newlines, stren
 #[cfg(test)]
 pub(crate) use style::{DARK_HEADING_COLORS, LIGHT_HEADING_COLORS};
 pub(crate) use style::{HEADING_FONT_SCALES, MarkdownStyle, heading_color};
+
+pub(crate) use parse::ink::{Ink, Justify};

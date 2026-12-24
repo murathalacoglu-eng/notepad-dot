@@ -4,6 +4,7 @@
 //! [`RustdownApp::execute_format`], which applies an [`md_commands`]
 //! transform to the active editor.
 
+mod palette;
 use std::sync::Arc;
 
 use eframe::egui::{
@@ -158,10 +159,14 @@ fn preview_hint() -> &'static str {
 
 /// Width of the formatting controls laid out with [`CONTROL_GAP`] between
 /// them (the menu row centres them).
-pub(crate) fn controls_width(window_width: f32) -> f32 {
-    let buttons = INLINE_COMMANDS.len() as f32;
-    let gaps = buttons + 2.0;
-    let fixed = 2.0f32.mul_add(icon_width(window_width), heading_width(window_width));
+pub(crate) fn controls_width(window_width: f32, expanded: bool) -> f32 {
+    let buttons = (INLINE_COMMANDS.len() + if expanded { 9 } else { 3 }) as f32;
+    let dropdowns: f32 = if expanded { 1. } else { 2. };
+    let gaps = buttons + dropdowns;
+    let fixed = dropdowns.mul_add(
+        icon_width(window_width),
+        heading_width(window_width, expanded),
+    );
     buttons.mul_add(button_width(window_width), gaps.mul_add(CONTROL_GAP, fixed))
 }
 
@@ -182,6 +187,20 @@ impl RustdownApp {
     /// states), so Ctrl+Z / Ctrl+Y undo and redo it like typing.  Does
     /// nothing in Preview mode, where there is no editor.
     pub(crate) fn execute_format(&mut self, cmd: FormatCommand, ctx: &egui::Context) {
+        self.apply_markdown_edit(ctx, |text, selection, eol| {
+            md_commands::apply(cmd, text, selection, eol)
+        });
+    }
+
+    fn apply_markdown_edit(
+        &mut self,
+        ctx: &egui::Context,
+        change: impl FnOnce(
+            &str,
+            std::ops::Range<usize>,
+            crate::line_ending::EndOfLine,
+        ) -> md_commands::Edit,
+    ) {
         if !self.format_enabled() {
             return;
         }
@@ -193,8 +212,7 @@ impl RustdownApp {
             .cursor
             .char_range()
             .unwrap_or_else(|| CCursorRange::one(CCursor::new(tab.doc.text.chars().count())));
-        let edit = md_commands::apply(
-            cmd,
+        let edit = change(
             &tab.doc.text,
             before.as_sorted_char_range(),
             tab.doc.line_ending,
@@ -235,7 +253,7 @@ impl RustdownApp {
     /// The formatting controls in the menu row (View → Formatting toolbar):
     /// heading and list dropdowns, the inline buttons, the insert dropdown.
     /// Greyed out in Preview mode.
-    pub(crate) fn format_controls(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn format_controls(&mut self, ui: &mut egui::Ui, expanded: bool) {
         let enabled = self.format_enabled();
         let heading_level = if enabled {
             self.selection_heading_level(ui.ctx())
@@ -244,7 +262,7 @@ impl RustdownApp {
         };
         let mut clicked = None;
         ui.add_enabled_ui(enabled, |ui| {
-            heading_dropdown(ui, heading_level, &mut clicked);
+            heading_dropdown(ui, heading_level, expanded, &mut clicked);
             let bullets = |painter: &Painter, rect: Rect, color: Color32| {
                 paint_icon(painter, rect, MdCommand::BulletList, color);
             };
@@ -260,6 +278,17 @@ impl RustdownApp {
                 if tool_button(ui, cmd).clicked() {
                     clicked = Some(cmd);
                 }
+            }
+        });
+        self.palette_buttons(ui, expanded);
+        ui.add_enabled_ui(enabled, |ui| {
+            if expanded {
+                for cmd in INSERT_COMMANDS {
+                    if tool_button(ui, cmd).clicked() {
+                        clicked = Some(cmd);
+                    }
+                }
+                return;
             }
             let plus = |painter: &Painter, rect: Rect, color: Color32| {
                 let size = icons::TOOLBAR_SIZE;
@@ -317,7 +346,10 @@ fn dropdown_button(
             painter.rect_filled(rect, 4.0, ui_style::subtle_fill(visuals, pressed));
         }
         let color = visuals.text_color();
-        let chevron = pos2(rect.right() - CHEVRON_INSET, rect.center().y);
+        let chevron = pos2(
+            rect.right() - if width < 42. { 6. } else { CHEVRON_INSET },
+            rect.center().y,
+        );
         let face = Rect::from_min_max(rect.min, pos2(chevron.x - 8.0, rect.max.y));
         content(painter, face, color);
         if !icons::paint(
@@ -334,30 +366,45 @@ fn dropdown_button(
 }
 
 const fn button_width(width: f32) -> f32 {
-    if width < 700. { 25. } else { BUTTON_SIZE.x }
+    if width < 700. {
+        20.
+    } else if width < 800. {
+        24.
+    } else {
+        BUTTON_SIZE.x
+    }
 }
 const fn icon_width(width: f32) -> f32 {
-    if width < 700. {
-        46.
+    if width < 800. {
+        32.
+    } else if width < 1080. {
+        45.
     } else {
         ICON_DROPDOWN_WIDTH
     }
 }
-const fn heading_width(window_width: f32) -> f32 {
+const fn heading_width(window_width: f32, expanded: bool) -> f32 {
     if window_width < 800.0 {
-        44.0
+        32.
+    } else if window_width < 1080. && !expanded {
+        40.0
     } else {
         HEADING_DROPDOWN_WIDTH
     }
 }
 
 /// Paragraph / Heading 1–6 dropdown showing the selection's current style.
-fn heading_dropdown(ui: &mut egui::Ui, level: Option<u8>, clicked: &mut Option<MdCommand>) {
+fn heading_dropdown(
+    ui: &mut egui::Ui,
+    level: Option<u8>,
+    expanded: bool,
+    clicked: &mut Option<MdCommand>,
+) {
     let current = |cmd: MdCommand| match cmd {
         MdCommand::Heading(n) => level == Some(n),
         _ => level == Some(0),
     };
-    let width = heading_width(ui.ctx().viewport_rect().width());
+    let width = heading_width(ui.ctx().viewport_rect().width(), expanded);
     let selected = if width < HEADING_DROPDOWN_WIDTH {
         match level {
             Some(0) => "¶",
@@ -372,7 +419,10 @@ fn heading_dropdown(ui: &mut egui::Ui, level: Option<u8>, clicked: &mut Option<M
     };
     let font = egui::TextStyle::Button.resolve(ui.style());
     let label = |painter: &Painter, rect: Rect, color: Color32| {
-        let pos = pos2(rect.left() + DROPDOWN_PADDING_X, rect.center().y);
+        let pos = pos2(
+            rect.left() + if width < 42. { 4. } else { DROPDOWN_PADDING_X },
+            rect.center().y,
+        );
         painter.text(pos, Align2::LEFT_CENTER, selected, font, color);
     };
     let response = dropdown_button(
@@ -413,7 +463,15 @@ fn icon_dropdown(
 ) {
     let face = |painter: &Painter, rect: Rect, color: Color32| {
         let icon_rect = Rect::from_center_size(
-            pos2(rect.left() + DROPDOWN_PADDING_X + 8.0, rect.center().y),
+            pos2(
+                rect.left()
+                    + if rect.width() < 24. {
+                        10.
+                    } else {
+                        DROPDOWN_PADDING_X + 8.
+                    },
+                rect.center().y,
+            ),
             vec2(16.0, 16.0),
         );
         icon(painter, icon_rect, color);
@@ -966,6 +1024,61 @@ mod tests {
         );
     }
 
+    #[test]
+    fn wide_toolbar_applies_alignment_and_can_return_to_plain_text() -> Result<(), String> {
+        let mut ui = crate::test_harness::Harness::new();
+        let mut app = app_with_text("İstanbul");
+        let _ = ui.settle(&mut app);
+        let _ = ui.settle(&mut app);
+        for (id, tag) in [
+            ("align_center", "center"),
+            ("align_right", "right"),
+            ("align_left", ""),
+        ] {
+            let pos = ui
+                .ctx
+                .read_response(egui::Id::new(id))
+                .ok_or("missing alignment control")?
+                .rect
+                .center();
+            let _ = ui.click(&mut app, pos);
+            let _ = ui.settle(&mut app);
+            if tag.is_empty() {
+                assert_eq!(app.tab().doc.text.as_str(), "İstanbul");
+            } else {
+                assert!(app.tab().doc.text.contains(tag));
+            }
+        }
+        Ok(())
+    }
+    #[test]
+    fn toolbar_expands_direct_insert_and_alignment_buttons_only_when_they_fit() {
+        let ctx = crate::test_harness::Harness::new().ctx;
+        let mut app = app_with_text("text");
+        for (width, expanded) in [(1600., true), (720., false), (1600., true)] {
+            for _ in 0..2 {
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 600.))),
+                    ..Default::default()
+                };
+                let _ = ctx.run(input, |ctx| app.show_menu_bar(ctx));
+            }
+            for cmd in INSERT_COMMANDS {
+                assert_eq!(ctx.read_response(tool_button_id(cmd)).is_some(), expanded);
+            }
+            for id in ["align_left", "align_center", "align_right"] {
+                assert_eq!(ctx.read_response(egui::Id::new(id)).is_some(), expanded);
+            }
+            assert_ne!(
+                ctx.read_response(egui::Id::new(INSERT_DROPDOWN_ID))
+                    .is_some(),
+                expanded
+            );
+            for id in ["md_ink", "md_fill"] {
+                assert!(ctx.read_response(egui::Id::new(id)).is_some());
+            }
+        }
+    }
     #[test]
     fn heading_dropdown_follows_the_selection() {
         let ctx = egui::Context::default();

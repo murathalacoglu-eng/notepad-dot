@@ -429,9 +429,21 @@ impl RustdownApp {
     }
 
     pub(crate) fn show_content_panels(&mut self, ctx: &egui::Context) {
-        // Editor and preview sit on the page colour (white in the light theme).
+        let paper = if self.tab().text_editor() && !self.coding() {
+            self.paper
+        } else {
+            crate::md::Ink::default()
+        };
+        let tint = |ui: &mut egui::Ui| {
+            if let Some([r, g, b]) = paper.text {
+                ui.visuals_mut().override_text_color = Some(egui::Color32::from_rgb(r, g, b));
+            }
+        };
         let panel_frame = egui::Frame::new()
-            .fill(ui_style::content_background(&ctx.style().visuals))
+            .fill(paper.background.map_or_else(
+                || ui_style::content_background(&ctx.style().visuals),
+                |[r, g, b]| egui::Color32::from_rgb(r, g, b),
+            ))
             .inner_margin(PANEL_EDGE_PADDING as i8);
         let wrap = self.word_wrap;
         let writing = self.remote.writing(self.tab().id);
@@ -505,6 +517,7 @@ impl RustdownApp {
                 .default_width(420.0)
                 .frame(panel_frame)
                 .show(ctx, |ui| {
+                    tint(ui);
                     ui.multiply_opacity(opacity);
                     self.show_preview(ui);
                 });
@@ -513,6 +526,7 @@ impl RustdownApp {
         let panel = egui::CentralPanel::default()
             .frame(panel_frame)
             .show(ctx, |ui| {
+                tint(ui);
                 ui.multiply_opacity(opacity);
                 if focus_mode {
                     // The text in a centred column.

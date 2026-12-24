@@ -554,13 +554,15 @@ impl RustdownApp {
                                     ui.cursor().left() + FORMAT_GROUP_MIN_GAP,
                                     ui.max_rect().right() - FORMAT_GROUP_MIN_GAP,
                                 );
-                                let width =
-                                    format_toolbar::controls_width(ctx.viewport_rect().width());
+                                let viewport = ctx.viewport_rect().width();
+                                let expanded =
+                                    format_toolbar::controls_width(viewport, true) <= free.span();
+                                let width = format_toolbar::controls_width(viewport, expanded);
                                 match centered_group_left(center, free, width) {
                                     Some(left) => ui.add_space(left - ui.cursor().left()),
                                     None => ui.end_row(),
                                 }
-                                self.format_controls(ui);
+                                self.format_controls(ui, expanded);
                             }
                         });
                     });
@@ -749,6 +751,14 @@ impl RustdownApp {
                 AppCommand::ZoomReset,
             );
         });
+        #[cfg(windows)]
+        if plain_row(
+            ui,
+            crate::quick_access::title(),
+            Mark::Check(self.quick_access.active(self.tab().id)),
+        ) {
+            self.open_quick_access();
+        }
         for (label, checked, cmd) in [
             (
                 tr!("Status bar", "Durum çubuğu"),
@@ -911,6 +921,18 @@ impl RustdownApp {
             AppCommand::ToggleCloseWindowWithLastTab,
         );
 
+        #[cfg(windows)]
+        if plain_row(
+            ui,
+            tr!(
+                "Minimize to tray on close",
+                "Kapatınca bildirim alanına küçült"
+            ),
+            Mark::Check(self.close_to_tray),
+        ) {
+            self.close_to_tray = !self.close_to_tray;
+            self.save_preferences();
+        }
         self.windows_help_menu_items(ui);
         separator(ui);
         for (label, cmd) in SETTINGS_DOCUMENT_ITEMS {
@@ -1307,7 +1329,7 @@ mod tests {
     /// dropdown opens that; after a click elsewhere, pointing opens nothing.
     #[test]
     fn menu_row_works_as_one_menu_bar() {
-        let mut ui = Harness::new();
+        let mut ui = Harness::compact_toolbar();
         let mut app = app_with_text("text");
         let is_open = |ui: &Harness, id: &str| {
             ui.ctx
@@ -1395,7 +1417,10 @@ mod tests {
             ctx.read_response(egui::Id::new(id))
                 .map_or(egui::Rect::NOTHING, |response| response.rect)
         };
-        let group = rect(HEADING_DROPDOWN_ID).union(rect(INSERT_DROPDOWN_ID));
+        let end = ctx
+            .read_response(tool_button_id(MdCommand::HorizontalRule))
+            .map_or_else(|| rect(INSERT_DROPDOWN_ID), |r| r.rect);
+        let group = rect(HEADING_DROPDOWN_ID).union(end);
         let gear = rect(SETTINGS_BUTTON_ID);
         let view = output
             .and_then(|output| find_text(&output, "Görünüm"))
@@ -1405,14 +1430,14 @@ mod tests {
 
     #[test]
     fn formatting_controls_are_centred_in_the_menu_row() {
-        let (group, gear, view) = menu_row_rects(1024.0);
+        let (group, gear, view) = menu_row_rects(1440.0);
         assert!(
-            (group.width() - format_toolbar::controls_width(1024.0)).abs() < 0.01,
+            (group.width() - format_toolbar::controls_width(1440.0, true)).abs() < 0.01,
             "{group:?}"
         );
-        assert!((group.center().x - 512.0).abs() <= 0.5, "{group:?}");
+        assert!((group.center().x - 720.0).abs() <= 0.5, "{group:?}");
         assert!((group.center().y - view.center().y).abs() < 2.0, "one row");
-        assert!(gear.right() <= 1024.0 && gear.left() > group.right());
+        assert!(gear.right() <= 1440.0 && gear.left() > group.right());
 
         // Narrower: no longer centred, but clear of the menus and the gear,
         // and still on one row.
@@ -1477,7 +1502,7 @@ mod tests {
         let former: Vec<AppCommand> = former_format.chain(former_help).collect();
         assert_eq!(former.len(), 25);
 
-        let mut ui = Harness::new();
+        let mut ui = Harness::compact_toolbar();
         let mut app = app_with_text("text");
         let mut reachable = HashSet::new();
         let collect = |reachable: &mut HashSet<String>,
@@ -1541,7 +1566,7 @@ mod tests {
 
     #[test]
     fn toolbar_dropdowns_and_buttons_format_the_selection() {
-        let mut ui = Harness::new();
+        let mut ui = Harness::compact_toolbar();
         let mut app = RustdownApp::default();
         let reset = |ui: &Harness, app: &mut RustdownApp| {
             app.tab_mut().doc.text = Arc::new("word".to_owned());
@@ -1856,7 +1881,7 @@ mod tests {
     #[test]
     #[allow(clippy::float_cmp)] // Whole points: exact.
     fn every_popup_draws_its_items_with_the_shared_row() {
-        let mut ui = Harness::new();
+        let mut ui = Harness::compact_toolbar();
         let mut app = app_with_text("text");
         let mut style = (*ui.ctx.style()).clone();
         popup_style(&mut style);
@@ -1917,7 +1942,7 @@ mod tests {
 
     #[test]
     fn shortcuts_are_right_aligned_and_clear_of_their_labels() {
-        let mut ui = Harness::new();
+        let mut ui = Harness::compact_toolbar();
         let mut app = app_with_text("text");
         let shortcut_text = |ctx: &egui::Context, cmd: &AppCommand| {
             cmd.shortcut()

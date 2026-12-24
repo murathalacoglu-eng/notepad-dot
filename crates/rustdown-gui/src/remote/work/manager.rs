@@ -11,14 +11,14 @@ fn group_name(g: &str) -> &str {
 fn sub(g: &str, name: &str) -> String {
     clean_group(&format!("{g}/{name}"))
 }
-fn field(ui: &mut Ui, label: &str, value: &mut String, password: bool) {
+fn field(ui: &mut Ui, label: &str, value: &mut String, password: bool) -> egui::Response {
     ui.weak(label);
     ui.add(
         TextEdit::singleline(value)
             .password(password)
             .desired_width(f32::INFINITY)
             .margin(egui::vec2(7., 4.)),
-    );
+    )
 }
 fn browsers(ui: &mut Ui, selected: &mut OpenWith) {
     egui::ComboBox::from_id_salt("open with")
@@ -605,6 +605,9 @@ impl Workspace {
             });
             return false;
         }
+        if !matches!(self.dialog, Some(Dialog::Edit(_))) {
+            self.editing_profile = None;
+        }
         let Some(mut d) = self.dialog.take() else {
             return false;
         };
@@ -630,7 +633,13 @@ impl Workspace {
                     Dialog::Edit(p) => {
                         crate::remote::ui::dialog::card(ui, |ui| {
                             ui.columns(2, |c| {
-                                field(&mut c[0], tr!("Name", "Ad"), &mut p.name, false);
+                                let name = field(&mut c[0], tr!("Name", "Ad"), &mut p.name, false);
+                                if self.editing_profile.as_ref() != Some(&p.id)
+                                    && !c[0].is_sizing_pass()
+                                {
+                                    self.editing_profile = Some(p.id.clone());
+                                    name.request_focus();
+                                }
                                 let ui = &mut c[1];
                                 ui.weak(tr!("Group", "Grup"));
                                 ui.horizontal(|ui| {

@@ -22,7 +22,10 @@ pub(crate) struct Icons {
 
 impl Icons {
     pub(crate) fn prepare(&mut self, ctx: &egui::Context) {
-        let size = (ctx.pixels_per_point() * 16.0).round().clamp(16.0, 64.0) as u16;
+        self.prepare_size(ctx, 16.);
+    }
+    pub(crate) fn prepare_size(&mut self, ctx: &egui::Context, points: f32) {
+        let size = (ctx.pixels_per_point() * points).round().clamp(16.0, 64.0) as u16;
         if self.size != size {
             self.size = size;
             self.cache.clear();

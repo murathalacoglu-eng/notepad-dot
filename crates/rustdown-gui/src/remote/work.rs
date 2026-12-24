@@ -444,6 +444,7 @@ pub(crate) struct Workspace {
     pub(super) book: Book,
     panels: [Panel; 3],
     dialog: Option<Dialog>,
+    editing_profile: Option<String>,
     launch: Option<Profile>,
     sessions: HashMap<u64, sessions::Session>,
     dirty: bool,

@@ -9,6 +9,24 @@
 5. Ctrl+F ile sağ üstteki arama alanını aç. Mevcut sorgu seçilir. Yeni aramayı doğrudan yazabilirsin. Bu özellik büyük dosyalarda da çalışır.
 6. Ctrl+Alt+F3 ile gelişmiş aramayı aç. Örneğin Regex seçiliyken `ürün-(\d+)` ara ve değiştirme alanına `stok-$1` yaz. Aramayı çalıştır. Önizlemeyi kontrol ettikten sonra Tümünü değiştir’i kullan.
 
+## Hızlı Erişim
+
+Alt çubukta Aktarımlar’ın yanındaki dört kareye tıkla. Hızlı Erişim tek sekmede açılır. PROGRAMLAR veya KLASÖRLER grubunu seçip masaüstünden bir ya da birkaç kısayol, dosya veya klasör bırak. Alt çubuktaki simgeye de bırakabilirsin. Ekleme sırasında program çalıştırılmaz.
+
+- Bir simgeye tıklayarak aç. Ad veya yol aramak için arama alanını kullan.
+- **+ Grup** ile yeni bir grup oluştur. Sürükleyerek sırasını değiştir veya başka grubun başlığına bırak.
+- Sağ tıkla adını ya da hedefini değiştirebilir, kaydı kaldırıp **Geri al** ile geri getirebilirsin. Bilgisayarındaki asıl dosya yerinde kalır.
+
+## Markdown araçları
+
+Metni seçip altı renkli **A** ile yazı rengini, renkli zeminli **A** ile arka planı seç. Hazır renklerden birine tıkla veya özel renk seçip **Uygula**’ya bas. **Seçim** belgede saklanır. **Panel** tüm Markdown ve düz metin sekmelerinin görünümünü değiştirir. Bir rengi kaldırmak için aynı menüde **Sıfırla**’yı kullan.
+
+Sola, ortaya ve sağa hizalama seçili satırlara veya imlecin bulunduğu satıra uygulanır. Hizalamayı Önizleme veya Bölünmüş görünümde kontrol et. Dar pencerede hizalama tek düğmede, tablo, kod bloğu, alıntı ve çizgi ise **+** altında toplanır. Belgeye kaydedilen renk ve hizalama HTML etiketleri kullanır. Başka Markdown görüntüleyicileri bu biçimleri kaldırabilir.
+
+## Bildirim alanı
+
+Windows’ta **X** veya **Alt+F4** pencereyi gizler. Saatin yanındaki Notepad. simgesine tıklayarak geri dön. Gerekirse gizli simgeler okuna bak. Tamamen çıkmak için simgeye sağ tıklayıp **Çıkış**’ı seç. **Ayarlar → Kapatınca bildirim alanına küçült** seçimini kaldırırsan pencere eskisi gibi kapanır.
+
 ## PHP işlevlerini yazarken tamamla
 
 PHP dosyasında `file_` yaz. İlk üç öneri `file_get_contents`, `file_put_contents` ve `file_exists` olur. `file_p` yazıp **Tab** tuşuna basarsan `file_put_contents($filename, $data)` eklenir. Seçili ilk alanın yerine `'rapor.txt'` yaz, **Tab** ile ikinci alana geç, `$icerik` yaz ve son **Tab** ile parantezin dışına çık. Var olan parantezler korunur.

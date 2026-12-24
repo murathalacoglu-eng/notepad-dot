@@ -53,6 +53,13 @@ fn write_blocks(out: &mut String, blocks: &[Block]) {
 }
 
 fn write_block(out: &mut String, block: &Block) {
+    let alignment = match block {
+        Block::Heading { text, .. } | Block::Paragraph(text) => text.alignment,
+        _ => super::Justify::Left,
+    };
+    if alignment != super::Justify::Left {
+        out.push_str(alignment.tag());
+    }
     match block {
         Block::Heading { level, text } => {
             let level = (*level).clamp(1, 6);
@@ -125,6 +132,9 @@ fn write_block(out: &mut String, block: &Block) {
             out.push_str("\"></p>\n");
         }
     }
+    if alignment != super::Justify::Left {
+        out.push_str("</div>");
+    }
 }
 
 fn write_items(out: &mut String, items: &[ListItem]) {
@@ -185,7 +195,14 @@ fn write_inline(out: &mut String, text: &StyledText) {
                 let _ = write!(out, "<{tag}>");
             }
         }
+        let colors = text.ink(style);
+        if colors != super::Ink::default() {
+            out.push_str(&colors.tag());
+        }
         push_escaped(out, piece);
+        if colors != super::Ink::default() {
+            out.push_str("</span>");
+        }
         for &(on, tag) in tags.iter().rev() {
             if on {
                 let _ = write!(out, "</{tag}>");

@@ -42,7 +42,12 @@ impl RustdownApp {
             theme: ui_style::ThemeChoice::from_str_lossy(&prefs.theme).unwrap_or_default(),
             word_wrap: prefs.word_wrap,
             status_bar_visible: prefs.show_status_bar,
+            #[cfg(windows)]
+            close_to_tray: prefs.close_to_tray,
+            #[cfg(windows)]
+            quick_access: crate::quick_access::Launcher::new(prefs.quick_access.clone()),
             show_format_toolbar: prefs.show_format_toolbar,
+            paper: prefs.paper,
             close_window_with_last_tab: prefs.close_window_with_last_tab,
             window: crate::window_state::WindowState::from_preferences(prefs),
             recent_files: prefs
@@ -453,6 +458,15 @@ impl RustdownApp {
         false
     }
 
+    #[cfg(windows)]
+    pub(crate) fn minimize_to_tray(&self) -> bool {
+        if !self.close_to_tray || !crate::win_ffi::tray::hide(self.windows.parent_window()) {
+            return false;
+        }
+        self.save_preferences();
+        true
+    }
+
     /// File → Exit: close the window, prompting for unsaved tabs first.
     pub(crate) fn request_exit(&mut self) {
         if self.begin_window_close() {
@@ -463,6 +477,11 @@ impl RustdownApp {
     /// Intercept the OS close button / Alt+F4 so unsaved tabs are not lost.
     pub(crate) fn handle_close_request(&mut self, ctx: &egui::Context) {
         if self.allow_window_close || !ctx.input(|i| i.viewport().close_requested()) {
+            return;
+        }
+        #[cfg(windows)]
+        if !crate::win_ffi::tray::exiting(self.windows.parent_window()) && self.minimize_to_tray() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             return;
         }
         if self.begin_window_close() {
@@ -639,9 +658,14 @@ impl RustdownApp {
             spell_languages: self.spell.languages,
             spell_check: self.spell.enabled,
             show_status_bar: self.status_bar_visible,
+            #[cfg(windows)]
+            close_to_tray: self.close_to_tray,
+            #[cfg(windows)]
+            quick_access: self.quick_access.board.clone(),
             hide_transfers: self.remote.hide_transfers,
             expand_transfers: self.remote.show_queue,
             show_format_toolbar: self.show_format_toolbar,
+            paper: self.paper,
             close_window_with_last_tab: self.close_window_with_last_tab,
             recent_files: self
                 .recent_files

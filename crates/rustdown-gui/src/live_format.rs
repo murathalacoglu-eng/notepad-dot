@@ -184,6 +184,7 @@ struct Placed {
 /// text only, so the editor keeps it until the next edit.
 #[derive(Debug, Default)]
 pub struct Analysis {
+    colors: Vec<(usize, crate::md::Ink)>,
     len: usize,
     /// `(start byte, flags)`; a run ends where the next one starts (the
     /// last at `len`).  Runs never cross a line start.
@@ -253,6 +254,7 @@ pub fn analyze(text: &str) -> Analysis {
     }
 
     let mut analysis = Analysis {
+        colors: found.colors,
         len,
         runs: Vec::with_capacity(len / 24 + line_starts.len()),
         lines: Vec::with_capacity(line_starts.len()),
@@ -376,6 +378,7 @@ pub fn analyze(text: &str) -> Analysis {
 /// Block ranges and decorations collected from the parser events.
 #[derive(Default)]
 struct Found {
+    colors: Vec<(usize, crate::md::Ink)>,
     quotes: Vec<Range<usize>>,
     lists: Vec<Range<usize>>,
     /// Fenced (`true`) or indented code blocks.
@@ -403,6 +406,7 @@ fn scan_events(text: &str, flags: &mut [u16], found: &mut Found) {
         | Options::ENABLE_HEADING_ATTRIBUTES
         | Options::ENABLE_TASKLISTS
         | Options::ENABLE_GFM;
+    let mut inks = Vec::new();
     let mut current: u16 = 0;
     let mut stack: Vec<u16> = Vec::new();
     // Per open list item: index of its bullet in `found.decorations`.
@@ -493,6 +497,15 @@ fn scan_events(text: &str, flags: &mut [u16], found: &mut Found) {
                     }
                     _ => {}
                 }
+                if !inks.is_empty()
+                    && matches!(
+                        tag,
+                        TagEnd::Paragraph | TagEnd::Heading(_) | TagEnd::TableCell
+                    )
+                {
+                    inks.clear();
+                    found.colors.push((range.end, crate::md::Ink::default()));
+                }
                 current = stack.pop().unwrap_or(0);
             }
             Event::Code(_) => code_span(bytes, flags, range, current),
@@ -534,6 +547,18 @@ fn scan_events(text: &str, flags: &mut [u16], found: &mut Found) {
                     ));
                 }
                 flags[range].fill(current);
+            }
+            Event::InlineHtml(ref tag) if crate::md::Ink::consume(&mut inks, tag) => {
+                found.colors.push((range.start, crate::md::Ink::default()));
+                found
+                    .colors
+                    .push((range.end, inks.last().copied().unwrap_or_default()));
+                flags[range].fill(current | flag::MARK);
+            }
+            Event::Html(ref tag)
+                if crate::md::Justify::parse(tag.trim()).is_some() || tag.trim() == "</div>" =>
+            {
+                flags[range].fill(flag::MARK);
             }
             Event::Text(_)
             | Event::Html(_)
@@ -722,6 +747,21 @@ fn push_runs(runs: &mut Vec<(u32, u16)>, flags: &[u16], start: usize, end: usize
 }
 
 impl Analysis {
+    fn colored(&self, byte: usize, flags: u16, mut format: TextFormat) -> TextFormat {
+        if flags & flag::MARK == 0 && !self.colors.is_empty() {
+            let index = self.colors.partition_point(|(at, _)| *at <= byte);
+            if let Some((_, ink)) = self.colors.get(index.wrapping_sub(1)) {
+                if let Some([r, g, b]) = ink.text {
+                    format.color = Color32::from_rgb(r, g, b);
+                }
+                if let Some([r, g, b]) = ink.background {
+                    format.background = Color32::from_rgb(r, g, b);
+                }
+            }
+        }
+        format
+    }
+
     fn place(&self, text: &str, line: usize, byte: usize, decoration: Decoration) -> Placed {
         let info = self.lines[line];
         let start = info.start as usize;
@@ -1051,7 +1091,11 @@ fn push_line(
     let revealed = is_revealed(reveal, index);
     let mut leading = line_leading(line, style, revealed);
     for (byte_range, flags) in analysis.line_runs(index) {
-        let format = style.format(flags, revealed, line.spacer);
+        let format = analysis.colored(
+            byte_range.start,
+            flags,
+            style.format(flags, revealed, line.spacer),
+        );
         let leading_space = std::mem::take(&mut leading);
         if leading_space == 0.0
             && let Some(last) = job.sections.last_mut()
@@ -1168,7 +1212,11 @@ fn push_table(
                 if range.is_empty() {
                     continue;
                 }
-                let format = style.format(flags, revealed, line.spacer);
+                let format = analysis.colored(
+                    range.start,
+                    flags,
+                    style.format(flags, revealed, line.spacer),
+                );
                 let width = if format.font_id.size <= HIDDEN_FONT_SIZE || *part == Part::Rest {
                     0.0
                 } else {
@@ -1711,6 +1759,19 @@ mod tests {
         layout_job(text, &analyze(text), reveal, &style(ctx), measure(ctx))
     }
 
+    #[test]
+    fn toolbar_ink_is_local_to_its_span() {
+        let text = "x <span style=\"color:#021ACD;background-color:#FFEEDD;\">Türkçe</span> y";
+        let layout = job(&ctx(), text, None);
+        let ink = format_at(&layout, "Türkçe", 0);
+        assert_eq!(ink.color, Color32::from_rgb(2, 26, 205));
+        assert_eq!(ink.background, Color32::from_rgb(255, 238, 221));
+        assert_eq!(
+            format_at(&layout, "x ", 0).color,
+            format_at(&layout, " y", 1).color
+        );
+        assert!(hidden(format_at(&layout, "<span", 0)));
+    }
     /// Text widths from `ctx`'s fonts, for [`layout_job`].
     fn measure(ctx: &egui::Context) -> impl FnMut(&str, &FontId) -> f32 + '_ {
         |piece: &str, font: &FontId| {

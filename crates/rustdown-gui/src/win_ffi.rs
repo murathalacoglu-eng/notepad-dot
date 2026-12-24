@@ -73,6 +73,7 @@ pub(crate) fn icon_worker(work: impl FnOnce()) {
         }
     }
 }
+pub(crate) mod tray;
 pub(crate) mod workspace;
 
 /// Draw a Shell-owned image into our own top-down, premultiplied BGRA surface.

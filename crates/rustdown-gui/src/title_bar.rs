@@ -152,6 +152,10 @@ impl RustdownApp {
                 }
             });
         for cmd in cmds {
+            #[cfg(windows)]
+            if matches!(cmd, AppCommand::Exit) && self.minimize_to_tray() {
+                continue;
+            }
             self.execute(cmd, ctx);
         }
     }

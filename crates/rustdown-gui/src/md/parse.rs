@@ -2,6 +2,9 @@
 //! Markdown parsing: converts source text into a flat list of render blocks.
 
 use std::rc::Rc;
+#[path = "ink.rs"]
+pub(crate) mod ink;
+use ink::{Ink, Justify};
 
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
@@ -67,6 +70,8 @@ pub struct ListItem {
 /// Styled text: a string with inline formatting spans.
 #[derive(Clone, Debug)]
 pub struct StyledText {
+    pub(crate) alignment: Justify,
+    pub(crate) palette: Option<Box<ink::Palette>>,
     pub text: String,
     pub spans: Vec<Span>,
     /// Deduplicated link URLs referenced by `SpanStyle::link_idx`.
@@ -82,6 +87,7 @@ pub struct StyledText {
 /// Inline formatting flags that can be combined (e.g., bold + italic).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SpanStyle {
+    paint: u16,
     /// Bitfield: bit 0 = strong, 1 = emphasis, 2 = strikethrough, 3 = code.
     flags: u8,
     /// Index into `StyledText::links`, or `NO_LINK` if no link.
@@ -100,6 +106,7 @@ impl SpanStyle {
     pub(crate) const fn plain() -> Self {
         Self {
             flags: 0,
+            paint: 0,
             link_idx: NO_LINK,
         }
     }
@@ -152,7 +159,7 @@ impl SpanStyle {
 
 /// An inline formatting span within a `StyledText`.
 ///
-/// Uses `u32` offsets and a 2-byte `SpanStyle` (flags + link index) to keep
+/// Uses `u32` offsets and a 4-byte `SpanStyle` (flags, link and palette indices) to keep
 /// the struct at 12 bytes, improving cache locality during block iteration.
 #[derive(Clone, Debug)]
 pub struct Span {
@@ -162,6 +169,27 @@ pub struct Span {
 }
 
 impl StyledText {
+    pub(crate) fn ink(&self, style: SpanStyle) -> Ink {
+        self.palette
+            .as_ref()
+            .and_then(|p| p.colors.get(usize::from(style.paint).wrapping_sub(1)))
+            .copied()
+            .unwrap_or_default()
+    }
+    fn paint_id(&mut self, ink: Ink) -> u16 {
+        if ink == Ink::default() {
+            return 0;
+        }
+        let p = self.palette.get_or_insert_with(Default::default);
+        if p.colors.last() != Some(&ink) {
+            if p.colors.len() >= usize::from(u16::MAX) {
+                return 0;
+            }
+            p.colors.push(ink);
+        }
+        p.colors.len() as u16
+    }
+
     /// Pre-allocate both text and spans storage.
     fn with_capacity(text_cap: usize, span_cap: usize) -> Self {
         Self {
@@ -265,6 +293,8 @@ impl Default for StyledText {
             char_count: 0,
             has_links: false,
             is_ascii: true,
+            alignment: Justify::Left,
+            palette: None,
         }
     }
 }
@@ -317,8 +347,24 @@ pub fn parse_markdown_into(source: &str, blocks: &mut Vec<Block>) {
     blocks.reserve(events.len() / 4 + 4);
     let mut fmt = InlineState::new();
     let mut pos = 0;
+    let mut alignment = Vec::new();
     while pos < events.len() {
+        if let Event::Html(html) = &events[pos] {
+            if let Some(a) = Justify::parse(html.trim()) {
+                alignment.push(a);
+            } else if html.trim() == "</div>" {
+                alignment.pop();
+            }
+        }
+        let start = blocks.len();
         parse_block(&events, &mut pos, blocks, &mut fmt);
+        if let Some(a) = alignment.last() {
+            for block in &mut blocks[start..] {
+                if let Block::Paragraph(text) | Block::Heading { text, .. } = block {
+                    text.alignment = *a;
+                }
+            }
+        }
     }
 }
 
@@ -777,6 +823,7 @@ struct ActiveLink {
 /// plain `Vec::pop()` plus counter updates. We keep a fallback search for
 /// malformed or unexpected nesting so parsing remains resilient.
 struct InlineState {
+    inks: Vec<Ink>,
     stack: Vec<InlineFlag>,
     /// Per-flag reference counts — avoids O(n) rebuild on pop.
     strong_count: u8,
@@ -791,6 +838,7 @@ impl InlineState {
     fn new() -> Self {
         Self {
             stack: Vec::with_capacity(4),
+            inks: Vec::new(),
             strong_count: 0,
             emphasis_count: 0,
             strikethrough_count: 0,
@@ -800,6 +848,7 @@ impl InlineState {
 
     fn clear(&mut self) {
         self.stack.clear();
+        self.inks.clear();
         self.link_stack.clear();
         self.strong_count = 0;
         self.emphasis_count = 0;
@@ -900,6 +949,7 @@ fn consume_inline(event: &Event<'_>, styled: &mut StyledText, state: &mut Inline
     fn current_style(state: &mut InlineState, styled: &mut StyledText, extra: u8) -> SpanStyle {
         SpanStyle {
             flags: state.flags() | extra,
+            paint: state.inks.last().map_or(0, |ink| styled.paint_id(*ink)),
             link_idx: state.current_link_idx(styled),
         }
     }
@@ -937,6 +987,7 @@ fn consume_inline(event: &Event<'_>, styled: &mut StyledText, state: &mut Inline
             styled.push_text(label, s);
             styled.push_text("]", s);
         }
+        Event::InlineHtml(html) if Ink::consume(&mut state.inks, html) => {}
         Event::InlineHtml(html) | Event::Html(html) => {
             let s = current_style(state, styled, FLAG_CODE);
             styled.push_text(html, s);
@@ -1009,11 +1060,11 @@ mod tests {
     fn type_sizes_are_compact() {
         assert_eq!(
             std::mem::size_of::<SpanStyle>(),
-            2,
-            "SpanStyle should be 2 bytes"
+            4,
+            "SpanStyle should fit the existing span padding"
         );
         assert_eq!(std::mem::size_of::<Span>(), 12, "Span should be 12 bytes");
-        // Block enum is 88 bytes due to StyledText containing String + Vec<Span> + Vec<Rc<str>>.
+        // The optional palette is allocated only for paragraphs that need it.
         // The Span size reduction (24→12) more than compensates at typical span-per-block ratios.
         let block_size = std::mem::size_of::<Block>();
         assert!(

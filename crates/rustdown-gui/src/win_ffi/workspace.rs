@@ -262,9 +262,16 @@ impl RdpControl {
         if self.shown == rect {
             return;
         }
+        let visibility_changed = self.shown.is_some() != rect.is_some();
         self.shown = rect;
         // SAFETY: both HWNDs were created on this STA and remain owned by this control.
         unsafe {
+            // A hidden ActiveX descendant can otherwise retain keyboard focus
+            // when an egui form opens over a remote session.
+            if visibility_changed {
+                use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+                let _ = EnableWindow(self.viewport.0, rect.is_some());
+            }
             if let Some((clip, content)) = rect {
                 let flags = SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOZORDER;
                 let _ = SetWindowPos(
@@ -650,6 +657,19 @@ impl Web {
             }
         }
     }
+    #[allow(unsafe_code)]
+    pub(crate) fn focus_local_input(parent: isize) {
+        use windows_sys::Win32::UI::{
+            Input::KeyboardAndMouse::GetFocus, WindowsAndMessaging::GetForegroundWindow,
+        };
+        // SAFETY: only compare handles on this thread. Never activate an
+        // application in the background or re-focus an already focused form.
+        if parent != 0
+            && unsafe { GetForegroundWindow() as isize == parent && GetFocus() as isize != parent }
+        {
+            Self::focus_parent(parent);
+        }
+    }
     pub(crate) fn data(&self) -> std::cell::Ref<'_, WebState> {
         self.state.borrow()
     }
@@ -760,6 +780,18 @@ mod tests {
         }
     }
     #[test]
+    #[ignore = "requires Explorer notification area"]
+    fn native_desktop_tray_lifetime() -> Result<()> {
+        let host = parent()?;
+        let window = host.0.0 as isize;
+        crate::win_ffi::set_window_icons_from_exe(window);
+        assert!(crate::win_ffi::tray::hide(window));
+        assert!(crate::win_ffi::tray::hide(window));
+        drop(host);
+        assert!(!crate::win_ffi::tray::restore(window));
+        Ok(())
+    }
+    #[test]
     #[ignore = "requires installed Windows RDP ActiveX"]
     fn native_desktop_rdp_configure_without_connecting() -> Result<()> {
         let host = parent()?;
@@ -770,7 +802,17 @@ mod tests {
         p.port = 3389;
         p.clipboard = true;
         for (w, h) in [(2560, 1440), (1440, 2560), (5120, 1440)] {
-            let c = RdpControl::new(host.0.0 as isize, &p, w, h)?;
+            let mut c = RdpControl::new(host.0.0 as isize, &p, w, h)?;
+            let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(320., 180.));
+            for area in [Some(rect), None, Some(rect)] {
+                c.place(area, 1., None);
+                // SAFETY: the viewport belongs to this test's live RDP control.
+                #[allow(unsafe_code)]
+                let enabled = unsafe {
+                    windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(c.viewport.0)
+                };
+                assert_eq!(enabled.as_bool(), area.is_some());
+            }
             assert_eq!(c.state(), 0);
             assert_eq!(i32::try_from(&get(&c.client, "DesktopWidth")?)?, w);
             assert_eq!(i32::try_from(&get(&c.client, "DesktopHeight")?)?, h);

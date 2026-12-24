@@ -1099,6 +1099,9 @@ impl RustdownApp {
         }
     }
     pub(crate) fn workspace_finish(&mut self, ctx: &Context) {
+        if self.remote.work.modal() && !self.remote.work.sessions.is_empty() {
+            Web::focus_local_input(self.windows.parent_window());
+        }
         let quit = self.remote.work.dialogs(ctx);
         self.remote.desktop_upload_sheet(ctx);
         let blocked = self.dialog_open() || self.show_about || egui::Popup::is_any_open(ctx);
@@ -1122,6 +1125,34 @@ impl RustdownApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rdp_profile_keeps_local_keyboard_input() -> Result<(), String> {
+        let ctx = crate::test_harness::Harness::new().ctx;
+        let mut app = crate::RustdownApp::default();
+        let id = app.tab().id;
+        let profile = Profile::quick(Kind::Rdp, "demo.example")?;
+        let mut session = Session::new(profile.clone(), None);
+        session.engine = Engine::Failed("offline".into());
+        session.ready = true;
+        app.remote.work.sessions.insert(id, session);
+        app.remote.work.dialog = Some(Dialog::Edit(profile));
+        for step in 0..6 {
+            let mut input = crate::diagnostics::diagnostics_raw_input();
+            if step == 4 {
+                input.events.push(egui::Event::Text("YEREL".into()));
+            }
+            let _ = ctx.run(input, |ctx| {
+                app.workspace_keys(ctx);
+                app.workspace_frame(ctx);
+                app.workspace_finish(ctx);
+            });
+        }
+        assert!(
+            matches!(app.remote.work.dialog,Some(Dialog::Edit(ref p)) if p.name.contains("YEREL"))
+        );
+        Ok(())
+    }
     #[test]
     fn pencil_opens_current_profile_in_one_click_without_an_extra_row() -> Result<(), String> {
         use crate::test_harness::{Harness, find_text};
