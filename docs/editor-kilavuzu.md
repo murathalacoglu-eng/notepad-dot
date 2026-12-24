@@ -81,6 +81,8 @@ Bir dosya veya klasörü karşı paneldeki hedef klasöre bırak. Yerelden sunuc
 
 ## FTP/SFTP’de klasör bul
 
+Listede **.. Üst klasör** satırına tıklayarak bir üst klasöre geç. Daha üst klasörleri görmek için yanındaki oku aç ve gitmek istediğin yolu seç. Kök dizindeyken bu satır görünmez.
+
 Arama alanına adın bir bölümünü yaz. Arama, sunucudan daha önce yüklenen açık klasörleri tarar. Alt öğe eşleşirse ona giden klasörler de görünür. Eşleşen klasöre tek tıklarsan arama metni kalır ve o klasörün tüm görünür içeriğini gezebilirsin. Çift tıklarsan klasör yeni başlangıç konumu olur ve filtre temizlenir.
 
 Filtreyi kaldırmak için arama kutusunun yanındaki **×** düğmesine tıkla veya kutudayken **Esc** tuşuna bas. Açtığın klasörler açık kalır. Noktayla başlayan dosya ve klasörler için `.*` kutusunu işaretle.
@@ -93,7 +95,9 @@ Filtreyi kaldırmak için arama kutusunun yanındaki **×** düğmesine tıkla v
 4. Uygulama kapalıyken yaptığın değişiklikleri göndermek için dosyaya veya klasöre sağ tıklayıp **FTP’ye gönder** seçeneğini kullan. **Aktarımlar** panelinde kaynağı ve hedefi incele.
 5. **FTP/SFTP → Eşleşmiş klasörler** menüsünden duraklat, sürdür veya eşleşmeyi kaldır. Eşleşmeyi kaldırmak dosyaları silmez.
 
-Aktarım tek yönlüdür. Yerelde bir dosyayı silersen veya yeniden adlandırırsan eski kopyası sunucuda kalır. Uzak değişiklikler otomatik indirilmez. Eşleştirmeden önce klasördeki hassas dosyaları kontrol et.
+**✓ Otomatik yükleme** görünürken yeni oluşturulan, klasöre kopyalanan ve düzenlenen dosyalar da gönderilir. Hesap satırını daraltmak izlemeyi durdurmaz. **Bağlantıyı kes** veya **Kapat ve bağlantıyı kes** ile durdurduğun izleme, aynı hesaba tekrar bağlanıp klasör listesi yüklenince başlar. Elle duraklattığın eşleşmeler için **Sürdür** seçeneğini kullan. İzleme kapalıyken eklenen dosyaları **FTP’ye gönder** ile aktar. Bu sırada silinen dosyalar sonradan sunucudan silinmez.
+
+Aktarım tek yönlüdür. Yerelde sildiğin dosyalar varsayılan olarak sunucuda kalır. Eşleştirirken veya **FTP/SFTP → Eşleşmiş klasörler** menüsünden ilgili klasör için **Yerelde sildiğim dosyaları sunucudan da sil** kutusunu işaretlersen sonraki dosya silme işlemlerin sunucuya da yansır. Sunucudan silme kalıcıdır. Bu ayar klasörleri topluca silmez. Uzak değişiklikler otomatik indirilmez. Eşleştirmeden önce klasördeki hassas dosyaları kontrol et.
 
 ## Sunucudaki dosyayı kaydet
 
@@ -104,6 +108,12 @@ Yeni bir belgeyi veya yerel bir metin dosyasını göndermek için **Dosya → F
 **Düzenlemeye sunucuda devam et** yeni, adsız belgelerde açıktır. Yükleme başarılı olunca sekme sunucudaki dosyaya bağlanır. Yerel dosyalarda seçenek başlangıçta kapalıdır. Bu durumda sunucuya bir kopya gönderilir ve **Ctrl+S** yerel dosyayı kaydetmeye devam eder.
 
 FTP, FTPS veya SFTP üzerinden açtığın dosyada **Kaydet** ya da **Ctrl+S** değişiklikleri doğrudan dosyanın açıldığı hesaba ve konuma gönderir. Yan panelde başka hesaba geçmiş olsan da hedef değişmez. Sunucudaki dosya bu sırada değişmişse kayıt durur. **Yerel kopya kaydet** ile düzenlemelerini koruyup iki sürümü karşılaştırabilirsin. Birden çok öğe birlikte gönderildiğinde veya doğrudan hassas bir dosya seçildiğinde aktarım öncesinde onay istenir.
+
+## Dosyaları tek sekmede önizle
+
+Klasörler, klasör araması, Son Dosyalar veya Taslaklar listesinde bir dosyaya tek tıkla. Eğik yazılan sekme adı, dosyanın geçici olarak açıldığını gösterir. Başka bir dosyaya tek tıkladığında aynı sekmede o dosyayı görürsün. Açık başka bir sekmeye geçersen önizleme kapanır.
+
+Dosyayı açık tutmak için listedeki adına veya sekme başlığına çift tıkla. İlk düzenleme de sekmeyi kalıcı yapar. Değişikliği geri alsan bile sekme açık kalır. Zaten açık olan kalıcı sekmeler tek tıklamayla önizlemeye dönüşmez. Kendiliğinden kapanan önizlemeler **Ctrl+Shift+T** geçmişine eklenmez.
 
 ## Kapatılan sekmeyi geri aç
 

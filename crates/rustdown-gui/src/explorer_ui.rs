@@ -258,8 +258,12 @@ pub(crate) fn name_results(
                     vec2(ui.available_width(), hint_h),
                     Sense::click_and_drag(),
                 );
-                if file_clicked(&response, &row.path) {
-                    out.push(row.open_result());
+                if matches!(row.kind, RowKind::Folder { .. }) {
+                    if response.clicked() {
+                        out.push(row.open_result());
+                    }
+                } else {
+                    file_click(&response, &row.path, out);
                 }
                 if response.drag_started() {
                     response.dnd_set_drag_payload(row.path.clone());
@@ -544,8 +548,8 @@ fn tree_row(
             if let Some(parent) = row.path.parent() {
                 download_target(ui, response.rect, parent, out);
             }
-            if !multi && file_clicked(&response, &row.path) {
-                out.push(ExplorerCommand::OpenFile(row.path.clone()));
+            if !multi {
+                file_click(&response, &row.path, out);
             }
             menu::context_menu(&response, |ui| file_menu(ui, &row.path, out));
         }
@@ -570,10 +574,26 @@ fn item(ui: &mut egui::Ui, label: &str) -> bool {
 }
 
 // A double-click also produces a first, ordinary click. Open one player only.
-pub(crate) fn file_clicked(response: &egui::Response, path: &Path) -> bool {
-    response.clicked()
-        && (!(response.double_clicked() || response.triple_clicked())
-            || !crate::explorer::playable_file(path))
+fn file_click(response: &egui::Response, path: &Path, out: &mut Vec<ExplorerCommand>) {
+    if !response.clicked() {
+        return;
+    }
+    // egui counts rapid clicks across different widgets. Only promote the
+    // same file, even when the user is skimming adjacent rows quickly.
+    let same_file = response.ctx.data_mut(|data| {
+        let key = egui::Id::new("last_sidebar_file_click");
+        let file = egui::Id::new(path);
+        let previous = data.get_temp::<egui::Id>(key);
+        data.insert_temp(key, file);
+        previous == Some(file)
+    });
+    if same_file && (response.double_clicked() || response.triple_clicked()) {
+        if !crate::explorer::viewer_file(path) {
+            out.push(ExplorerCommand::OpenFile(path.to_owned()));
+        }
+    } else {
+        out.push(ExplorerCommand::PreviewFile(path.to_owned()));
+    }
 }
 
 fn file_menu(ui: &mut egui::Ui, path: &Path, out: &mut Vec<ExplorerCommand>) {
@@ -857,7 +877,7 @@ fn paint_refresh(painter: &Painter, center: Pos2, radius: f32, stroke: Stroke) {
     ));
 }
 
-fn paint_chevron(painter: &Painter, c: Pos2, expanded: bool, color: Color32) {
+pub(crate) fn paint_chevron(painter: &Painter, c: Pos2, expanded: bool, color: Color32) {
     let s = 3.5;
     let points = if expanded {
         vec![
@@ -875,7 +895,7 @@ fn paint_chevron(painter: &Painter, c: Pos2, expanded: bool, color: Color32) {
     painter.add(Shape::line(points, Stroke::new(1.3, color)));
 }
 
-fn paint_folder(painter: &Painter, c: Pos2) {
+pub(crate) fn paint_folder(painter: &Painter, c: Pos2) {
     let body = Rect::from_center_size(c + vec2(0.0, 1.0), vec2(15.0, 10.5));
     let tab = Rect::from_min_size(body.left_top() + vec2(0.0, -2.5), vec2(6.5, 4.0));
     painter.rect_filled(tab, 1.0, FOLDER_COLOR);
@@ -1246,9 +1266,7 @@ fn file_list_row(
         job.wrap = TextWrapping::truncate_at_width((highlight.right() - x - 4.0).max(1.0));
         painter.galley(Pos2::new(x, y), painter.layout_job(job), color);
     }
-    if file_clicked(&response, path) {
-        out.push(ExplorerCommand::OpenFile(path.to_path_buf()));
-    }
+    file_click(&response, path, out);
     menu::context_menu(&response, |ui| {
         menu::hide_lead_column(ui);
         if item(ui, tr!("Open", "Aç")) {

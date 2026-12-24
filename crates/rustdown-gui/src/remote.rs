@@ -756,7 +756,13 @@ impl Remote {
     pub(crate) fn open_panel(&mut self, id: String) {
         self.accounts_panel = true;
         if self.active.as_ref() == Some(&id) {
-            self.disconnect(&id);
+            // Folding the account row is navigation. Only the explicit
+            // disconnect controls should interrupt transfers and folder links.
+            self.active = None;
+            if !self.views.contains_key(&id) {
+                self.queue
+                    .retain(|j| j.account != id || !matches!(j.action, Action::List));
+            }
             return;
         }
         if !self.busy(&id)
@@ -984,7 +990,7 @@ fn execute(account: &Account, job: &Job, progress: &Progress) -> Result<Outcome>
             server.download_tree(account, remote_path, parent, progress)?;
         }
         Action::Upload(local) => server.upload_path(account, remote_path, local, progress)?,
-        Action::Linked(batch) => server.upload_linked(account, batch, progress)?,
+        Action::Linked(batch) => server.sync_linked(account, batch, progress)?,
         Action::UploadMany(files) => server.upload_many(account, remote_path, files, progress)?,
         Action::Bridge(item) => {
             let source = progress
@@ -1210,6 +1216,9 @@ impl RustdownApp {
                         Ok(Outcome::Trust(pin)) => self.remote.trust = Some((j, pin)),
                         Ok(Outcome::Compared(c)) => self.remote.comparison = Some(c),
                         Ok(Outcome::Listed(rows)) => {
+                            if !matches!(j.action, Action::Expand) {
+                                self.remote.resume_connected_links(&a);
+                            }
                             let restore = if matches!(j.action, Action::List)
                                 && !self.remote.views.contains_key(id)
                             {

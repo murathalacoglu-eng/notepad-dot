@@ -498,7 +498,7 @@ impl RustdownApp {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::{path::PathBuf, sync::mpsc};
 
     use super::*;
@@ -517,7 +517,7 @@ mod tests {
 
     /// An app that is the primary instance, plus a way to inject requests
     /// as if they came over the pipe.
-    fn primary_app() -> (RustdownApp, mpsc::Sender<OpenRequest>) {
+    pub(crate) fn primary_app() -> (RustdownApp, mpsc::Sender<OpenRequest>) {
         let inbox = spawn_server(NoClients);
         assert!(inbox.is_ok());
         let Ok(mut inbox) = inbox else { unreachable!() };

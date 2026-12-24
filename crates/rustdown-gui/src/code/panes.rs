@@ -21,6 +21,7 @@ impl RustdownApp {
                 (false, tr!("Split down", "Aşağı böl")),
             ] {
                 if ui.button(title).clicked() {
+                    self.tab_mut().temporary = false;
                     let pinned = self.tab().id;
                     let other = self
                         .tabs

@@ -456,7 +456,11 @@ impl RustdownApp {
                     }
                     reader.show(ui, path, tab.id, wrap);
                 });
-            if std::mem::take(&mut reader.saved) && tab.remote.is_some() {
+            let saved = std::mem::take(&mut reader.saved);
+            if saved || reader.editing() {
+                tab.temporary = false;
+            }
+            if saved && tab.remote.is_some() {
                 tab.doc.dirty = true;
                 self.remote_save(self.active);
             }

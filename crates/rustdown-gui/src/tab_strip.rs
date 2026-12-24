@@ -263,13 +263,18 @@ fn tab_button(
 ) -> TabVisual {
     // Notepad's Caption size (the Small text style).
     let font = egui::TextStyle::Small.resolve(ui.style());
-    let galley = egui::WidgetText::from(egui::RichText::new(tab_label(tab)).font(font))
-        .into_galley(
-            ui,
-            Some(TextWrapMode::Truncate),
-            max_title_width(width),
-            egui::TextStyle::Button,
-        );
+    let label = egui::RichText::new(tab_label(tab)).font(font);
+    let galley = egui::WidgetText::from(if tab.is_preview_tab() {
+        label.italics()
+    } else {
+        label
+    })
+    .into_galley(
+        ui,
+        Some(TextWrapMode::Truncate),
+        max_title_width(width),
+        egui::TextStyle::Button,
+    );
     // Senses drags too, so a drag that starts on a tab does not move the
     // window (the title bar behind it starts window drags) but the tab.
     // Its id follows the tab, not its place, so a drag survives the move.
@@ -290,7 +295,15 @@ fn tab_button(
     let close = ui
         .interact(close_rect, response.id.with("close"), Sense::click())
         .on_hover_text(tr!("Close tab", "Sekmeyi kapat"));
-    let response = response.on_hover_text(tab.doc.path_label());
+    let response = response.on_hover_ui(|ui| {
+        ui.label(tab.doc.path_label());
+        if tab.is_preview_tab() {
+            ui.weak(tr!(
+                "Double-click to keep this tab open",
+                "Sekmeyi açık tutmak için çift tıkla"
+            ));
+        }
+    });
     let reveal = || AppCommand::Explorer(crate::explorer::ExplorerCommand::RevealTab(tab.id));
     crate::menu::context_menu(&response, |ui| {
         crate::menu::hide_lead_column(ui);
@@ -807,7 +820,8 @@ mod draft_tests {
         let mut app = RustdownApp::default();
         let mut driver = crate::test_harness::Harness::new();
         let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
-        app.open_path(path.clone());
+        app.open_path_as(path.clone(), true);
+        assert!(app.tab().is_preview_tab());
         let count = app.tabs.len();
         app.show_explorer = false;
         app.explorer.pinned = false;
@@ -822,6 +836,7 @@ mod draft_tests {
         driver.wait(1.0);
         let _ = driver.settle(&mut app);
         assert_eq!(app.tabs.len(), count);
+        assert!(!app.tab().is_preview_tab());
         assert!(app.show_explorer && !app.explorer.pinned);
         assert_eq!(
             app.explorer.tree.as_ref().and_then(|tree| tree.selected()),

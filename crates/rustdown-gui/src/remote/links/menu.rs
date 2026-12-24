@@ -1,4 +1,4 @@
-use super::{Command, Link, Path, RustdownApp, egui};
+use super::{Command, Link, Offer, Ordering, Path, RustdownApp, egui};
 
 pub(crate) fn send_label() -> &'static str {
     tr!("Send to FTP", "FTP’ye gönder")
@@ -8,6 +8,27 @@ pub(crate) fn remove_label() -> &'static str {
 }
 fn title() -> &'static str {
     tr!("Linked folders", "Eşleşmiş klasörler")
+}
+
+fn delete_option(ui: &mut egui::Ui, enabled: bool, on: &mut bool) -> bool {
+    let label = tr!(
+        "Also delete files on the server when I delete them locally",
+        "Yerelde sildiğim dosyaları sunucudan da sil"
+    );
+    let mut title = egui::RichText::new(label).strong();
+    if *on {
+        title = title.color(ui.visuals().error_fg_color);
+    }
+    ui.add_enabled(enabled, egui::Checkbox::new(on, title))
+        .changed()
+}
+impl Offer {
+    pub(in crate::remote) fn delete_option(&self, ui: &mut egui::Ui) {
+        let mut on = self.mirror_deletes.load(Ordering::Acquire);
+        if delete_option(ui, self.enabled(), &mut on) {
+            self.mirror_deletes.store(on, Ordering::Release);
+        }
+    }
 }
 
 impl Link {
@@ -41,11 +62,25 @@ impl RustdownApp {
                             ui.push_id(&link.id, |ui| {
                                 ui.strong(format!("{name} → {}", link.target));
                                 ui.add(egui::Label::new(link.local.display().to_string()).wrap());
-                                if let Some(reason) = r.links.held.get(&link.id) {
+                                if let Some(hold) = r.links.held.get(&link.id) {
+                                    let reason = match hold {
+                                        super::Hold::Disconnected => {
+                                            tr!("Disconnected", "Bağlantı kesildi")
+                                        }
+                                        super::Hold::Problem(reason) => reason.as_str(),
+                                    };
                                     ui.colored_label(ui.visuals().warn_fg_color, reason);
-                                }
-                                if a.is_some_and(super::Account::needs_login) {
+                                } else if a.is_some_and(super::Account::needs_login) {
                                     ui.weak(tr!("Connect", "Bağlan"));
+                                } else if r.links.watchers.contains_key(&link.id) && active {
+                                    ui.colored_label(
+                                        ui.visuals().hyperlink_color,
+                                        format!("✓ {}", tr!("Auto upload", "Otomatik yükleme")),
+                                    );
+                                }
+                                let mut on = link.mirror_deletes;
+                                if delete_option(ui, true, &mut on) {
+                                    command = Some(Command::MirrorDeletes(link.id.clone(), on));
                                 }
                                 ui.horizontal_wrapped(|ui| {
                                     if ui

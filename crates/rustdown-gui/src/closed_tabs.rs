@@ -92,6 +92,7 @@ impl RustdownApp {
                 Source::Local(path) => {
                     let canonical = canonical_path(&path);
                     if let Some(i) = self.tabs.iter().position(|t| t.has_path(&canonical)) {
+                        self.tabs[i].temporary = false;
                         self.activate_tab(i);
                         self.focus_editor = true;
                         return;
@@ -132,18 +133,19 @@ impl RustdownApp {
                 }
             };
             tab.mode = entry.mode;
-            self.store_active_mode();
             if self.tabs.len() == 1
                 && self.closed_tabs.placeholder == Some(self.tab().id)
                 && self.tab().is_untouched()
             {
                 self.tabs[0] = tab;
+                self.on_active_tab_changed();
             } else {
-                self.active = entry.index.min(self.tabs.len());
-                self.tabs.insert(self.active, tab);
+                let index = entry.index.min(self.tabs.len());
+                self.tabs.insert(index, tab);
+                self.active += usize::from(index <= self.active);
+                self.activate_tab(index);
             }
             self.closed_tabs.placeholder = None;
-            self.on_active_tab_changed();
             return;
         }
     }

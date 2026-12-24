@@ -7,7 +7,6 @@ use super::{
     Remote, RustdownApp, egui, join, local_name, sensitive, server, valid_path, vault,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
 use std::sync::atomic::AtomicBool;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -18,7 +17,9 @@ pub(crate) struct Link {
     endpoint: String,
     pub(super) local: PathBuf,
     pub(super) target: String,
-    paused: bool,
+    pub(super) paused: bool,
+    #[serde(default)]
+    mirror_deletes: bool,
 }
 fn endpoint(a: &Account) -> String {
     use sha2::{Digest as _, Sha256};
@@ -37,7 +38,7 @@ fn endpoint(a: &Account) -> String {
     }
     format!("{:x}", hash.finalize())
 }
-fn valid_target(p: &str) -> bool {
+pub(super) fn valid_target(p: &str) -> bool {
     valid_path(p) && !p.ends_with('/') && !p.contains("//") && !p.contains(['*', '?', '[', ']'])
 }
 pub(super) fn excluded(name: &str) -> bool {
@@ -109,12 +110,16 @@ pub(super) struct Offer {
     pub(super) link: Link,
     pub(super) folder: AtomicBool,
     enabled: AtomicBool,
+    mirror_deletes: AtomicBool,
 }
 impl Offer {
     pub(in crate::remote) fn enabled(&self) -> bool {
         self.enabled.load(Ordering::Acquire)
     }
     pub(in crate::remote) fn set_enabled(&self, on: bool) {
+        if !on {
+            self.mirror_deletes.store(false, Ordering::Release);
+        }
         self.enabled.store(on, Ordering::Release);
     }
     pub(super) fn new(path: &Path, a: &Account, target: &str) -> Self {
@@ -127,9 +132,11 @@ impl Offer {
                 local: path.to_owned(),
                 target: target.into(),
                 paused: false,
+                mirror_deletes: false,
             },
             folder: AtomicBool::default(),
             enabled: AtomicBool::default(),
+            mirror_deletes: AtomicBool::default(),
         }
     }
 }
@@ -138,15 +145,28 @@ pub(crate) enum Command {
     Follow(PathBuf),
     Send(String, PathBuf),
     Pause(String, bool),
+    MirrorDeletes(String, bool),
     Remove(String),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Mode {
+    Manual,
+    Upload,
+    Delete,
+}
 pub(super) struct Delivery {
     pub(super) link: Link,
     pub(super) paths: Vec<PathBuf>,
-    automatic: bool,
+    pub(super) mode: Mode,
 }
 impl Delivery {
+    fn automatic(&self) -> bool {
+        self.mode != Mode::Manual
+    }
+    pub(super) fn deleting(&self) -> bool {
+        self.mode == Mode::Delete && self.link.mirror_deletes
+    }
     pub(super) fn refresh_dirs(&self, view: &super::View) -> Vec<String> {
         let paths: Vec<_> = self
             .paths
@@ -165,7 +185,9 @@ impl Delivery {
             .collect()
     }
     pub(super) fn label(&self) -> &'static str {
-        if self.automatic {
+        if self.mode == Mode::Delete {
+            tr!("Auto delete", "Otomatik silme")
+        } else if self.automatic() {
             tr!("Auto upload", "Otomatik yükleme")
         } else {
             tr!("Send to FTP", "FTP’ye gönder")
@@ -183,15 +205,19 @@ impl Delivery {
         )
     }
 }
+enum Hold {
+    Disconnected,
+    Problem(String),
+}
 #[derive(Default)]
 pub(super) struct State {
     watchers: HashMap<String, watch::Watch>,
-    held: HashMap<String, String>,
+    held: HashMap<String, Hold>,
     dirty: bool,
 }
 impl Remote {
     pub(super) fn retry_link(&mut self, batch: &Delivery) {
-        if batch.automatic {
+        if batch.automatic() {
             self.links.held.remove(&batch.link.id);
         }
     }
@@ -210,10 +236,10 @@ impl Remote {
     }
     pub(super) fn link_result(&mut self, j: &Job, p: &Progress, result: &super::Result<Outcome>) {
         if let Action::Linked(batch) = &j.action
-            && batch.automatic
+            && batch.automatic()
             && let Err(e) = result
         {
-            self.hold_link(&batch.link, e);
+            self.hold_link(&batch.link, Hold::Problem(e.clone()));
         }
         if !matches!(result, Ok(Outcome::Done)) || p.cancel.load(Ordering::Acquire) {
             return;
@@ -225,7 +251,9 @@ impl Remote {
                 offer.link.allowed(a) && self.can_pair(&offer.link.local, a, &j.path)
             })
         {
-            self.desktop.places.links.push(offer.link.clone());
+            let mut link = offer.link.clone();
+            link.mirror_deletes = offer.mirror_deletes.load(Ordering::Acquire);
+            self.desktop.places.links.push(link);
             self.links.dirty = true;
             self.message = format!(
                 "✓ {} · {}",
@@ -237,9 +265,9 @@ impl Remote {
     fn enabled_link(&self, l: &Link) -> bool {
         !l.paused && !self.links.held.contains_key(&l.id)
     }
-    fn stop_jobs(&mut self, l: &Link, all: bool) {
+    fn stop_jobs(&mut self, l: &Link, cancel: impl Fn(&Delivery) -> bool) {
         let stop =
-            |j: &Job| l.matches(j) && matches!(&j.action,Action::Linked(b) if all || b.automatic);
+            |j: &Job| matches!(&j.action,Action::Linked(b) if l.id == b.link.id && cancel(b));
         self.queue.retain(|job| !stop(job));
         if self.login.as_ref().is_some_and(stop) {
             self.login = None;
@@ -256,15 +284,28 @@ impl Remote {
             self.cancel_current();
         }
     }
-    fn hold_link(&mut self, l: &Link, reason: &str) {
+    fn hold_link(&mut self, l: &Link, reason: Hold) {
         self.links.watchers.remove(&l.id);
-        self.links.held.insert(l.id.clone(), reason.into());
-        self.stop_jobs(l, false);
+        self.links.held.insert(l.id.clone(), reason);
+        self.stop_jobs(l, Delivery::automatic);
     }
     pub(super) fn hold_links(&mut self, account: Option<&str>) {
         for l in self.desktop.places.links.clone() {
             if account.is_none_or(|id| id == l.account) {
-                self.hold_link(&l, tr!("Disconnected", "Bağlantı kesildi"));
+                self.hold_link(&l, Hold::Disconnected);
+            }
+        }
+    }
+    pub(super) fn resume_connected_links(&mut self, account: &Account) {
+        // Only a successful listing proves the connection was established.
+        // A pause or error is not a disconnect. Never replay old deletions.
+        for link in &self.desktop.places.links {
+            if !link.paused
+                && link.account == account.id
+                && matches!(self.links.held.get(&link.id), Some(Hold::Disconnected))
+                && link.allowed(account)
+            {
+                self.links.held.remove(&link.id);
             }
         }
     }
@@ -276,8 +317,10 @@ impl Remote {
             l.id == b.link.id
                 && l.local == b.link.local
                 && l.target == j.path
+                && b.link.target == l.target
+                && (b.mode != Mode::Delete || (b.deleting() && l.mirror_deletes))
                 && self.get(&j.account).is_some_and(|a| l.allowed(a))
-                && (!b.automatic
+                && (!b.automatic()
                     || self.enabled_link(l)
                         && self.get(&j.account).is_some_and(|a| !a.needs_login()))
         });
@@ -291,14 +334,14 @@ impl Remote {
         }
         valid
     }
-    fn send_linked(&mut self, link: &Link, paths: Vec<PathBuf>, automatic: bool) {
+    fn send_linked(&mut self, link: &Link, paths: Vec<PathBuf>, mode: Mode) {
         if paths.is_empty() || paths.iter().any(|p| link.destination(p).is_none()) {
             return;
         }
         let batch = Delivery {
             link: link.clone(),
             paths,
-            automatic,
+            mode,
         };
         self.enqueue(
             &link.account,
@@ -315,7 +358,10 @@ impl RustdownApp {
             .iter()
             .find(|l| match &cmd {
                 Command::Follow(p) => l.destination(p).is_some(),
-                Command::Send(id, _) | Command::Pause(id, _) | Command::Remove(id) => *id == l.id,
+                Command::Send(id, _)
+                | Command::MirrorDeletes(id, _)
+                | Command::Pause(id, _)
+                | Command::Remove(id) => *id == l.id,
             })
             .cloned()
         else {
@@ -326,7 +372,7 @@ impl RustdownApp {
                 r.desktop.places.links.retain(|v| v.id != l.id);
                 r.links.watchers.remove(&l.id);
                 r.links.held.remove(&l.id);
-                r.stop_jobs(&l, true);
+                r.stop_jobs(&l, |_| true);
                 self.save_preferences();
             }
             Command::Pause(_, pause) => {
@@ -336,11 +382,26 @@ impl RustdownApp {
                 r.links.held.remove(&l.id);
                 if pause {
                     r.links.watchers.remove(&l.id);
-                    r.stop_jobs(&l, false);
+                    r.stop_jobs(&l, Delivery::automatic);
                 }
                 self.save_preferences();
             }
-            Command::Send(_, path) => r.send_linked(&l, vec![path], false),
+            Command::MirrorDeletes(_, on) => {
+                if l.mirror_deletes == on {
+                    return;
+                }
+                if let Some(link) = r.desktop.places.links.iter_mut().find(|v| v.id == l.id) {
+                    link.mirror_deletes = on;
+                }
+                if let Some(watch) = r.links.watchers.get_mut(&l.id) {
+                    watch.mirror_deletes(on);
+                }
+                if !on {
+                    r.stop_jobs(&l, Delivery::deleting);
+                }
+                self.save_preferences();
+            }
+            Command::Send(_, path) => r.send_linked(&l, vec![path], Mode::Manual),
             Command::Follow(path) => {
                 if !r.enabled_link(&l)
                     || !r.get(&l.account).is_some_and(|a| l.allowed(a) && a.visible)
@@ -395,9 +456,12 @@ impl RustdownApp {
             let Some(a) = r.get(&l.account).filter(|a| l.allowed(a)) else {
                 r.hold_link(
                     &l,
-                    tr!(
-                        "Check connection settings",
-                        "Bağlantı ayarlarını kontrol edin"
+                    Hold::Problem(
+                        tr!(
+                            "Check connection settings",
+                            "Bağlantı ayarlarını kontrol edin"
+                        )
+                        .into(),
                     ),
                 );
                 continue;
@@ -409,7 +473,7 @@ impl RustdownApp {
                 .entry(l.id.clone())
                 .or_insert_with(|| watch::Watch::start(&l, ctx));
             if let Err(e) = watch.poll() {
-                r.hold_link(&l, &e);
+                r.hold_link(&l, Hold::Problem(e.clone()));
                 r.message = format!("{} · {e}", l.local.display());
                 r.failure_notice = Some(r.message.clone());
                 continue;
@@ -424,12 +488,7 @@ impl RustdownApp {
             {
                 continue;
             }
-            let pending = std::mem::take(&mut watch.pending);
-            let files = pending
-                .iter()
-                .filter(|p| !p.ancestors().skip(1).any(|dir| pending.contains(dir)))
-                .cloned()
-                .collect::<Vec<_>>();
+            let (mode, files) = watch.take_batch();
             if self
                 .tabs
                 .iter()
@@ -446,11 +505,11 @@ impl RustdownApp {
                     "Close files and transfers first",
                     "Önce dosyaları ve aktarımları kapatın"
                 );
-                r.hold_link(&l, reason);
+                r.hold_link(&l, Hold::Problem(reason.into()));
                 r.failure_notice = Some(format!("{} · {reason}", l.target));
                 continue;
             }
-            r.send_linked(&l, files, true);
+            r.send_linked(&l, files, mode);
         }
     }
 }

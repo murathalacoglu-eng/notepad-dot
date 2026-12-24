@@ -58,6 +58,8 @@ pub(crate) struct PreviewStyleCache {
 
 pub(crate) struct Tab {
     pub(crate) id: TabId,
+    /// A single-click file preview, independent of Markdown's display mode.
+    pub(crate) temporary: bool,
     pub(crate) doc: Document,
     pub(crate) multi: crate::multi::Multi,
     pub(crate) code: crate::code::Local,
@@ -111,6 +113,7 @@ impl Default for Tab {
     fn default() -> Self {
         Self {
             id: next_tab_id(),
+            temporary: false,
             doc: Document::default(),
             multi: crate::multi::Multi::default(),
             code: crate::code::Local::default(),
@@ -190,6 +193,16 @@ impl Tab {
             ));
         }
         self.doc.title()
+    }
+
+    pub(crate) fn is_preview_tab(&self) -> bool {
+        self.temporary
+            && !self.doc.dirty
+            && !self.disk.awaits_answer()
+            && !self
+                .reader
+                .as_ref()
+                .is_some_and(crate::large_file::Reader::editing)
     }
 
     /// An empty, never-edited Untitled tab.  Opening a file replaces such a
@@ -287,12 +300,15 @@ impl Tab {
             || self
                 .original_encoding
                 .is_some_and(|original| original != self.encoding);
-        if !self.doc.dirty {
+        if self.doc.dirty {
+            self.temporary = false;
+        } else {
             self.auto_save_due_at = None;
         }
     }
 
     pub(crate) fn note_text_changed(&mut self, defer_stats_recalc: bool) {
+        self.temporary = false;
         self.doc.mark_text_changed();
         self.refresh_dirty();
         if !defer_stats_recalc {
@@ -464,6 +480,7 @@ impl Tab {
         let Some((path, update_doc_path)) = self.save_path_choice(save_as) else {
             return false;
         };
+        self.temporary = false;
 
         let saving_to_current_path = self.doc.path.as_deref() == Some(path.as_path());
 

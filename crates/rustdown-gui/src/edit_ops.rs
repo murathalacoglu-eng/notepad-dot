@@ -308,10 +308,17 @@ impl RustdownApp {
     /// File → Save all: save every dirty tab (Save As for Untitled ones).
     /// Stops at the first cancelled dialog or failed save.
     pub(crate) fn save_all(&mut self) {
-        for index in 0..self.tabs.len() {
-            if !self.tabs[index].doc.dirty {
+        // Switching to an untitled document can dismiss a preview and shift indices.
+        let dirty: Vec<_> = self
+            .tabs
+            .iter()
+            .filter(|tab| tab.doc.dirty)
+            .map(|tab| tab.id)
+            .collect();
+        for id in dirty {
+            let Some(mut index) = self.tab_index(id) else {
                 continue;
-            }
+            };
             if self.tabs[index].remote.is_some() {
                 self.remote_save(index);
                 continue;
@@ -319,6 +326,7 @@ impl RustdownApp {
             if self.tabs[index].doc.path.is_none() {
                 // Show which document the Save As dialog is for.
                 self.activate_tab(index);
+                index = self.active;
             }
             if !self.tabs[index].save_doc(false) {
                 return;

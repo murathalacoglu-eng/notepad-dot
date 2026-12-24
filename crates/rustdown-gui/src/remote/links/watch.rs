@@ -1,9 +1,9 @@
 //! A bounded stream of settled changes, never a startup scan.
-use super::{Arc, AtomicBool, BTreeSet, Link, Ordering, Path, PathBuf, egui, server};
+use super::{Arc, AtomicBool, Link, Mode, Ordering, Path, PathBuf, egui, server};
 use crate::remote::{Result, err};
 use notify::{
     EventKind, RecursiveMode, Watcher as _,
-    event::{ModifyKind, RenameMode},
+    event::{ModifyKind, RemoveKind, RenameMode},
 };
 use std::{
     collections::BTreeMap,
@@ -14,12 +14,25 @@ use std::{
 
 const LIMIT: usize = 4096;
 const QUIET: Duration = Duration::from_millis(900);
-type Changes = Result<Vec<PathBuf>>;
+const DELETE_QUIET: Duration = Duration::from_secs(2);
+pub(super) struct Change {
+    path: PathBuf,
+    removed: Option<Instant>,
+}
+type Changes = Result<Vec<Change>>;
+#[derive(Default)]
+struct Pending {
+    touched: Option<Instant>,
+    directory: bool,
+    created: bool,
+    removed: bool,
+}
 
 pub(super) struct Watch {
     stop: Arc<AtomicBool>,
     pub(super) rx: mpsc::Receiver<Changes>,
-    pub(super) pending: BTreeSet<PathBuf>,
+    pub(super) pending: BTreeMap<PathBuf, Mode>,
+    delete_since: Option<Instant>,
 }
 impl Drop for Watch {
     fn drop(&mut self) {
@@ -35,6 +48,7 @@ fn overflow() -> String {
 }
 impl Watch {
     pub(super) fn start(l: &Link, ctx: &egui::Context) -> Self {
+        let delete_since = l.mirror_deletes.then(Instant::now);
         let (tx, rx) = mpsc::sync_channel(32);
         let stop = Arc::new(AtomicBool::default());
         let flag = stop.clone();
@@ -56,12 +70,50 @@ impl Watch {
         Self {
             rx,
             stop,
-            pending: BTreeSet::new(),
+            pending: BTreeMap::new(),
+            delete_since,
         }
+    }
+    pub(super) fn mirror_deletes(&mut self, on: bool) {
+        // Never replay a removal that happened before the latest opt-in.
+        self.delete_since = on.then(Instant::now);
+        self.pending.retain(|_, mode| *mode != Mode::Delete);
+    }
+    pub(super) fn take_batch(&mut self) -> (Mode, Vec<PathBuf>) {
+        let mode = self
+            .pending
+            .values()
+            .next()
+            .copied()
+            .unwrap_or(Mode::Upload);
+        let paths: Vec<_> = self
+            .pending
+            .keys()
+            .filter(|path| {
+                self.pending[*path] == mode
+                    && (mode == Mode::Delete
+                        || !path
+                            .ancestors()
+                            .skip(1)
+                            .any(|dir| self.pending.get(dir) == Some(&Mode::Upload)))
+            })
+            .cloned()
+            .collect();
+        self.pending.retain(|_, op| *op != mode);
+        (mode, paths)
     }
     pub(super) fn poll(&mut self) -> Result<()> {
         for batch in self.rx.try_iter() {
-            self.pending.extend(batch?);
+            for change in batch? {
+                if let Some(when) = change.removed {
+                    self.pending.remove(&change.path);
+                    if self.delete_since.is_some_and(|start| when >= start) {
+                        self.pending.insert(change.path, Mode::Delete);
+                    }
+                } else {
+                    self.pending.insert(change.path, Mode::Upload);
+                }
+            }
             if self.pending.len() > LIMIT {
                 return Err(overflow());
             }
@@ -79,7 +131,7 @@ fn listen(
     let full = Arc::new(AtomicBool::default());
     let over = full.clone();
     let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-        if tx.try_send(event).is_err() {
+        if tx.try_send((event, Instant::now())).is_err() {
             over.store(true, Ordering::Release);
         }
     })
@@ -108,7 +160,7 @@ fn listen(
             check_root = Instant::now();
         }
         match rx.recv_timeout(Duration::from_millis(200)) {
-            Ok(Ok(event)) => {
+            Ok((Ok(event), when)) => {
                 if event.need_rescan() {
                     return Err(overflow());
                 }
@@ -119,20 +171,25 @@ fn listen(
                 if matches!(
                     event.kind,
                     EventKind::Access(_)
-                        | EventKind::Remove(_)
+                        | EventKind::Remove(RemoveKind::Folder)
                         | EventKind::Modify(ModifyKind::Name(RenameMode::From))
                 ) {
                     continue;
                 }
                 for p in event.paths {
                     if p != link.local && link.destination(&p).is_some() {
-                        let v = changed.entry(p).or_insert_with(|| (Instant::now(), false));
-                        v.0 = Instant::now();
-                        v.1 |= can_be_dir;
+                        let v = changed.entry(p).or_insert_with(Pending::default);
+                        v.touched = Some(when);
+                        v.directory |= can_be_dir;
+                        v.created |= matches!(event.kind, EventKind::Create(_));
+                        v.removed = matches!(
+                            event.kind,
+                            EventKind::Remove(RemoveKind::File | RemoveKind::Any)
+                        );
                     }
                 }
             }
-            Ok(Err(e)) => return Err(err(e)),
+            Ok((Err(e), _)) => return Err(err(e)),
             Err(mpsc::RecvTimeoutError::Disconnected) => return Err(overflow()),
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
@@ -141,15 +198,39 @@ fn listen(
         }
         last_check = Instant::now();
         let mut ready = Vec::new();
-        changed.retain(|p, (when, dir)| {
-            if when.elapsed() < QUIET {
+        changed.retain(|p, change| {
+            let Some(when) = change.touched else {
+                return false;
+            };
+            let delay = if change.removed { DELETE_QUIET } else { QUIET };
+            if when.elapsed() < delay {
                 return true;
             }
-            if let Ok(m) = fs::symlink_metadata(p)
-                && !server::batch::linked(&m)
-                && (m.is_file() || *dir && m.is_dir())
-            {
-                ready.push(p.clone());
+            match fs::symlink_metadata(p) {
+                Ok(m)
+                    if !server::batch::linked(&m)
+                        && (m.is_file() || change.directory && m.is_dir()) =>
+                {
+                    ready.push(Change {
+                        path: p.clone(),
+                        removed: None,
+                    });
+                }
+                // An explicit removal is required. Missing paths on startup, failed
+                // reads, rename sources and short-lived scratch files never count.
+                Err(e)
+                    if change.removed
+                        && !change.created
+                        && e.kind() == std::io::ErrorKind::NotFound
+                        && p.parent()
+                            .is_some_and(|parent| validate(link, parent).is_ok()) =>
+                {
+                    ready.push(Change {
+                        path: p.clone(),
+                        removed: Some(when),
+                    });
+                }
+                _ => {}
             }
             false
         });

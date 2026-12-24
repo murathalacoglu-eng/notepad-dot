@@ -113,9 +113,10 @@ pub(super) fn upload_options(ui: &mut Ui, offer: &Offer, account: Option<&Accoun
     } else {
         ui.horizontal(paint);
     }
+    offer.delete_option(ui);
     let note = tr!(
-        "When linked, saving locally overwrites remote files while Notepad. is open. Deletions stay local.",
-        "Eşleştirirseniz Notepad. açıkken her kayıt sunucudaki dosyanın üzerine yazar. Yerel silme işlemleri sunucuya yansımaz."
+        "While Notepad. is open, linked saves overwrite server files. Remote deletions are permanent.",
+        "Notepad. açıkken eşleşen dosyalar kaydedildiğinde sunucudaki kopyanın üzerine yazılır. Sunucudan silme kalıcıdır."
     );
     let color = if offer.enabled() {
         blue

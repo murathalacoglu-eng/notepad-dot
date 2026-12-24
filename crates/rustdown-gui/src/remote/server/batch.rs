@@ -572,7 +572,82 @@ impl Server {
         Ok(())
     }
 
-    pub(in crate::remote) fn upload_linked(
+    // Follow only exact, listed names. A local directory removal never
+    // authorizes a recursive remote delete or a wildcard operation.
+    fn linked_file_exists(&mut self, remote: &str, progress: &Progress) -> Result<bool> {
+        let mut parent = "/".to_owned();
+        let mut parts = remote.trim_start_matches('/').split('/').peekable();
+        while let Some(name) = parts.next() {
+            progress.check()?;
+            let directory = parts.peek().is_some();
+            let next = join(&parent, name);
+            let found = match self {
+                Self::Ssh(s) => match s.lstat(Path::new(&next)) {
+                    Ok(stat) => {
+                        if directory {
+                            stat.is_dir()
+                        } else {
+                            stat.is_file()
+                        }
+                    }
+                    Err(e) if e.code() == ssh2::ErrorCode::SFTP(2) => false,
+                    Err(e) => return Err(err(e)),
+                },
+                Self::Ftp(_) => self
+                    .entries(&parent, true)?
+                    .iter()
+                    .any(|e| e.name == name && e.dir == directory),
+            };
+            if !found {
+                return Ok(false);
+            }
+            parent = next;
+        }
+        Ok(true)
+    }
+
+    fn delete_linked(&mut self, batch: &links::Delivery, progress: &Progress) -> Result<()> {
+        let link = &batch.link;
+        if !batch.deleting() || link.paused {
+            return Err(invalid());
+        }
+        progress.total.store(batch.paths.len(), Ordering::Relaxed);
+        for path in &batch.paths {
+            progress.check()?;
+            let target = link.destination(path).ok_or_else(invalid)?;
+            if target == link.target || !links::valid_target(&target) {
+                return Err(invalid());
+            }
+            let missing = || -> Result<bool> {
+                let parent = path.parent().ok_or_else(invalid)?;
+                links::watch::validate(link, parent)?;
+                if !existing_local(parent, true)? {
+                    return Ok(false);
+                }
+                match fs::symlink_metadata(path) {
+                    Ok(_) => Ok(false),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(true),
+                    Err(e) => Err(err(e)),
+                }
+            };
+            // Recheck after the network round trip and any pause. A file may
+            // have been restored while the job was waiting in the queue.
+            let exists = missing()? && self.linked_file_exists(&target, progress)?;
+            progress.check()?;
+            let delete = exists && missing()?;
+            if delete {
+                self.remove(&target, false)
+                    .map_err(|e| format!("{target} · {e}"))?;
+            } else {
+                progress.skip();
+            }
+            progress.transferred(&path.display().to_string(), &target, !delete);
+            progress.completed.fetch_add(1, Ordering::Relaxed);
+        }
+        Ok(())
+    }
+
+    pub(in crate::remote) fn sync_linked(
         &mut self,
         account: &Account,
         batch: &links::Delivery,
@@ -581,6 +656,9 @@ impl Server {
         let link = &batch.link;
         if !link.allowed(account) {
             return Err(invalid());
+        }
+        if batch.mode == links::Mode::Delete {
+            return self.delete_linked(batch, progress);
         }
         let mut items = Vec::new();
         let mut parents = std::collections::BTreeSet::new();

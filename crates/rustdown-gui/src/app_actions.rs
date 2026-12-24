@@ -91,13 +91,24 @@ impl RustdownApp {
         self.tabs.iter().position(|tab| tab.id == id)
     }
 
-    /// Make the tab at `index` active.
+    fn can_replace_preview(&self) -> bool {
+        self.tab().is_preview_tab() && !self.remote.writing(self.tab().id)
+    }
+
+    /// The old preview can disappear, so use self.active after switching.
     pub(crate) fn activate_tab(&mut self, index: usize) {
         if index >= self.tabs.len() || index == self.active {
             return;
         }
-        self.store_active_mode();
-        self.active = index;
+        if self.can_replace_preview() {
+            // Automatic dismissals don't displace explicitly closed tabs in Ctrl+Shift+T.
+            self.tabs.remove(self.active);
+            self.active = index - usize::from(self.active < index);
+        } else {
+            self.store_active_mode();
+            self.tab_mut().temporary = false;
+            self.active = index;
+        }
         self.on_active_tab_changed();
     }
 
@@ -166,7 +177,7 @@ impl RustdownApp {
     /// replaced instead of kept next to it (as Notepad does).
     pub(crate) fn add_tab(&mut self, tab: Tab) {
         self.store_active_mode();
-        if self.tab().is_untouched() {
+        if self.tab().is_untouched() || self.can_replace_preview() {
             self.tabs[self.active] = tab;
             self.on_active_tab_changed();
         } else {
@@ -180,6 +191,10 @@ impl RustdownApp {
     /// Every "open a file" entry point (dialog, drag & drop, CLI, explorer)
     /// goes through here.
     pub(crate) fn open_path(&mut self, path: PathBuf) {
+        self.open_path_as(path, false);
+    }
+
+    pub(crate) fn open_path_as(&mut self, path: PathBuf, preview: bool) {
         if crate::explorer::viewer_file(&path) && path.is_file() {
             #[cfg(all(windows, not(test)))]
             if let Err(error) = crate::win_ffi::shell_open(&crate::explorer_fs::display_path(&path))
@@ -189,20 +204,35 @@ impl RustdownApp {
             return;
         }
         let canonical = canonical_path(&path);
+        // Leave an existing Recent Files row under the pointer for the second click.
+        let update_recent = !preview
+            || !self
+                .recent_files
+                .iter()
+                .any(|p| same_file_name(p, &canonical));
         if let Some(index) = self.tabs.iter().position(|tab| tab.has_path(&canonical)) {
+            // A click never demotes an already permanent tab.
+            if !preview {
+                self.tabs[index].temporary = false;
+            }
             self.activate_tab(index);
-            self.note_recent_file(&canonical);
+            if update_recent {
+                self.note_recent_file(&canonical);
+            }
             return;
         }
         let mode = self.file_mode(&path);
         match Tab::from_path(path) {
             Ok(mut tab) => {
+                tab.temporary = preview;
                 tab.mode = if matches!(tab.syntax(&self.code.settings), "Markdown" | "Text") {
                     mode
                 } else {
                     Mode::Raw
                 };
-                self.note_recent_file(&canonical);
+                if update_recent {
+                    self.note_recent_file(&canonical);
+                }
                 self.add_tab(tab);
             }
             Err(err) => {
@@ -330,6 +360,7 @@ impl RustdownApp {
         self.closed_tabs.remember(&self.tabs[index], index);
         if self.tabs.len() == 1 {
             // An explicitly closed document must not return in the saved session.
+            self.tab_mut().temporary = false;
             self.new_tab();
             self.tabs.remove(0);
             self.active = 0;
@@ -477,9 +508,10 @@ impl RustdownApp {
         }
 
         let id = queue.remove(0);
-        if let Some(index) = self.tab_index(id) {
+        if let Some(mut index) = self.tab_index(id) {
             if choice == CloseChoice::Save {
                 self.activate_tab(index);
+                index = self.active;
                 if self.tabs[index].remote.is_some() {
                     self.remote_save(index);
                     return;

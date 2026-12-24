@@ -68,7 +68,7 @@ fn write_session(dir: &Path, tabs: &[Tab], active: usize) -> std::io::Result<()>
     let mut session = SessionFile::default();
     let mut kept = HashSet::new();
     for (index, tab) in tabs.iter().enumerate() {
-        if tab.remote.is_some() {
+        if tab.remote.is_some() || tab.is_preview_tab() {
             continue;
         }
         let doc = &tab.doc;
@@ -329,6 +329,25 @@ mod tests {
         let mut tab = Tab::default();
         tab.init_document(None, text.to_owned(), None);
         tab
+    }
+
+    #[test]
+    fn file_preview_is_not_restored_until_edited() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("page.md");
+        fs::write(&path, "original")?;
+        let mut app = RustdownApp::default();
+        app.open_path_as(path, true);
+        let session = dir.path().join("session");
+        write_session(&session, &app.tabs, app.active)?;
+        assert!(read_session(&session, Mode::Edit).0.is_empty());
+        app.tab_mut().doc.text = Arc::new("updated".to_owned());
+        app.tab_mut().note_text_changed(false);
+        write_session(&session, &app.tabs, app.active)?;
+        let (tabs, _) = read_session(&session, Mode::Edit);
+        assert_eq!(tabs.len(), 1);
+        assert_eq!(tabs[0].doc.text.as_str(), "updated");
+        Ok(())
     }
 
     #[test]

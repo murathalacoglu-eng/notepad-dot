@@ -34,7 +34,7 @@ gh attestation verify .\NotepadDot-1.9.1-portable.zip --repo murathalacoglu-eng/
 - **Follow the same path on the server.** Click a linked folder or subfolder in **Folders** to open its remote counterpart. Right-click a file to send it manually.
 - **Find in the upper right.** Press **Ctrl+F** and type to replace the selected query, including in large files.
 
-**Türkçe** · Yerel bir klasörü sunucuya sürükleyin. **Bir kez yükle** veya **Yerel klasörle eşleştir** seçeneğini kullanın. Eşleştirmeyi açarsanız Notepad. çalışırken kayıtlarınız sunucudaki kopyaların üzerine yazılır. Yerel silme işlemleri sunucuya yansımaz. **Ctrl+F** sağ üstte arama metnini seçer. [Kullanım kılavuzu](docs/editor-kilavuzu.md)
+**Türkçe** · Yerel bir klasörü sunucuya sürükleyin. **Bir kez yükle** veya **Yerel klasörle eşleştir** seçeneğini kullanın. Eşleştirmeyi açarsanız Notepad. çalışırken kayıtlarınız sunucudaki kopyaların üzerine yazılır. Varsayılan olarak yerel silme işlemleri sunucuya yansımaz. **Ctrl+F** sağ üstte arama metnini seçer. [Kullanım kılavuzu](docs/editor-kilavuzu.md)
 
 The bundled formatter now uses rquickjs 0.15.0 to address [RUSTSEC-2026-0709](https://rustsec.org/advisories/RUSTSEC-2026-0709.html).
 
@@ -140,7 +140,9 @@ Drag one folder from **Folders** to a directory in **FTP/SFTP**. Dropping `shop`
 - Click a linked folder or subfolder to open it on the server. Right-click a local file or folder and choose **Send to FTP** to send changes manually, including edits made while Notepad. was closed.
 - Open **FTP/SFTP → Linked folders** to pause, resume or remove a link. Check **Transfers** for the source, destination and result.
 
-This is a one-way upload. Remote changes are not downloaded automatically. Local deletions and renames leave the old remote copy in place. Automatic uploads skip items such as `.env`, `.git`, private keys and temporary files. Check the folder for other sensitive files before linking.
+This is a one-way upload. Remote changes are not downloaded automatically. By default, deleting a local file leaves the server copy in place. To change that for one link, select **Also delete files on the server when I delete them locally** during setup or in **FTP/SFTP → Linked folders**. This permanently removes the corresponding server file after a short delay. Only new file deletions detected while the link is active apply. The editor never removes a remote folder tree through this setting. Automatic uploads skip items such as `.env`, `.git`, private keys and temporary files. Check the folder for other sensitive files before linking.
+
+Use **.. Parent folder** above the file list to go up one level. Expand the arrow beside it to jump to a higher directory. The row is hidden at the root.
 
 ### Connection types
 
@@ -200,7 +202,9 @@ parallel = 3
 - Eşleşmiş bir klasöre veya alt klasöre tıklayarak sunucudaki karşılığını açın. Notepad. kapalıyken değişen dosyaları göndermek için sağ tıklayıp **FTP’ye gönder** seçeneğini kullanın.
 - **FTP/SFTP → Eşleşmiş klasörler** menüsünden eşleştirmeyi duraklatın, sürdürün veya kaldırın. **Aktarımlar** panelinde kaynağı, hedefi ve sonucu inceleyin.
 
-Aktarım yerelden sunucuya doğru çalışır. Sunucudaki değişiklikler otomatik indirilmez. Yerelde silinen veya yeniden adlandırılan dosyanın eski kopyası sunucuda kalır. Otomatik yükleme `.env`, `.git`, özel anahtar ve geçici dosyalar gibi öğeleri atlar. Eşleştirmeden önce klasörde başka hassas dosyalar olup olmadığını kontrol edin.
+Aktarım yerelden sunucuya doğru çalışır. Sunucudaki değişiklikler otomatik indirilmez. Varsayılan olarak yerelde silinen dosyanın kopyası sunucuda kalır. Eşleştirirken veya **FTP/SFTP → Eşleşmiş klasörler** menüsünden **Yerelde sildiğim dosyaları sunucudan da sil** kutusunu işaretleyebilirsiniz. Bu seçenek yalnızca eşleştirme etkinken algılanan yeni dosya silme işlemlerini kısa bir beklemeden sonra sunucuya uygular. Sunucudan silme kalıcıdır. Klasör ağaçları topluca silinmez. Otomatik yükleme `.env`, `.git`, özel anahtar ve geçici dosyalar gibi öğeleri atlar. Eşleştirmeden önce klasörde başka hassas dosyalar olup olmadığını kontrol edin.
+
+Dosya listesindeki **.. Üst klasör** satırına tıklayarak bir seviye yukarı çıkın. Daha üst dizinlere geçmek için yanındaki oku açın. Kök dizinde bu satır görünmez.
 
 ### Dosya yönetimi
 

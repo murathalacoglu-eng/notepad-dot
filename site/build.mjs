@@ -129,7 +129,7 @@ write('llms.txt',`# Notepad. (Notepad Dot)
 - [Source and license](${repo})
 
 ## Coverage
-Drag one local folder to an FTP, FTPS or SFTP directory. Upload once is the default. Link local folder enables one-way upload on save while the app is open. Local saves overwrite remote files, and local deletions leave remote copies intact. Click a linked folder to browse its remote path. Ctrl+F opens Find at the upper right with the query selected.
+Drag one local folder to an FTP, FTPS or SFTP directory. Upload once is the default. Link local folder enables one-way upload on save while the app is open. Local saves overwrite remote files, and local deletions leave remote copies intact by default. Each linked folder has a separate option to permanently delete matching remote files. Click a linked folder to browse its remote path. Ctrl+F opens Find at the upper right with the query selected.
 Type file_ in PHP and press Tab to insert a function and step through its required arguments. The offline PHP 8.4 catalog includes 1,751 functions. Alt+F6 formats the selection or document in supported languages. Project symbol search runs on demand. Split views show two files side by side.
 Ctrl+Shift+F searches local file names in subfolders. Dock local folders and FTP/SFTP on opposite sides to drag files between them. Ctrl+S saves edited FTP, FTPS and SFTP files to their original destinations after a change check. Double-click a saved tab to reveal it in the sidebar. F1 opens the searchable shortcut browser. CMD supports multiline paste with review. Audio and video use the default Windows player.
 ${languages.length} interface languages: ${languages.map(a=>a[0]).join(', ')}.

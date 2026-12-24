@@ -55,6 +55,8 @@ pub(crate) enum ExplorerCommand {
     ToggleExpanded(PathBuf),
     /// Open a file in a tab (or focus its tab).
     OpenFile(PathBuf),
+    /// Reuse a transient tab for single clicks in a file list.
+    PreviewFile(PathBuf),
     Download(std::sync::Arc<crate::remote::RemoteItem>, PathBuf),
     Take(std::sync::Arc<crate::remote::RemoteItem>, PathBuf),
     FileAction(PathBuf, FileAction),
@@ -518,6 +520,7 @@ impl RustdownApp {
                 }
             }
             ExplorerCommand::OpenFile(path) => self.open_from_explorer(path),
+            ExplorerCommand::PreviewFile(path) => self.open_sidebar_file(path, true),
             ExplorerCommand::Download(item, dir) => self.remote.download_into(&item, &dir),
             ExplorerCommand::Take(item, dir) => self.remote.download_to(&item, &dir, true),
             ExplorerCommand::FileAction(path, action) => {
@@ -591,6 +594,8 @@ impl RustdownApp {
             return;
         };
         self.activate_tab(index);
+        let index = self.active;
+        self.tabs[index].temporary = false;
         if let Some(origin) = &self.tabs[index].remote {
             // The local copy lives in a private download cache.
             if !self.remote.reveal_file(&origin.account, &origin.path) {
@@ -736,6 +741,10 @@ impl RustdownApp {
     /// was deleted since the folder was read refreshes the folder instead
     /// of opening an empty document.
     pub(crate) fn open_from_explorer(&mut self, path: PathBuf) {
+        self.open_sidebar_file(path, false);
+    }
+
+    fn open_sidebar_file(&mut self, path: PathBuf, preview: bool) {
         if !path.is_file() {
             self.tab_mut().error = Some(tr_format!(
                 [],
@@ -758,7 +767,7 @@ impl RustdownApp {
         }
         // Clicking the already active file also replaces a folder selection.
         self.explorer.synced = None;
-        self.open_path(path);
+        self.open_path_as(path, preview);
     }
 
     /// Highlight the active tab's file in the tree (expanding its folders
@@ -1237,7 +1246,10 @@ impl RustdownApp {
             ctx.request_repaint_after(delay);
         }
         for cmd in commands {
-            let row_open = matches!(cmd, ExplorerCommand::OpenFile(_));
+            let row_open = matches!(
+                cmd,
+                ExplorerCommand::OpenFile(_) | ExplorerCommand::PreviewFile(_)
+            );
             self.execute_explorer(cmd, ctx);
             if row_open && explorer_ui::row_focused(ctx) {
                 self.focus_editor = false;
@@ -1927,6 +1939,114 @@ mod tests {
         assert!(!roundtrip.show_all_files);
         Ok(())
     }
+    #[test]
+    fn file_preview_clicks_reuse_then_keep_the_same_tab() -> Result<(), &'static str> {
+        let dir = sample_dir("preview-clicks");
+        let mut app = RustdownApp::default();
+        let mut h = crate::test_harness::Harness::with_sidebars();
+        app.explorer.pinned = true;
+        app.open_folder(&dir);
+        wait_for_tree(&mut app);
+        h.settle(&mut app);
+        let row = |path: &Path| egui::Id::new(("explorer_row", true, path));
+        let a = h
+            .ctx
+            .read_response(row(&dir.join("a.md")))
+            .ok_or("markdown row")?
+            .rect
+            .center();
+        let b = h
+            .ctx
+            .read_response(row(&dir.join("notes.txt")))
+            .ok_or("text row")?
+            .rect
+            .center();
+        h.click(&mut app, a);
+        assert!(app.tab().is_preview_tab());
+        h.click(&mut app, b);
+        assert_eq!(app.tabs.len(), 1);
+        assert!(app.tab().is_preview_tab());
+        assert!(
+            app.tab()
+                .doc
+                .path
+                .as_ref()
+                .is_some_and(|p| p.ends_with("notes.txt"))
+        );
+        let kept = app.tab().id;
+        h.wait(0.5);
+        h.click(&mut app, b);
+        h.click(&mut app, b);
+        assert_eq!(app.tab().id, kept);
+        assert!(!app.tab().is_preview_tab());
+        h.wait(0.5);
+        h.click(&mut app, a);
+        assert_eq!(app.tabs.len(), 2);
+        assert!(app.tab().is_preview_tab());
+        app.cycle_tab(false);
+        assert_eq!(app.tabs.len(), 1);
+        assert_eq!(app.tab().id, kept);
+        app.reopen_closed_tab();
+        assert_eq!(app.tabs.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn file_preview_protects_edits_and_explicit_opens() {
+        let dir = sample_dir("preview-edits");
+        let mut app = RustdownApp::default();
+        let preview = |app: &mut RustdownApp, file: &str| {
+            run(app, ExplorerCommand::PreviewFile(dir.join(file)));
+        };
+        preview(&mut app, "a.md");
+        let first = app.tab().id;
+        preview(&mut app, "missing.txt");
+        assert_eq!(app.tab().id, first);
+        app.tab_mut().doc.text = Arc::new("changed".into());
+        app.tab_mut().note_text_changed(false);
+        app.tab_mut().doc.text = app.tab().doc.base_text.clone();
+        app.tab_mut().note_text_changed(false);
+        assert!(!app.tab().doc.dirty && !app.tab().is_preview_tab());
+        preview(&mut app, "notes.txt");
+        assert_eq!(app.tabs.len(), 2);
+        run(&mut app, ExplorerCommand::OpenFile(dir.join("notes.txt")));
+        preview(&mut app, "notes.txt");
+        assert!(!app.tab().is_preview_tab());
+        preview(&mut app, "docs/b.md");
+        assert_eq!(app.tabs.len(), 3);
+        let temp = app.tab().id;
+        app.move_tab(temp, 0);
+        app.activate_tab(1);
+        assert_eq!(app.tab().id, first);
+        assert_eq!(app.tabs.len(), 2);
+        preview(&mut app, "docs/b.md");
+        app.new_tab();
+        assert_eq!(app.tabs.len(), 3);
+        assert!(app.tab().is_untouched());
+    }
+
+    #[test]
+    fn file_preview_close_and_reopen_keep_explicit_tabs() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("sample.txt");
+        fs::write(&path, "sample")?;
+        let mut app = RustdownApp {
+            close_window_with_last_tab: false,
+            ..RustdownApp::default()
+        };
+        run(&mut app, ExplorerCommand::PreviewFile(path));
+        app.request_close_tab(app.tab().id);
+        assert!(app.tab().is_untouched());
+        let second = dir.path().join("other.txt");
+        fs::write(&second, "other")?;
+        run(&mut app, ExplorerCommand::PreviewFile(second));
+        app.reopen_closed_tab();
+        assert_eq!(app.tabs.len(), 1);
+        assert!(!app.tab().is_preview_tab());
+        assert_eq!(app.tab().doc.text.as_str(), "sample");
+        Ok(())
+    }
+
     #[test]
     fn clicking_files_opens_tabs_with_text_checks() -> std::io::Result<()> {
         let dir = sample_dir("app-files");
