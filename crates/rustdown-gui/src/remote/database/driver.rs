@@ -506,7 +506,7 @@ impl Db {
             .ok_or_else(invalid)
     }
     fn run(&mut self, p: &Profile, job: Job, ctl: &Arc<Stop>) -> Result<Reply> {
-        if let Backend::Lite(c) = &self.backend {
+        if let Backend::Lite(c) = &mut self.backend {
             let stop = ctl.clone();
             let end = Instant::now() + self.timeout;
             c.progress_handler(
@@ -653,11 +653,7 @@ impl Db {
                 use rusqlite::types::ValueRef as V;
                 let mut stmt = c.prepare(sql).map_err(err)?;
                 let mut g = Grid {
-                    names: stmt
-                        .column_names()
-                        .into_iter()
-                        .map(str::to_string)
-                        .collect(),
+                    names: stmt.column_names().map(str::to_string).collect(),
                     ..Grid::default()
                 };
                 let reading = stmt.readonly();
