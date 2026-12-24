@@ -63,6 +63,10 @@ Yedek FTP, FTPS, SFTP, SSH, RDP, VNC ve tarayıcı kayıtlarını, bağlantı ay
 
 ## Tarayıcı
 
+**TARAYICI** panelinde kayıtlı bir hesabı seçin. Alt bölümdeki kullanıcı adı ve maskeli parolanın yanındaki kopyalama simgelerini ayrı ayrı kullanın. İlgili kutuya **Ctrl+V** ile yapıştırın. Boş alanlarda kopyalama düğmesi devre dışıdır. Bu düğmeler Notepad. bağlantı kaydına aittir. Tarayıcının kendi parola yöneticisindeki bilgileri okumaz. Pano geçmişi ve bulut eşitlemesi için Windows dışlama işareti kullanılır. Kopyalanan değer siz değiştirene kadar etkin panoda kalabilir.
+
+RDP, VNC ve tarayıcı sekmelerinde üst çubuktaki kalem simgesi bağlantıyı ve notları tek tıklamayla düzenlemeye açar. Mevcut notu okumak için fareyi kalemin üzerinde bekletin.
+
 Kaydın açılış seçeneğini Notepad., sistem tarayıcısı veya listede yer alan kurulu bir tarayıcı olarak ayarlayın. Gömülü sayfa için Windows WebView2 Runtime gerekir. **Ctrl+L** adresi seçer. **Ctrl+T** hızlı adres kutusuna geçer. **Ctrl+D** sayfayı favorilere eklemek için kayıt ekranını açar.
 
 Bağlantılar varsayılan olarak ayrı tarayıcı profillerinde açılır. Aynı grupta oturum bilgilerini ortak kullanmak için ilgili kayıtlarda **Bu grupta çerezleri paylaş** seçeneğini etkinleştirin.

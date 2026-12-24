@@ -168,6 +168,7 @@ pub(crate) enum Symbol {
     Collapse,
     Info,
     Move,
+    Fullscreen,
     Close,
 
     Undo,
@@ -188,7 +189,7 @@ impl Symbol {
         )
         .clicked()
     }
-    fn draw(self, painter: &Painter, center: Pos2, color: Color32) {
+    pub(crate) fn draw(self, painter: &Painter, center: Pos2, color: Color32) {
         // Segoe Fluent Icons and MDL2, with a text fallback for older systems.
         let (code, fallback) = match self {
             Self::Open => ('\u{e8e5}', "↗"),
@@ -214,6 +215,7 @@ impl Symbol {
             Self::Collapse => ('\u{e70e}', "⌃"),
             Self::Info => ('\u{e946}', "i"),
             Self::Move => ('\u{e8ab}', "↔"),
+            Self::Fullscreen => ('\u{e740}', "⛶"),
             Self::Close => ('\u{e711}', "×"),
             Self::Undo => ('\u{e7a7}', "↶"),
             Self::Redo => ('\u{e7a6}', "↷"),

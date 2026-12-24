@@ -2,9 +2,48 @@ use super::{
     Dialog, Kind, OpenWith, Profile, Rdp, RustdownApp, SidebarPage, Web, WebAction, Workspace,
     egui, err, viewer, web_url,
 };
-use crate::tab::Tab;
+use crate::{menu::Symbol, tab::Tab};
 use egui::{Context, Key, Ui};
 use std::time::Duration;
+fn action(ui: &mut Ui, symbol: Symbol, hint: &str, enabled: bool) -> egui::Response {
+    let response = ui.add_enabled(
+        enabled,
+        egui::Button::new("")
+            .min_size(egui::vec2(28., 26.))
+            .frame(false),
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, hint));
+    let color = if !enabled {
+        ui.visuals().weak_text_color()
+    } else if response.hovered() && symbol == Symbol::Close {
+        ui.visuals().error_fg_color
+    } else if response.hovered() || response.has_focus() {
+        ui.visuals().hyperlink_color
+    } else {
+        ui.visuals().text_color()
+    };
+    if enabled && (response.hovered() || response.has_focus()) {
+        ui.painter()
+            .rect_filled(response.rect, 5., color.gamma_multiply(0.12));
+    }
+    symbol.draw(ui.painter(), response.rect.center(), color);
+    response.on_hover_text(hint)
+}
+
+fn endpoint(ui: &mut Ui, address: &str, reserved: f32) {
+    // Only take the text's natural width, including on an ultrawide monitor.
+    let max = (ui.available_width() - reserved).clamp(24., 270.);
+    let title = egui::WidgetText::from(egui::RichText::new(address).strong()).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Truncate),
+        max,
+        egui::TextStyle::Button,
+    );
+    ui.label(title).on_hover_text(address);
+    ui.add_space(3.);
+    ui.separator();
+}
+
 enum Engine {
     Boot,
     Rdp(Rdp),
@@ -280,8 +319,9 @@ impl Workspace {
         let mut capture = false;
         let mut connect = false;
         let mut save = false;
-        let wide = ui.available_width() >= 670.;
-        let compact = ui.available_width() < 380.;
+        let wide = ui.available_width() >= 720.;
+        let compact = ui.available_width() < 390.;
+        let tiny = ui.available_width() < 275.;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 3.;
             ui.spacing_mut().button_padding = egui::vec2(5., 3.);
@@ -294,7 +334,10 @@ impl Workspace {
                 egui::Color32::from_rgb(217, 151, 22)
             };
             if s.ready || s.failed() {
-                ui.colored_label(color, "●").on_hover_text(&s.profile.name);
+                let (dot, response) =
+                    ui.allocate_exact_size(egui::vec2(14., 22.), egui::Sense::hover());
+                ui.painter().circle_filled(dot.center(), 4., color);
+                response.on_hover_text(&s.profile.name);
             } else {
                 ui.add(egui::Spinner::new().size(15.))
                     .on_hover_text(&s.profile.name);
@@ -344,7 +387,15 @@ impl Workspace {
                 }
                 let mut output = egui::TextEdit::singleline(&mut s.address)
                     .desired_width(
-                        (ui.available_width() - if compact { 80. } else { 177. }).max(42.),
+                        (ui.available_width()
+                            - if tiny {
+                                104.
+                            } else if compact {
+                                135.
+                            } else {
+                                168.
+                            })
+                        .max(30.),
                     )
                     .id_salt(("address", id))
                     .show(ui);
@@ -362,11 +413,8 @@ impl Workspace {
                     self.focus_address = false;
                 }
                 connect = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                save = !compact
-                    && ui
-                        .button("☆")
-                        .on_hover_text(tr!("Save", "Kaydet"))
-                        .clicked();
+                save =
+                    !compact && action(ui, Symbol::Favorite, tr!("Save", "Kaydet"), true).clicked();
                 ui.menu_button("⋯", |ui| {
                     if compact && ui.button(tr!("Refresh", "Yenile")).clicked() {
                         w.action(WebAction::Reload);
@@ -398,20 +446,15 @@ impl Workspace {
             } else {
                 let viewer = matches!(s.engine, Engine::Vnc(_));
                 let reserved = if viewer && wide {
-                    548.
+                    570.
                 } else if compact {
-                    145.
+                    175.
                 } else {
-                    263.
+                    260.
                 };
-                let text = s.profile.address();
-                ui.add_sized(
-                    [(ui.available_width() - reserved).clamp(38., 245.), 26.],
-                    egui::Label::new(egui::RichText::new(&text).strong())
-                        .truncate()
-                        .halign(egui::Align::Min),
-                )
-                .on_hover_text(text);
+                if !tiny {
+                    endpoint(ui, &s.profile.address(), reserved);
+                }
                 if matches!(s.engine, Engine::Rdp(_)) {
                     s.rdp_zoom.controls(ui, s.rdp_size);
                 }
@@ -425,7 +468,6 @@ impl Workspace {
                     }
                     if wide {
                         ui.menu_button("FTP/SFTP", |ui| {
-                            use crate::menu::Symbol;
                             if Symbol::Folder.row(ui, tr!("Show in sidebar", "Yan panelde göster"))
                             {
                                 self.show_transfer = true;
@@ -443,48 +485,43 @@ impl Workspace {
                         });
                     }
                 }
-                if !compact
-                    && ui
-                        .add_enabled(s.ready, egui::Button::new(if viewer { "↻" } else { "⟳" }))
-                        .on_hover_text(tr!("Reconnect", "Yeniden bağlan"))
-                        .clicked()
-                {
-                    restart = true;
+                if !compact {
+                    ui.separator();
+                    restart = action(
+                        ui,
+                        Symbol::Refresh,
+                        tr!("Reconnect", "Yeniden bağlan"),
+                        s.ready,
+                    )
+                    .clicked();
+                    save = action(ui, Symbol::Favorite, tr!("Save", "Kaydet"), true).clicked();
                 }
-                save = !compact
-                    && ui
-                        .button("☆")
-                        .on_hover_text(tr!("Save", "Kaydet"))
-                        .clicked();
             }
-            if !compact
-                && ui
-                    .button("✎")
-                    .on_hover_text(tr!("Notes", "Notlar"))
-                    .clicked()
-            {
-                self.open_notes = !self.open_notes;
+            let pencil = action(
+                ui,
+                Symbol::Edit,
+                tr!("Edit connection", "Bağlantıyı düzenle"),
+                true,
+            );
+            edit = pencil.clicked();
+            if !s.profile.notes.is_empty() {
+                pencil.on_hover_text(&s.profile.notes);
             }
-            if !compact
-                && ui
-                    .add_enabled(s.ready, egui::Button::new("⛶"))
-                    .on_hover_text("F11")
-                    .clicked()
-            {
-                capture = true;
-            }
-            close = ui
-                .button("×")
-                .on_hover_text(tr!("Disconnect", "Bağlantıyı kes"))
+            if !tiny || s.profile.kind != Kind::Browser {
+                capture = action(
+                    ui,
+                    Symbol::Fullscreen,
+                    tr!("Full screen · F11", "Tam ekran · F11"),
+                    s.ready,
+                )
                 .clicked();
+            }
+            ui.separator();
+            close = action(ui, Symbol::Close, tr!("Disconnect", "Bağlantıyı kes"), true).clicked();
         });
         if capture && s.ready {
             self.expand = Some(id);
             ui.ctx().request_repaint();
-        }
-        if self.open_notes {
-            ui.add(egui::Label::new(s.profile.notes.as_str()).wrap());
-            edit = ui.button(tr!("Edit", "Düzenle")).clicked();
         }
         if connect && let Engine::Web(w) = &s.engine {
             match web_url(&s.address).and_then(|url| w.navigate(&url).map_err(err)) {
@@ -493,7 +530,14 @@ impl Workspace {
             }
         }
         if save || edit {
-            let mut copy = s.profile.clone();
+            // A running session may predate an edit to this account.
+            let mut copy = self
+                .book
+                .items
+                .iter()
+                .find(|p| p.id == s.profile.id && p.kind == s.profile.kind)
+                .unwrap_or(&s.profile)
+                .clone();
             if save {
                 copy.favorite = true;
                 if copy.kind == Kind::Browser && s.address != copy.host {
@@ -1078,6 +1122,45 @@ impl RustdownApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pencil_opens_current_profile_in_one_click_without_an_extra_row() -> Result<(), String> {
+        use crate::test_harness::{Harness, find_text};
+        let ctx = Harness::new().ctx;
+        let mut work = Workspace::default();
+        let mut p = Profile::quick(Kind::Rdp, "demo.example")?;
+        let mut session = Session::new(p.clone(), Some(&p));
+        session.engine = Engine::Failed("offline".into());
+        work.sessions.insert(1, session);
+        p.notes = "latest notes".into();
+        work.book.upsert(p);
+        let mut pos = egui::Pos2::ZERO;
+        for step in 0..3 {
+            let mut input = crate::diagnostics::diagnostics_raw_input();
+            if step > 0 {
+                input.events.push(egui::Event::PointerMoved(pos));
+                input.events.push(egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: step == 1,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            let output = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    work.display(ui, 1, 0);
+                });
+            });
+            if step == 0 {
+                pos = find_text(&output, "\u{e70f}")
+                    .or_else(|| find_text(&output, "✎"))
+                    .ok_or("missing edit icon")?
+                    .center();
+                assert!(pos.y < 50.);
+            }
+        }
+        assert!(matches!(work.dialog, Some(Dialog::Edit(ref p)) if p.notes == "latest notes"));
+        Ok(())
+    }
     #[test]
     fn f11_is_reversible_for_one_session_and_leaves_the_layout_untouched() -> Result<(), String> {
         for kind in [Kind::Vnc, Kind::Rdp] {

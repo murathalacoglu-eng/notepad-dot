@@ -230,11 +230,16 @@ impl Workspace {
         );
         ui.separator();
         let query = self.panels[i].search.trim().to_lowercase();
-        let selected = self.book.find(&self.panels[i].selected).cloned();
+        let selected = self.book.find(&self.panels[i].selected);
         let height = (ui.available_height()
-            - selected.as_ref().map_or(0., |p| {
-                96. + if p.user.is_empty() { 0. } else { 21. }
-                    + if p.notes.is_empty() { 0. } else { 57. }
+            - selected.map_or(0., |p| {
+                96. + if p.kind == Kind::Browser {
+                    34.
+                } else if p.user.is_empty() {
+                    0.
+                } else {
+                    21.
+                } + if p.notes.is_empty() { 0. } else { 57. }
             }))
         .max(60.);
         egui::ScrollArea::vertical()
@@ -402,7 +407,7 @@ impl Workspace {
                     }
                 }
             });
-        if let Some(p) = selected {
+        if let Some(p) = self.book.find(&self.panels[i].selected) {
             ui.separator();
             ui.horizontal(|ui| {
                 ui.add(egui::Label::new(RichText::new(&p.name).strong()).truncate());
@@ -416,7 +421,11 @@ impl Workspace {
             });
             ui.add(egui::Label::new(RichText::new(p.address()).small().weak()).truncate())
                 .on_hover_text(p.address());
-            if !p.user.is_empty() {
+            if p.kind == Kind::Browser {
+                if let Err(e) = credentials::row(ui, p, crate::win_ffi::copy_browser_credential) {
+                    self.error = format!("{} · {e}", tr!("Copy failed", "Kopyalanamadı"));
+                }
+            } else if !p.user.is_empty() {
                 ui.small(&p.user);
             }
             if !p.notes.is_empty() {
@@ -427,9 +436,10 @@ impl Workspace {
                         ui.label(&p.notes);
                     });
             }
+            let mut launch = None;
             ui.horizontal(|ui| {
                 if primary(ui, tr!("Connect", "Bağlan")) {
-                    self.open(p.clone());
+                    launch = Some(p.clone());
                 }
                 if p.kind == Kind::Browser
                     && ui.button("Chrome").clicked()
@@ -438,6 +448,9 @@ impl Workspace {
                     self.error = e;
                 }
             });
+            if let Some(profile) = launch {
+                self.open(profile);
+            }
         }
     }
     fn drop_at(&mut self, k: Kind, g: &str, r: &egui::Response) {

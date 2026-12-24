@@ -1,5 +1,6 @@
 //! Remote desktops and web panels. Profiles live in the local DPAPI store.
 //! A document tab only holds a display label, never a credential or a URL.
+mod credentials;
 mod display;
 mod drop_files;
 mod manager;
@@ -454,7 +455,6 @@ pub(crate) struct Workspace {
     paste_down: bool,
     upload: Option<drop_files::Upload>,
     paste_hint: Option<std::time::Instant>,
-    open_notes: bool,
     shown: Vec<(u64, egui::Rect)>,
     split: Vec<u64>,
     vertical: bool,

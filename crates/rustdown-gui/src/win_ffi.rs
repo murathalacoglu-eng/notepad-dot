@@ -508,6 +508,20 @@ impl OpenedClipboard {
         }
         Ok(Self)
     }
+    #[allow(unsafe_code, clippy::unused_self)] // The guard must stay alive until ownership passes to Windows.
+    fn publish(&self, format: u32, bytes: &[u8]) -> io::Result<()> {
+        let handle = global_copy(bytes).ok_or_else(io::Error::last_os_error)?;
+        // SAFETY: self keeps the clipboard open. Windows takes ownership only
+        // on success. Capture the error before freeing the unclaimed handle.
+        unsafe {
+            if SetClipboardData(format, handle).is_null() {
+                let error = io::Error::last_os_error();
+                let _ = GlobalFree(handle);
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
     #[allow(unsafe_code)]
     fn open() -> Option<Self> {
         // SAFETY: a null owner window is allowed; it is closed on drop.
@@ -635,6 +649,32 @@ pub(crate) fn set_clipboard_html_and_text(html: &str, text: &str) -> io::Result<
     Ok(())
 }
 
+/// Mark credentials before publishing the text, so the clipboard monitor
+/// cannot put them in Windows history or sync them to another device.
+#[allow(unsafe_code)]
+pub(crate) fn copy_browser_credential(text: &str) -> io::Result<()> {
+    if text.is_empty() || text.contains('\0') {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let exclude = clipboard_format("ExcludeClipboardContentFromMonitorProcessing");
+    if exclude == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let bytes = zeroize::Zeroizing::new(
+        text.encode_utf16()
+            .chain(Some(0))
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>(),
+    );
+    let clipboard = OpenedClipboard::for_write()?;
+    // SAFETY: the clipboard is open and owned by the active UI window.
+    if unsafe { EmptyClipboard() } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    clipboard.publish(exclude, &1u32.to_le_bytes())?;
+    clipboard.publish(u32::from(CF_UNICODETEXT), &bytes)
+}
+
 #[allow(unsafe_code)]
 pub(crate) fn clipboard_sequence() -> u32 {
     // SAFETY: reads a system counter with no arguments or borrowed memory.
@@ -705,7 +745,7 @@ pub(crate) fn set_clipboard_paths(paths: &[std::path::PathBuf], cut: bool) -> io
     }
     let data = encode_file_list(paths);
     let effect = clipboard_format("Preferred DropEffect");
-    let _open = OpenedClipboard::for_write()?;
+    let clipboard = OpenedClipboard::for_write()?;
     // SAFETY: we hold the clipboard open until both data blocks are published.
     if effect == 0 || unsafe { EmptyClipboard() } == 0 {
         return Err(io::Error::last_os_error());
@@ -714,14 +754,7 @@ pub(crate) fn set_clipboard_paths(paths: &[std::path::PathBuf], cut: bool) -> io
         (15, data),
         (effect, if cut { 2u32 } else { 1 }.to_le_bytes().to_vec()),
     ] {
-        let handle = global_copy(&bytes).ok_or_else(io::Error::last_os_error)?;
-        // SAFETY: the handle is movable global memory. Only free on failed ownership transfer.
-        unsafe {
-            if SetClipboardData(format, handle).is_null() {
-                let _ = GlobalFree(handle);
-                return Err(io::Error::last_os_error());
-            }
-        }
+        clipboard.publish(format, &bytes)?;
     }
     Ok(())
 }
