@@ -128,7 +128,6 @@ impl RustdownApp {
                 }
 
                 crate::menu::context_menu(&drag, |ui| {
-                    crate::menu::hide_lead_column(ui);
                     crate::tab_strip::reopen_item(ui, self, &mut cmds);
                 });
                 paint_app_icon(ui, bar);

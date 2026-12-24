@@ -499,6 +499,7 @@ pub(crate) fn keys(
     Some(op.map_or(Cmd::Handled, Cmd::Manage))
 }
 pub(super) fn menu(ui: &mut Ui, p: &Path, dir: &Path, is_folder: bool, out: &mut Vec<Cmd>) {
+    use crate::menu::{Symbol, separator};
     let list = paths(ui.ctx(), p);
     if list.len() <= 1
         && let Some((target, send, remove)) =
@@ -506,28 +507,33 @@ pub(super) fn menu(ui: &mut Ui, p: &Path, dir: &Path, is_folder: bool, out: &mut
     {
         ui.add(egui::Label::new(egui::RichText::new(&target).small()).truncate())
             .on_hover_text(&target);
-        if item(ui, crate::remote::links::menu::send_label()) {
+        if Symbol::Upload.row(ui, crate::remote::links::menu::send_label()) {
             out.push(Cmd::Link(send));
         }
         if is_folder
             && let Some(remove) = remove
-            && item(ui, crate::remote::links::menu::remove_label())
+            && Symbol::Disconnect.row(ui, crate::remote::links::menu::remove_label())
         {
             out.push(Cmd::Link(remove));
         }
-        ui.separator();
+        separator(ui);
     }
     for (label, cut) in [(tr!("Cut", "Kes"), true), (tr!("Copy", "Kopyala"), false)] {
-        if item(ui, label) {
+        let (icon, key) = if cut {
+            (Symbol::Cut, "Ctrl+X")
+        } else {
+            (Symbol::Copy, "Ctrl+C")
+        };
+        if icon.key(ui, label, key, true) {
             copy(ui.ctx(), &list, cut);
         }
     }
-    if item(ui, tr!("Paste", "Yapıştır"))
+    if Symbol::Paste.key(ui, tr!("Paste", "Yapıştır"), "Ctrl+V", true)
         && let Some(op) = paste(dir)
     {
         out.push(Cmd::Manage(op));
     }
-    if item(ui, tr!("Duplicate", "Çoğalt"))
+    if Symbol::Duplicate.row(ui, tr!("Duplicate", "Çoğalt"))
         && let Some(parent) = p.parent()
     {
         out.push(Cmd::Manage(Op::Transfer(Task {
@@ -537,17 +543,24 @@ pub(super) fn menu(ui: &mut Ui, p: &Path, dir: &Path, is_folder: bool, out: &mut
         })));
     }
     if is_folder {
+        separator(ui);
         for (label, folder) in [
             (tr!("New file", "Yeni dosya"), false),
             (tr!("New folder", "Yeni klasör"), true),
         ] {
-            if item(ui, label) {
+            if (if folder {
+                Symbol::NewFolder
+            } else {
+                Symbol::Add
+            })
+            .row(ui, label)
+            {
                 out.push(Cmd::Manage(Op::Create(dir.to_owned(), folder)));
             }
         }
     }
     if list.len() > 1
-        && item(
+        && Symbol::Delete.row(
             ui,
             &format!(
                 "{} ({})",
@@ -558,8 +571,9 @@ pub(super) fn menu(ui: &mut Ui, p: &Path, dir: &Path, is_folder: bool, out: &mut
     {
         out.push(Cmd::Manage(Op::Remove(list, false)));
     }
-    ui.menu_button(tr!("More", "Diğer"), |ui| {
-        if item(ui, tr!("Copy name", "Adı kopyala")) {
+    separator(ui);
+    crate::menu::submenu(ui, tr!("More", "Diğer"), |ui| {
+        if Symbol::Copy.row(ui, tr!("Copy name", "Adı kopyala")) {
             ui.ctx().copy_text(
                 p.file_name()
                     .unwrap_or_default()
@@ -567,18 +581,19 @@ pub(super) fn menu(ui: &mut Ui, p: &Path, dir: &Path, is_folder: bool, out: &mut
                     .into_owned(),
             );
         }
-        if item(ui, tr!("Copy relative path", "Göreli yolu kopyala")) {
+        if Symbol::Path.row(ui, tr!("Copy relative path", "Göreli yolu kopyala")) {
             let root = with(ui.ctx(), |s| s.root.clone());
             ui.ctx()
                 .copy_text(p.strip_prefix(root).unwrap_or(p).display().to_string());
         }
-        if item(ui, tr!("Open terminal here", "Burada terminal aç")) {
+        separator(ui);
+        if Symbol::Terminal.row(ui, tr!("Open terminal here", "Burada terminal aç")) {
             out.push(Cmd::Manage(Op::Terminal(dir.to_owned())));
         }
-        if item(ui, tr!("Toggle favorite", "Favori durumunu değiştir")) {
+        if Symbol::Favorite.row(ui, tr!("Toggle favorite", "Favori durumunu değiştir")) {
             out.push(Cmd::Manage(Op::Favorite(dir.to_owned())));
         }
-        if item(ui, tr!("Properties", "Özellikler")) {
+        if Symbol::Info.row(ui, tr!("Properties", "Özellikler")) {
             out.push(Cmd::Manage(Op::Properties(p.to_owned())));
         }
     });

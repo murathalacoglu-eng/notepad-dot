@@ -3,8 +3,10 @@ use super::{
     vault,
 };
 use eframe::egui;
+mod accounts;
 pub(super) mod dialog;
 mod files;
+use super::profiles_text::Scope;
 mod folder;
 mod save;
 pub(super) use save::SaveTarget;
@@ -646,9 +648,21 @@ impl Remote {
             self.archive_page(ui);
             return;
         }
+        self.account_tabs(ui);
+        let scope = self.manager_scope;
+        #[cfg(windows)]
+        if let Scope::Desktop(k) = scope {
+            self.desktop_accounts(ui, k);
+            return;
+        }
         ui.horizontal_wrapped(|ui| {
             if primary(ui, tr!("New connection", "Yeni bağlantı"), true, false) {
-                self.draft = Some(Account::new());
+                let mut a = Account::new();
+                if scope == Scope::Ssh {
+                    a.protocol = Protocol::Ssh;
+                    a.port = 22;
+                }
+                self.draft = Some(a);
                 self.message.clear();
             }
             if ui
@@ -662,10 +676,11 @@ impl Remote {
                 .button(tr!("Edit as text", "Metin olarak düzenle"))
                 .clicked()
             {
-                self.open_text();
+                self.open_text_scope(scope);
             }
         });
-        if self.accounts.is_empty() {
+        let count = self.accounts.iter().filter(|a| scope.accepts(a)).count();
+        if count == 0 {
             card(ui, |ui| {
                 ui.vertical_centered(|ui| {
                     ui.add_space(18.);
@@ -691,8 +706,11 @@ impl Remote {
                 ui,
                 &format!(
                     "{} / {}",
-                    self.accounts.iter().filter(|a| a.visible).count(),
-                    self.accounts.len()
+                    self.accounts
+                        .iter()
+                        .filter(|a| a.visible && scope.accepts(a))
+                        .count(),
+                    count
                 ),
                 Mark::Server,
             );
@@ -701,7 +719,7 @@ impl Remote {
                 (false, tr!("Hide all", "Tümünü gizle")),
             ] {
                 if ui.small_button(label).clicked() {
-                    for a in &mut self.accounts {
+                    for a in self.accounts.iter_mut().filter(|a| scope.accepts(a)) {
                         a.visible = visible;
                     }
                     save = true;
@@ -712,7 +730,11 @@ impl Remote {
         let mut connect = None;
         let filter = self.filter.to_lowercase();
         let mut found = false;
+        let mut previous = None;
         for (i, a) in self.accounts.iter_mut().enumerate() {
+            if !scope.accepts(a) {
+                continue;
+            }
             if !a.name.to_lowercase().contains(&filter) && !a.host.to_lowercase().contains(&filter)
             {
                 continue;
@@ -729,14 +751,14 @@ impl Remote {
                                     ui.button("•••").on_hover_text(tr!("Settings", "Ayarlar"));
                                 crate::menu::popup_menu(&more).show(|ui| {
                                     use crate::menu::{Mark as MenuMark, plain_row};
-                                    if i > 0
+                                    if let Some(prior) = previous
                                         && plain_row(
                                             ui,
                                             tr!("Move up", "Yukarı taşı"),
                                             MenuMark::None,
                                         )
                                     {
-                                        movement = Some(i);
+                                        movement = Some((i, prior));
                                         ui.close();
                                     }
                                     if plain_row(ui, tr!("Duplicate", "Çoğalt"), MenuMark::None) {
@@ -782,6 +804,7 @@ impl Remote {
                     a.visible = visible;
                 });
             });
+            previous = Some(i);
         }
         if !found {
             ui.weak(tr!("No results", "Sonuç yok"));
@@ -806,8 +829,8 @@ impl Remote {
             }
             self.manager = false;
         }
-        if let Some(i) = movement {
-            self.accounts.swap(i, i - 1);
+        if let Some((i, prior)) = movement {
+            self.accounts.swap(i, prior);
             save = true;
         }
         if save {
@@ -966,8 +989,7 @@ impl RustdownApp {
             .button(tr!("Manage accounts", "Hesapları yönet"))
             .clicked()
         {
-            self.remote.message.clear();
-            self.remote.manager = true;
+            self.remote.manage_accounts(Scope::Files);
             ui.close();
         }
         if ui
@@ -1178,6 +1200,7 @@ impl RustdownApp {
             });
             if closed || !r.manager {
                 r.manager = false;
+                r.manager_scope = Scope::Files;
                 r.draft = None;
                 r.remove = None;
                 r.archive = false;

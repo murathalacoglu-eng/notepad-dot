@@ -155,9 +155,9 @@ impl Remote {
             .shell_enabled()
             .then(|| (o.account.as_str(), parent_dir(&o.path)))
     }
-    fn new_ssh(&mut self) {
+    pub(super) fn new_ssh(&mut self) {
         self.message.clear();
-        self.manager = true;
+        self.manage_accounts(crate::remote::profiles_text::Scope::Ssh);
         self.draft = Some(Account {
             protocol: Protocol::Ssh,
             ..Account::new()

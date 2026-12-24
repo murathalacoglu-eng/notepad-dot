@@ -22,8 +22,8 @@ impl RustdownApp {
             self.remote.new_ssh();
         }
         if plain_row(ui, tr!("Manage accounts", "Hesapları yönet"), Plain) {
-            self.remote.manager = true;
-            self.remote.message.clear();
+            self.remote
+                .manage_accounts(crate::remote::profiles_text::Scope::Ssh);
         }
         if plain_row(ui, tr!("Import / Export", "İçe aktar / Dışa aktar"), Plain) {
             self.remote.manager = true;
@@ -92,10 +92,48 @@ impl RustdownApp {
                             ui.horizontal(|ui| {
                                 let mut pick = None;
                                 for s in &w.tabs {
-                                    let label = RichText::new(format!("{} · {}", s.title, s.id));
-                                    let r = ui
-                                        .selectable_label(id == s.id, label)
-                                        .on_hover_text(&s.address);
+                                    let title = format!("{} · {}", s.title, s.id);
+                                    let text = ui.painter().layout_no_wrap(
+                                        title.clone(),
+                                        egui::TextStyle::Button.resolve(ui.style()),
+                                        Color32::PLACEHOLDER,
+                                    );
+                                    let (rect, r) = ui.allocate_exact_size(
+                                        vec2(text.size().x + 37., 24.),
+                                        Sense::click(),
+                                    );
+                                    let active = id == s.id;
+                                    r.widget_info(|| {
+                                        egui::WidgetInfo::selected(
+                                            egui::WidgetType::SelectableLabel,
+                                            true,
+                                            active,
+                                            &title,
+                                        )
+                                    });
+                                    let style = ui.style().interact_selectable(&r, active);
+                                    if active || r.hovered() {
+                                        ui.painter().rect_filled(
+                                            rect,
+                                            4.,
+                                            if active {
+                                                ui.visuals().selection.bg_fill.gamma_multiply(0.2)
+                                            } else {
+                                                style.weak_bg_fill
+                                            },
+                                        );
+                                    }
+                                    crate::connection_icon::ssh(
+                                        ui.painter(),
+                                        rect.left_center() + vec2(14., 0.),
+                                        ui.visuals().dark_mode,
+                                    );
+                                    ui.painter().galley(
+                                        rect.left_center() + vec2(28., -text.size().y / 2.),
+                                        text,
+                                        ui.visuals().text_color(),
+                                    );
+                                    let r = r.on_hover_text(format!("SSH · {}", s.address));
                                     if r.clicked() {
                                         pick = Some(s.id);
                                     }
@@ -213,28 +251,6 @@ impl RustdownApp {
 }
 
 impl Remote {
-    pub(crate) fn ssh_header(&mut self, ui: &mut egui::Ui) {
-        ui.strong("SSH");
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.add_space(3.);
-            if ui
-                .button("•••")
-                .on_hover_text(tr!("Manage accounts", "Hesapları yönet"))
-                .clicked()
-            {
-                self.manager = true;
-                self.message.clear();
-            }
-            if ui
-                .button("+")
-                .on_hover_text(tr!("New connection", "Yeni bağlantı"))
-                .clicked()
-            {
-                self.new_ssh();
-            }
-        });
-    }
-
     pub(crate) fn ssh_panel(&mut self, ui: &mut egui::Ui) {
         ui.add_space(4.);
         egui::Frame::new()
@@ -249,6 +265,7 @@ impl Remote {
             });
         ui.add_space(5.);
         let filter = self.ssh.search.trim().to_lowercase();
+        let mut account_action = None;
         let mut edit = None;
         let mut found = false;
         let w = &mut self.ssh;
@@ -294,8 +311,13 @@ impl Remote {
                     } else {
                         vis.weak_text_color()
                     };
-                    ui.painter()
-                        .circle_filled(rect.left_center() + vec2(12., 0.), 4., color);
+                    let center = rect.left_center() + vec2(15., 0.);
+                    crate::connection_icon::ssh(ui.painter(), center, vis.dark_mode);
+                    if count > 0 {
+                        ui.painter()
+                            .circle_filled(center + vec2(6., 5.), 4., vis.panel_fill);
+                        ui.painter().circle_filled(center + vec2(6., 5.), 3., color);
+                    }
                     let suffix = if a.environment.is_empty() {
                         a.protocol.label()
                     } else {
@@ -313,7 +335,7 @@ impl Remote {
                         egui::FontId::proportional(11.),
                         color,
                     );
-                    let start = rect.left_top() + vec2(23., 5.);
+                    let start = rect.left_top() + vec2(31., 5.);
                     let p = ui.painter().with_clip_rect(rect);
                     p.with_clip_rect(egui::Rect::from_min_max(
                         start,
@@ -333,27 +355,21 @@ impl Remote {
                         egui::FontId::proportional(12.),
                         vis.weak_text_color(),
                     );
-                    if r.clicked() {
+                    if r.clicked() || r.secondary_clicked() {
                         w.selected = Some(a.id.clone());
                     }
                     if r.double_clicked() {
                         w.open(&a.id, None, false);
                     }
                     menu::context_menu(&r, |ui| {
-                        menu::hide_lead_column(ui);
-                        if menu::plain_row(ui, tr!("Connect", "Bağlan"), menu::Mark::None) {
+                        if menu::Symbol::Connect.row(ui, tr!("Connect", "Bağlan")) {
                             w.open(&a.id, None, false);
                         }
-                        if menu::plain_row(ui, tr!("New session", "Yeni oturum"), menu::Mark::None)
-                        {
+                        if menu::Symbol::Terminal.row(ui, tr!("New session", "Yeni oturum")) {
                             w.open(&a.id, None, true);
                         }
-                        if menu::plain_row(
-                            ui,
-                            tr!("Edit connection", "Bağlantıyı düzenle"),
-                            menu::Mark::None,
-                        ) {
-                            edit = Some(a.id.clone());
+                        if let Some(action) = super::super::accounts::account_menu(ui, a) {
+                            account_action = Some((a.id.clone(), action));
                         }
                     });
                     r.on_hover_text(format!("{}\n{address}", a.name));
@@ -389,6 +405,9 @@ impl Remote {
                     }
                 }
             });
+        if let Some((id, action)) = account_action {
+            self.account_action(&id, action, crate::remote::profiles_text::Scope::Ssh);
+        }
         if let Some(key) = edit {
             self.ssh_edit(&key);
         }

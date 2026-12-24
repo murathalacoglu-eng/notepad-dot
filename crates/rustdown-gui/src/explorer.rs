@@ -106,6 +106,15 @@ impl SidebarPage {
         Self::Browser,
     ];
 
+    pub(crate) fn rail_title(self) -> &'static str {
+        match self {
+            Self::Recent => tr!("HISTORY", "GEÇMİŞ"),
+            Self::Drafts => tr!("DRAFTS", "TASLAKLAR"),
+            Self::Folders => tr!("FOLDERS", "KLASÖRLER"),
+            #[cfg(windows)]
+            _ => self.title(),
+        }
+    }
     pub(crate) fn title(self) -> &'static str {
         match self {
             Self::Folders => tr!("Folder tree", explorer_ui::PANEL_TITLE),
@@ -1033,7 +1042,7 @@ impl RustdownApp {
                 ui.horizontal(|ui| {
                     ui.add_space(3.);
                     explorer_ui::pin_button(ui, self.explorer.pinned, commands);
-                    self.remote.panel_header(ui);
+                    self.remote.connection_header(ui, tab);
                 });
                 self.remote.panel(ui);
             }
@@ -1050,7 +1059,7 @@ impl RustdownApp {
                 ui.horizontal(|ui| {
                     ui.add_space(3.);
                     explorer_ui::pin_button(ui, self.explorer.pinned, commands);
-                    self.remote.ssh_header(ui);
+                    self.remote.connection_header(ui, tab);
                 });
                 self.remote.ssh_panel(ui);
             }
@@ -1060,7 +1069,7 @@ impl RustdownApp {
             ) => {
                 ui.horizontal(|ui| {
                     explorer_ui::pin_button(ui, self.explorer.pinned, commands);
-                    self.remote.work.header(ui, page);
+                    self.remote.connection_header(ui, tab);
                 });
                 self.remote.work.panel(ui, page);
             }

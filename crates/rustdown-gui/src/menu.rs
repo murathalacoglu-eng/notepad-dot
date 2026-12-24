@@ -134,10 +134,101 @@ pub(crate) const SETTINGS_ABOUT_ITEM: (&str, AppCommand) =
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mark {
     None,
+    Action(Symbol),
     /// On/off setting: a check mark when on.
     Check(bool),
     /// One of several choices: a dot when selected.
     Radio(bool),
+}
+
+/// Stable action identities, independent of the active translation.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Symbol {
+    Open,
+    Folder,
+    Add,
+    NewFolder,
+    Connect,
+    Disconnect,
+    Edit,
+    Rename,
+    Delete,
+    Copy,
+    Cut,
+    Paste,
+    Duplicate,
+    Path,
+    Terminal,
+    Download,
+    Upload,
+    Favorite,
+    Search,
+    Refresh,
+    Expand,
+    Collapse,
+    Info,
+    Move,
+    Close,
+
+    Undo,
+    Redo,
+    SelectAll,
+}
+impl Symbol {
+    pub(crate) fn row(self, ui: &mut egui::Ui, label: &str) -> bool {
+        plain_row(ui, label, Mark::Action(self))
+    }
+    pub(crate) fn key(self, ui: &mut egui::Ui, label: &str, key: &str, enabled: bool) -> bool {
+        menu_row(
+            ui,
+            label,
+            Mark::Action(self),
+            &Trailing::Shortcut(key.into()),
+            enabled,
+        )
+        .clicked()
+    }
+    fn draw(self, painter: &Painter, center: Pos2, color: Color32) {
+        // Segoe Fluent Icons and MDL2, with a text fallback for older systems.
+        let (code, fallback) = match self {
+            Self::Open => ('\u{e8e5}', "↗"),
+            Self::Folder => ('\u{e838}', "▤"),
+            Self::Add => ('\u{e710}', "+"),
+            Self::NewFolder => ('\u{e8f4}', "+"),
+            Self::Connect => ('\u{e768}', "▶"),
+            Self::Disconnect => ('\u{e71a}', "■"),
+            Self::Edit => ('\u{e70f}', "✎"),
+            Self::Rename => ('\u{e8ac}', "I"),
+            Self::Delete => ('\u{e74d}', "×"),
+            Self::Copy | Self::Duplicate => ('\u{e8c8}', "⧉"),
+            Self::Cut => ('\u{e8c6}', "✂"),
+            Self::Paste => ('\u{e77f}', "▣"),
+            Self::Path => ('\u{e71b}', "↗"),
+            Self::Terminal => ('\u{e756}', ">_"),
+            Self::Download => ('\u{e896}', "↓"),
+            Self::Upload => ('\u{e898}', "↑"),
+            Self::Favorite => ('\u{e734}', "☆"),
+            Self::Search => ('\u{e721}', "⌕"),
+            Self::Refresh => ('\u{e72c}', "↻"),
+            Self::Expand => ('\u{e70d}', "⌄"),
+            Self::Collapse => ('\u{e70e}', "⌃"),
+            Self::Info => ('\u{e946}', "i"),
+            Self::Move => ('\u{e8ab}', "↔"),
+            Self::Close => ('\u{e711}', "×"),
+            Self::Undo => ('\u{e7a7}', "↶"),
+            Self::Redo => ('\u{e7a6}', "↷"),
+            Self::SelectAll => ('\u{e8b3}', "☑"),
+        };
+        if !icons::paint_char(painter, code, center, 15., color) {
+            painter.text(
+                center,
+                egui::Align2::CENTER_CENTER,
+                fallback,
+                egui::FontId::proportional(14.),
+                color,
+            );
+        }
+    }
 }
 
 /// What a menu item shows at its right end.
@@ -1019,7 +1110,12 @@ fn row_ui(
         let center = pos2(right - SUBMENU_ARROW_WIDTH / 2.0, rect.center().y);
         paint_submenu_arrow(painter, center, color);
     }
-    paint_mark(painter, lead_icon_rect(&response).center(), mark, color);
+    let ink = if mark == Mark::Action(Symbol::Delete) && ui.is_enabled() {
+        visuals.error_fg_color
+    } else {
+        color
+    };
+    paint_mark(painter, lead_icon_rect(&response).center(), mark, ink);
     response
 }
 
@@ -1089,6 +1185,7 @@ fn caption(ui: &mut egui::Ui, text: &str) {
 /// Draw a check mark or radio dot centred on `center`.
 fn paint_mark(painter: &Painter, center: Pos2, mark: Mark, color: Color32) {
     match mark {
+        Mark::Action(icon) => icon.draw(painter, center, color),
         Mark::Check(true) => {
             let s = 4.0;
             let points = vec![

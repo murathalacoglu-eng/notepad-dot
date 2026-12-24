@@ -1,5 +1,6 @@
 //! Remote desktops and web panels. Profiles live in the local DPAPI store.
 //! A document tab only holds a display label, never a credential or a URL.
+mod drop_files;
 mod manager;
 pub(super) mod portable;
 mod sessions;
@@ -23,7 +24,7 @@ pub(crate) enum Kind {
     Browser,
 }
 impl Kind {
-    const fn page(page: SidebarPage) -> Self {
+    pub(crate) const fn page(page: SidebarPage) -> Self {
         match page {
             SidebarPage::Rdp => Self::Rdp,
             SidebarPage::Vnc => Self::Vnc,
@@ -125,10 +126,14 @@ pub(crate) struct Profile {
     open: OpenWith,
     pub certificate: Option<Certificate>,
     shared: bool,
-    #[serde(skip)]
-    consent: bool,
 }
 
+fn rejected_message() -> &'static str {
+    tr!(
+        "VNC password rejected. Enter it again.",
+        "VNC parolası kabul edilmedi. Parolayı yeniden girin."
+    )
+}
 fn invalid() -> String {
     tr!(
         "Check connection settings",
@@ -276,6 +281,16 @@ impl Profile {
             format!("{}:{}", self.host, self.port)
         }
     }
+    fn copy_address(&self) -> String {
+        if self.kind == Kind::Browser
+            && let Ok(mut url) = url::Url::parse(&self.host)
+        {
+            url.set_query(None);
+            url.set_fragment(None);
+            return url.into();
+        }
+        self.address()
+    }
     pub(crate) fn browser_key(&self) -> String {
         use sha2::{Digest as _, Sha256};
         let key = if self.shared && !self.group.is_empty() {
@@ -400,7 +415,11 @@ struct Panel {
 }
 enum Dialog {
     Edit(Profile),
-    Login(Profile),
+    Login {
+        profile: Profile,
+        rejected: bool,
+        focus: bool,
+    },
     Remove(Profile, bool),
     Folder(Kind, String, String),
     RemoveFolder(Kind, String),
@@ -420,13 +439,23 @@ pub(crate) struct Workspace {
     focus_address: bool,
     focus_quick: bool,
     show_transfer: bool,
+    paste_files: Option<u64>,
+    upload: Option<drop_files::Upload>,
+    paste_hint: Option<std::time::Instant>,
     open_notes: bool,
     shown: Vec<(u64, egui::Rect)>,
     split: Vec<u64>,
     vertical: bool,
     exit_ok: bool,
+    fullscreen: Option<(u64, bool)>,
+    expand: Option<u64>,
 }
 impl Workspace {
+    pub(crate) fn tab_heading(&self, id: u64) -> Option<(Kind, &str)> {
+        self.sessions
+            .get(&id)
+            .map(|s| (s.profile.kind, s.profile.name.as_str()))
+    }
     pub(crate) fn reopen(&mut self, id: &str) -> bool {
         if let Some(mut p) = self
             .book
@@ -442,7 +471,7 @@ impl Workspace {
         }
     }
     pub(crate) const fn modal(&self) -> bool {
-        self.dialog.is_some() || !self.error.is_empty()
+        self.dialog.is_some() || self.upload.is_some() || !self.error.is_empty()
     }
     fn save(&mut self, mut p: Profile) {
         if !p.remember {
@@ -470,10 +499,12 @@ impl Workspace {
             .any(|session| session.matches(&p) && !session.failed())
         {
             self.launch = Some(p);
-        } else if (p.kind == Kind::Vnc && !p.consent)
-            || (p.kind == Kind::Rdp && p.password.is_empty())
-        {
-            self.dialog = Some(Dialog::Login(p));
+        } else if matches!(p.kind, Kind::Vnc | Kind::Rdp) && p.password.is_empty() {
+            self.dialog = Some(Dialog::Login {
+                profile: p,
+                rejected: false,
+                focus: true,
+            });
         } else {
             self.launch = Some(p);
         }
@@ -496,6 +527,27 @@ impl Workspace {
 mod tests {
     use super::*;
     #[test]
+    fn vnc_double_click_only_prompts_without_a_saved_password() -> Result<()> {
+        let mut work = Workspace::default();
+        let mut p = Profile::quick(Kind::Vnc, "lab.example")?;
+        p.password = "fixture".into();
+        work.save(p.clone());
+        work.open(p.clone());
+        assert!(work.dialog.is_none());
+        assert!(work.launch.take().is_some_and(|v| v.password == "fixture"));
+        p.password.clear();
+        work.open(p);
+        assert!(matches!(
+            work.dialog,
+            Some(Dialog::Login {
+                rejected: false,
+                ..
+            })
+        ));
+        assert!(work.launch.is_none());
+        Ok(())
+    }
+    #[test]
     fn quick_connect_does_not_reuse_credentials_or_mutate_saved_accounts() -> Result<()> {
         let mut work = Workspace::default();
         let mut item = Profile::quick(Kind::Vnc, "192.0.2.8:5901")?;
@@ -505,7 +557,12 @@ mod tests {
         let id = item.id.clone();
         work.save(item);
         work.connect(Kind::Vnc, "192.0.2.8:5901")?;
-        let Some(Dialog::Login(p)) = work.dialog else {
+        let Some(Dialog::Login {
+            profile: p,
+            rejected: false,
+            ..
+        }) = work.dialog
+        else {
             return Err(invalid());
         };
         assert!(p.password.is_empty() && id != p.id);
@@ -594,6 +651,10 @@ mod tests {
             .ctx
             .run(egui::RawInput::default(), |ctx| app.workspace_frame(ctx));
         assert!(app.tab().connection.is_some() && !app.tab().text_editor());
+        let heading = app.remote.work.tab_heading(app.tab().id);
+        assert_eq!(heading, Some((Kind::Browser, "example.invalid")));
+        let output = h.settle(&mut app);
+        assert!(crate::test_harness::find_text(&output, "example.invalid").is_some());
         assert!(app.tab_index(initial).is_some());
         app.close_tab_shortcut();
         let _ = h

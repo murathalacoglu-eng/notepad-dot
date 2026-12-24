@@ -713,13 +713,13 @@ impl RustdownApp {
             .and_then(|target| self.spell.suggestions.get(&target.word).cloned());
         let mut chosen = None;
         menu::context_menu(response, |ui| {
-            menu::hide_lead_column(ui);
+            use menu::Symbol;
             if let Some(target) = &target {
                 if target.repeated {
                     if menu::plain_row(
                         ui,
                         tr!("Delete repeated word", "Yinelenen sözcüğü sil"),
-                        menu::Mark::None,
+                        menu::Mark::Action(Symbol::Delete),
                     ) {
                         chosen = Some(SpellAction::Replace(String::new()));
                     }
@@ -727,7 +727,7 @@ impl RustdownApp {
                     match &suggestions {
                         Some(list) if !list.is_empty() => {
                             for word in list {
-                                if menu::plain_row(ui, word, menu::Mark::None) {
+                                if menu::plain_row(ui, word, menu::Mark::Action(Symbol::Edit)) {
                                     chosen = Some(SpellAction::Replace(word.clone()));
                                 }
                             }
@@ -739,7 +739,7 @@ impl RustdownApp {
                                 tr!("Looking for suggestions…", "Öneriler aranıyor…")
                             };
                             ui.add_enabled_ui(false, |ui| {
-                                let _ = menu::plain_row(ui, note, menu::Mark::None);
+                                let _ = menu::plain_row(ui, note, menu::Mark::Action(Symbol::Info));
                             });
                         }
                     }
@@ -747,11 +747,15 @@ impl RustdownApp {
                     if menu::plain_row(
                         ui,
                         tr!("Add to dictionary", "Sözlüğe ekle"),
-                        menu::Mark::None,
+                        menu::Mark::Action(Symbol::Add),
                     ) {
                         chosen = Some(SpellAction::Add);
                     }
-                    if menu::plain_row(ui, tr!("Ignore", "Yoksay"), menu::Mark::None) {
+                    if menu::plain_row(
+                        ui,
+                        tr!("Ignore", "Yoksay"),
+                        menu::Mark::Action(Symbol::Close),
+                    ) {
                         chosen = Some(SpellAction::Ignore);
                     }
                 }
@@ -764,11 +768,33 @@ impl RustdownApp {
                 }
                 menu::separator(ui);
             }
-            self.menu_item(ui, tr!("Cut", "Kes"), AppCommand::Cut);
-            self.menu_item(ui, tr!("Copy", "Kopyala"), AppCommand::Copy);
-            self.menu_item(ui, tr!("Paste", "Yapıştır"), AppCommand::Paste);
-            menu::separator(ui);
-            self.menu_item(ui, tr!("Select all", "Tümünü seç"), AppCommand::SelectAll);
+            let can = self.edit_availability(ui.ctx());
+            for (icon, cmd) in [
+                (Symbol::Undo, AppCommand::Undo),
+                (Symbol::Redo, AppCommand::Redo),
+                (Symbol::Cut, AppCommand::Cut),
+                (Symbol::Copy, AppCommand::Copy),
+                (Symbol::Paste, AppCommand::Paste),
+                (Symbol::Duplicate, AppCommand::Duplicate),
+                (Symbol::SelectAll, AppCommand::SelectAll),
+                (Symbol::Search, AppCommand::Find),
+            ] {
+                if matches!(cmd, AppCommand::Cut | AppCommand::SelectAll) {
+                    menu::separator(ui);
+                }
+                if menu::menu_row(
+                    ui,
+                    crate::shortcuts::name(&cmd),
+                    menu::Mark::Action(icon),
+                    &menu::Trailing::shortcut_of(ui.ctx(), &cmd),
+                    can.allows(&cmd),
+                )
+                .clicked()
+                {
+                    self.execute(cmd, ui.ctx());
+                    ui.close();
+                }
+            }
         });
         if let (Some(op), Some((byte, _))) = (table_op, table_menu) {
             self.table_menu = None;

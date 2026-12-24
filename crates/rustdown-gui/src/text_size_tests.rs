@@ -483,12 +483,12 @@ fn explorer_context_menus_use_the_menu_rows() {
     let folder = crate::explorer_fs::folder_display_name(&window.folder);
     let path = crate::explorer_fs::display_path(&window.folder);
     assert!(last(&output, &path).top() > last(&output, &folder).top());
-    for (target, items, lead) in [
-        ("notes.md", ["Yolu kopyala", "Klasörde göster"], 0.0),
+    for (target, items, check_item) in [
+        ("notes.md", ["Yolu kopyala", "Klasörde göster"], false),
         (
             folder.as_str(),
             ["Tümünü daralt", "Tüm dosyaları göster"],
-            MENU_LEAD_WIDTH,
+            true,
         ),
     ] {
         let at = last(&output, target).center();
@@ -501,12 +501,12 @@ fn explorer_context_menus_use_the_menu_rows() {
         let layer = window.ctx.layer_id_at(first.center());
         let popup = layer.and_then(|layer| window.ctx.memory(|m| m.area_rect(layer.id)));
         let popup = popup.unwrap_or(egui::Rect::NOTHING);
-        let column = popup.left() + margin + MENU_ROW_PADDING_X + lead;
+        let column = popup.left() + margin + MENU_ROW_PADDING_X + MENU_LEAD_WIDTH;
         assert!(
             (first.left() - column).abs() <= 2.0,
             "{target}: {first:?} {popup:?}"
         );
-        if lead > 0.0 {
+        if check_item {
             let shown = app.explorer.show_all_files;
             let _ = window.click(&mut app, second.center());
             assert_eq!(app.explorer.show_all_files, !shown, "the check item works");

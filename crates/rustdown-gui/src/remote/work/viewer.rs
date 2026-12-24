@@ -11,6 +11,7 @@ enum Message {
     Name(String),
     Update(VncEvent),
     Failure(String),
+    Rejected,
 }
 #[allow(clippy::struct_excessive_bools)]
 pub(super) struct Viewer {
@@ -46,9 +47,15 @@ async fn worker(
             .await
             .map_err(err)?;
         stream.set_nodelay(true).map_err(err)?;
+        // vnc-rs reports RFB 3.8 refusals as General(server_text). Only
+        // treat them as login failures after a password challenge.
+        let (challenged, mut challenge) = tokio::sync::oneshot::channel();
         let password = p.password.clone();
         let client = VncConnector::new(stream)
-            .set_auth_method(async move { Ok(password) })
+            .set_auth_method(async move {
+                let _ = challenged.send(());
+                Ok(password)
+            })
             .add_encoding(VncEncoding::CopyRect)
             .add_encoding(VncEncoding::Tight)
             .add_encoding(VncEncoding::Zrle)
@@ -59,14 +66,19 @@ async fn worker(
             .build()
             .map_err(err)?
             .try_start()
-            .await
-            .map_err(err)?
-            .finish()
-            .map_err(err)?;
-        Ok::<_, String>(client)
+            .await;
+        match client {
+            Ok(started) => started.finish().map(Some).map_err(err),
+            Err(vnc::VncError::WrongPassword | vnc::VncError::NoPassword) => Ok(None),
+            Err(vnc::VncError::General(_)) if challenge.try_recv().is_ok() => Ok(None),
+            Err(e) => Err(err(e)),
+        }
     })
     .await
     .map_err(err)??;
+    let Some(client) = client else {
+        return send(tx, Message::Rejected, ctx);
+    };
     send(
         tx,
         Message::Name(
@@ -159,7 +171,7 @@ impl Viewer {
             active: false,
         })
     }
-    pub fn poll(&mut self, ctx: &egui::Context, foreground: bool) {
+    pub fn poll(&mut self, ctx: &egui::Context, foreground: bool) -> bool {
         for _ in 0..48 {
             match self.rx.try_recv() {
                 Ok(Message::Name(name)) => self.name = name,
@@ -172,6 +184,7 @@ impl Viewer {
                 {
                     ctx.copy_text(s);
                 }
+                Ok(Message::Rejected) => return true,
                 Ok(Message::Failure(e)) => {
                     self.error = e;
                     break;
@@ -204,6 +217,7 @@ impl Viewer {
         if !foreground || !ctx.input(|i| i.focused) {
             self.release();
         }
+        false
     }
     fn input(&self, e: X11Event) {
         let _ = self.tx.try_send(e);
@@ -240,6 +254,9 @@ impl Viewer {
             }
             self.focus = false;
         }
+    }
+    pub const fn accepts_files(&self) -> bool {
+        self.clipboard && !self.readonly
     }
     pub const fn focused(&self) -> bool {
         self.focus
@@ -370,6 +387,10 @@ impl Viewer {
                         }
                         self.modifiers(saved);
                     }
+                    egui::Event::Key {
+                        key: egui::Key::F11,
+                        ..
+                    } => {}
                     egui::Event::Key { key, pressed, .. } => {
                         if let Some(code) = keysym(*key, m.ctrl || m.alt) {
                             self.key(code, *pressed);
@@ -410,6 +431,38 @@ fn keysym(key: egui::Key, shortcut: bool) -> Option<u32> {
 mod tests {
     use super::*;
     use std::io::{Read as _, Write as _};
+    #[test]
+    fn vnc_refusal_is_distinct_from_network_failure()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        for reject in [true, false] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+            let mut p =
+                Profile::quick(super::super::Kind::Vnc, &listener.local_addr()?.to_string())?;
+            p.password = "fixture".into();
+            let server = std::thread::spawn(move || -> std::io::Result<()> {
+                let (mut socket, _) = listener.accept()?;
+                socket.set_read_timeout(Some(Duration::from_secs(4)))?;
+                if reject {
+                    socket.write_all(b"RFB 003.008\n")?;
+                    socket.read_exact(&mut [0; 12])?;
+                    socket.write_all(&[1, 2])?;
+                    socket.read_exact(&mut [0])?;
+                    socket.write_all(&[1; 16])?;
+                    socket.read_exact(&mut [0; 16])?;
+                    socket.write_all(b"\0\0\0\x01\0\0\0\x06denied")?;
+                }
+                Ok(())
+            });
+            let v = Viewer::start(&p, &egui::Context::default())?;
+            let outcome = v.rx.recv_timeout(Duration::from_secs(5))?;
+            assert!(matches!(
+                (reject, outcome),
+                (true, Message::Rejected) | (false, Message::Failure(_))
+            ));
+            server.join().map_err(|_| "fixture failed")??;
+        }
+        Ok(())
+    }
     #[test]
     fn native_desktop_vnc_loopback() -> std::result::Result<(), Box<dyn std::error::Error>> {
         let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
@@ -468,6 +521,7 @@ mod tests {
                     assert_eq!(t, "read");
                     break;
                 }
+                Message::Rejected => return Err("unexpected password prompt".into()),
                 Message::Failure(e) => return Err(e.into()),
                 Message::Update(_) => {}
             }

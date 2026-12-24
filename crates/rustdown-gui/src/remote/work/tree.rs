@@ -118,31 +118,7 @@ pub(super) fn row(ui: &mut Ui, node: Node, depth: usize, label: &str, selected: 
         }
         Node::Host(k, running) => {
             let center = pos2(x + 2., y);
-            let ink = match k {
-                Kind::Rdp => accent,
-                Kind::Vnc => Color32::from_rgb(134, 102, 211),
-                Kind::Browser => Color32::from_rgb(15, 154, 150),
-            };
-            if k == Kind::Browser {
-                let pen = Stroke::new(1.35, ink);
-                paint.circle_stroke(center, 7., pen);
-                paint.hline(x - 5.0..=x + 9., y, pen);
-                paint.add(egui::Shape::ellipse_stroke(center, vec2(3., 7.), pen));
-            } else {
-                paint.rect_filled(
-                    Rect::from_center_size(center - vec2(0., 1.5), vec2(16., 11.)),
-                    2.,
-                    ink,
-                );
-                paint.hline(x - 3.0..=x + 7., y + 6., Stroke::new(1.5, ink));
-                paint.text(
-                    center - vec2(0., 1.),
-                    Align2::CENTER_CENTER,
-                    if k == Kind::Rdp { "R" } else { "V" },
-                    FontId::proportional(10.),
-                    Color32::WHITE,
-                );
-            }
+            k.paint(&paint, center, dark);
             if running {
                 let dot = center + vec2(6., 4.);
                 paint.circle_filled(dot, 4., ui.visuals().panel_fill);

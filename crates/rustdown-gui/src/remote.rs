@@ -455,6 +455,7 @@ pub(crate) struct Remote {
     filter: String,
     pub(crate) quick: HashMap<PathBuf, (String, String)>,
     manager: bool,
+    manager_scope: profiles_text::Scope,
     archive: bool,
     text_edit: Option<profiles_text::Edit>,
     draft: Option<Account>,

@@ -556,8 +556,7 @@ fn tree_row(
         _ => {
             download_target(ui, response.rect, &row.path, out);
             menu::context_menu(&response, |ui| {
-                menu::hide_lead_column(ui);
-                if item(ui, tr!("Refresh", "Yenile")) {
+                if menu::Symbol::Refresh.row(ui, tr!("Refresh", "Yenile")) {
                     out.push(ExplorerCommand::RefreshFolder(row.path.clone()));
                 }
             });
@@ -597,20 +596,19 @@ fn file_click(response: &egui::Response, path: &Path, out: &mut Vec<ExplorerComm
 }
 
 fn file_menu(ui: &mut egui::Ui, path: &Path, out: &mut Vec<ExplorerCommand>) {
-    menu::hide_lead_column(ui);
-    if item(ui, tr!("Open", "Aç")) {
+    if menu::Symbol::Open.row(ui, tr!("Open", "Aç")) {
         out.push(ExplorerCommand::OpenFile(path.to_path_buf()));
     }
     menu::separator(ui);
     manager::menu(ui, path, path.parent().unwrap_or(path), false, out);
     path_items(ui, path, out);
-    file_actions(ui, path, out);
     menu::separator(ui);
-    if item(ui, tr!("Refresh", "Yenile"))
+    if menu::Symbol::Refresh.row(ui, tr!("Refresh", "Yenile"))
         && let Some(parent) = path.parent()
     {
         out.push(ExplorerCommand::RefreshFolder(parent.to_path_buf()));
     }
+    file_actions(ui, path, out);
 }
 
 /// Context menu for a folder row (`expanded` is `Some`) or the root header.
@@ -622,31 +620,30 @@ fn folder_menu(
     show_all: bool,
     out: &mut Vec<ExplorerCommand>,
 ) {
-    // Only the root's menu has a check mark (Show all files).
-    if !is_root {
-        menu::hide_lead_column(ui);
-    }
     if let Some(expanded) = expanded {
         let label = if expanded {
             tr!("Collapse", "Daralt")
         } else {
             tr!("Expand", "Genişlet")
         };
-        if item(ui, label) {
+        if (if expanded {
+            menu::Symbol::Collapse
+        } else {
+            menu::Symbol::Expand
+        })
+        .row(ui, label)
+        {
             out.push(ExplorerCommand::ToggleExpanded(dir.to_path_buf()));
         }
     }
-    if item(ui, tr!("Search in folder", "Klasörde ara")) {
+    if menu::Symbol::Search.row(ui, tr!("Search in folder", "Klasörde ara")) {
         out.push(ExplorerCommand::SearchInFolder(Some(dir.to_path_buf())));
     }
     menu::separator(ui);
     manager::menu(ui, dir, dir, true, out);
     path_items(ui, dir, out);
-    if !is_root {
-        file_actions(ui, dir, out);
-    }
     menu::separator(ui);
-    if item(ui, tr!("Refresh", "Yenile")) {
+    if menu::Symbol::Refresh.row(ui, tr!("Refresh", "Yenile")) {
         out.push(if is_root {
             ExplorerCommand::Refresh
         } else {
@@ -654,7 +651,7 @@ fn folder_menu(
         });
     }
     if is_root {
-        if item(ui, tr!("Collapse all", "Tümünü daralt")) {
+        if menu::Symbol::Collapse.row(ui, tr!("Collapse all", "Tümünü daralt")) {
             out.push(ExplorerCommand::CollapseAll);
         }
         if menu::plain_row(
@@ -665,14 +662,16 @@ fn folder_menu(
             out.push(ExplorerCommand::ToggleShowAllFiles);
         }
         menu::separator(ui);
-        if item(ui, tr!("Close folder", "Klasörü kapat")) {
+        if menu::Symbol::Close.row(ui, tr!("Close folder", "Klasörü kapat")) {
             out.push(ExplorerCommand::CloseFolder);
         }
+    } else {
+        file_actions(ui, dir, out);
     }
 }
 
 fn path_items(ui: &mut egui::Ui, path: &Path, out: &mut Vec<ExplorerCommand>) {
-    if item(ui, tr!("Copy path", "Yolu kopyala")) {
+    if menu::Symbol::Path.row(ui, tr!("Copy path", "Yolu kopyala")) {
         out.push(ExplorerCommand::CopyPath(path.to_path_buf()));
     }
     if let Some(command) = reveal_item(ui, Some(path)) {
@@ -685,7 +684,7 @@ pub(crate) fn reveal_item(ui: &mut egui::Ui, path: Option<&Path>) -> Option<Expl
     if menu::menu_row(
         ui,
         tr!("Reveal in File Explorer", "Klasörde göster"),
-        Mark::None,
+        Mark::Action(menu::Symbol::Folder),
         &menu::Trailing::Nothing,
         path.is_some(),
     )
@@ -938,7 +937,7 @@ pub(crate) fn sidebar_tabs(
     ui.spacing_mut().item_spacing.y = 5.;
     for (index, tab) in tabs.enumerate() {
         let (page, title) = match tab {
-            SidebarTab::Page(p) => (Some(p), p.title()),
+            SidebarTab::Page(p) => (Some(p), p.rail_title()),
             SidebarTab::Ftp => (None, "FTP/SFTP"),
         };
         let selected = active.contains(&Some(tab));
@@ -1014,43 +1013,12 @@ pub(crate) fn sidebar_tabs(
             }
             #[cfg(windows)]
             Some(SidebarPage::Ssh) => {
-                painter.rect_stroke(
-                    Rect::from_center_size(center, vec2(17., 14.)),
-                    3.,
-                    Stroke::new(1.3, accent),
-                    StrokeKind::Inside,
-                );
-                painter.text(
-                    center,
-                    egui::Align2::CENTER_CENTER,
-                    ">_",
-                    FontId::monospace(10.),
-                    accent,
-                );
+                crate::connection_icon::ssh(painter, center, visuals.dark_mode);
             }
             Some(SidebarPage::Folders) => paint_folder(painter, center),
             #[cfg(windows)]
-            Some(SidebarPage::Rdp | SidebarPage::Vnc) => {
-                let stroke = Stroke::new(1.4, accent);
-                painter.rect_stroke(
-                    Rect::from_center_size(center - vec2(0., 2.), vec2(17., 12.)),
-                    2.,
-                    stroke,
-                    egui::StrokeKind::Inside,
-                );
-                painter.line_segment([center + vec2(0., 4.), center + vec2(0., 7.)], stroke);
-                painter.line_segment([center + vec2(-5., 7.), center + vec2(5., 7.)], stroke);
-            }
-            #[cfg(windows)]
-            Some(SidebarPage::Browser) => {
-                let stroke = Stroke::new(1.35, accent);
-                painter.circle_stroke(center, 7.5, stroke);
-                painter.add(egui::epaint::EllipseShape::stroke(
-                    center,
-                    vec2(3.6, 7.5),
-                    stroke,
-                ));
-                painter.line_segment([center - vec2(7., 0.), center + vec2(7., 0.)], stroke);
+            Some(page @ (SidebarPage::Rdp | SidebarPage::Vnc | SidebarPage::Browser)) => {
+                crate::remote::work::Kind::page(page).paint(painter, center, visuals.dark_mode);
             }
             Some(SidebarPage::Drafts) => paint_file(painter, center, false, accent),
             Some(SidebarPage::Recent) => {
@@ -1071,12 +1039,11 @@ pub(crate) fn sidebar_tabs(
             event = Some(SidebarEvent::Select(tab));
         }
         menu::context_menu(&response, |ui| {
-            menu::hide_lead_column(ui);
             let (label, target) = match side {
                 Side::Left => (tr!("Move to right", "Sağa taşı"), Side::Right),
                 Side::Right => (tr!("Move to left", "Sola taşı"), Side::Left),
             };
-            if menu::plain_row(ui, label, Mark::None) {
+            if menu::Symbol::Move.row(ui, label) {
                 event = Some(SidebarEvent::Move(tab, target, usize::MAX));
             }
         });
@@ -1291,8 +1258,7 @@ fn file_list_row(
     }
     file_click(&response, path, out);
     menu::context_menu(&response, |ui| {
-        menu::hide_lead_column(ui);
-        if item(ui, tr!("Open", "Aç")) {
+        if menu::Symbol::Open.row(ui, tr!("Open", "Aç")) {
             out.push(ExplorerCommand::OpenFile(path.to_path_buf()));
         }
         menu::separator(ui);
@@ -1450,10 +1416,16 @@ pub(crate) fn file_key(response: &egui::Response) -> Option<FileAction> {
 
 pub(crate) fn action_menu(ui: &mut egui::Ui) -> Option<FileAction> {
     for (action, key) in [(FileAction::Rename, "F2"), (FileAction::Delete, "Delete")] {
+        if matches!(action, FileAction::Delete) {
+            menu::separator(ui);
+        }
         if menu::menu_row(
             ui,
             action.label(),
-            Mark::None,
+            Mark::Action(match action {
+                FileAction::Rename => menu::Symbol::Rename,
+                FileAction::Delete => menu::Symbol::Delete,
+            }),
             &menu::Trailing::Shortcut(key.into()),
             true,
         )

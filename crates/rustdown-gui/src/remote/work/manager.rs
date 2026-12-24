@@ -49,6 +49,15 @@ fn primary(ui: &mut Ui, text: &str) -> bool {
 impl RustdownApp {
     pub(crate) fn workspace_menu(&mut self, ui: &mut Ui, page: SidebarPage) {
         let k = Kind::page(page);
+        if ui
+            .button(tr!("Manage accounts", "Hesapları yönet"))
+            .clicked()
+        {
+            self.remote
+                .manage_accounts(crate::remote::profiles_text::Scope::Desktop(k));
+            ui.close();
+            return;
+        }
         let work = &mut self.remote.work;
         let show = ui
             .button(format!(
@@ -114,7 +123,7 @@ impl RustdownApp {
     }
 }
 impl Workspace {
-    fn new_profile(&mut self, k: Kind) {
+    pub(in crate::remote) fn new_profile(&mut self, k: Kind) {
         let mut p = Profile::new(k);
         p.group.clone_from(&self.panels[k.index()].group);
         self.dialog = Some(Dialog::Edit(p));
@@ -127,32 +136,23 @@ impl Workspace {
             sub(group, "") + if group.is_empty() { "" } else { "/" },
         ));
     }
-    pub(crate) fn header(&mut self, ui: &mut Ui, page: SidebarPage) {
-        let k = Kind::page(page);
-        ui.strong(k.label());
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui
-                .button("＋")
-                .on_hover_text(tr!("New connection", "Yeni bağlantı"))
-                .clicked()
-            {
-                self.new_profile(k);
-            }
-            if ui
-                .button("📁")
-                .on_hover_text(tr!("New folder", "Yeni klasör"))
-                .clicked()
-            {
-                self.new_folder(k);
-            }
-            if ui
-                .button("◷")
-                .on_hover_text(tr!("History", "Geçmiş"))
-                .clicked()
-            {
-                self.panels[k.index()].history ^= true;
-            }
-        });
+    pub(in crate::remote) fn group_actions(&mut self, ui: &mut Ui, k: Kind) {
+        if crate::explorer_ui::icon_button(
+            ui,
+            crate::explorer_ui::Icon::OpenFolder,
+            tr!("New folder", "Yeni klasör"),
+        )
+        .clicked()
+        {
+            self.new_folder(k);
+        }
+        if ui
+            .small_button("◷")
+            .on_hover_text(tr!("History", "Geçmiş"))
+            .clicked()
+        {
+            self.panels[k.index()].history ^= true;
+        }
     }
     pub(crate) fn panel(&mut self, ui: &mut Ui, page: SidebarPage) {
         let k = Kind::page(page);
@@ -211,7 +211,14 @@ impl Workspace {
                     .clicked()
                 {
                     self.panels[i].quick.clear();
-                    self.open(p);
+                    // An explicit history choice may use its saved identity.
+                    // Typing a bare host still never selects credentials by IP.
+                    let saved = self
+                        .book
+                        .items
+                        .iter()
+                        .find(|item| item.id == p.id && item.same_target(&p));
+                    self.open(saved.cloned().unwrap_or(p));
                 }
             }
         }
@@ -332,22 +339,23 @@ impl Workspace {
                         r.dnd_set_drag_payload(Drag::Folder(k, g.clone()));
                     }
                     self.drop_at(k, &g, &r);
-                    r.context_menu(|ui| {
-                        if ui.button(tr!("New connection", "Yeni bağlantı")).clicked() {
+                    crate::menu::context_menu(&r, |ui| {
+                        use crate::menu::{Symbol, separator};
+                        if Symbol::Add.row(ui, tr!("New connection", "Yeni bağlantı")) {
+                            self.panels[i].group.clone_from(&g);
                             self.new_profile(k);
-                            ui.close();
                         }
-                        if ui.button(tr!("New folder", "Yeni klasör")).clicked() {
+                        if Symbol::NewFolder.row(ui, tr!("New folder", "Yeni klasör")) {
+                            self.panels[i].group.clone_from(&g);
                             self.new_folder(k);
-                            ui.close();
                         }
-                        if ui.button(tr!("Rename", "Yeniden adlandır")).clicked() {
+                        separator(ui);
+                        if Symbol::Rename.row(ui, tr!("Rename", "Yeniden adlandır")) {
                             self.dialog = Some(Dialog::Folder(k, g.clone(), g.clone()));
-                            ui.close();
                         }
-                        if ui.button(tr!("Delete", "Sil")).clicked() {
+                        separator(ui);
+                        if Symbol::Delete.row(ui, tr!("Delete", "Sil")) {
                             self.dialog = Some(Dialog::RemoveFolder(k, g.clone()));
-                            ui.close();
                         }
                     });
                     if closed {
@@ -519,39 +527,55 @@ impl Workspace {
         if r.has_focus() && ui.input(|v| v.key_pressed(egui::Key::Delete)) {
             self.dialog = Some(Dialog::Remove(p.clone(), recent));
         }
-        r.context_menu(|ui| {
-            if ui.button(tr!("Connect", "Bağlan")).clicked() {
+        crate::menu::context_menu(&r, |ui| {
+            use crate::menu::{Symbol, separator};
+            if Symbol::Connect.key(ui, tr!("Connect", "Bağlan"), "Enter", true) {
                 self.open(p.clone());
-                ui.close();
             }
-            if p.kind == Kind::Browser && ui.button("Chrome").clicked() {
-                if let Err(e) = OpenWith::Chrome.open(&p.host) {
-                    self.error = e;
-                }
-                ui.close();
+            if p.kind == Kind::Browser
+                && Symbol::Open.row(ui, "Chrome")
+                && let Err(e) = OpenWith::Chrome.open(&p.host)
+            {
+                self.error = e;
             }
-            if ui.button(tr!("Edit", "Düzenle")).clicked() {
+            separator(ui);
+            if Symbol::Edit.key(ui, tr!("Edit connection", "Bağlantıyı düzenle"), "F2", true) {
                 self.dialog = Some(Dialog::Edit(p.clone()));
-                ui.close();
             }
-            if ui.button(tr!("Duplicate", "Çoğalt")).clicked() {
-                p.id = vault::unique();
-                p.name.push_str(" (2)");
-                self.dialog = Some(Dialog::Edit(p.clone()));
-                ui.close();
+            if Symbol::Duplicate.row(ui, tr!("Duplicate", "Çoğalt")) {
+                let mut copy = p.clone();
+                copy.id = vault::unique();
+                copy.password.zeroize();
+                copy.certificate = None;
+                copy.name.push_str(" (2)");
+                self.dialog = Some(Dialog::Edit(copy));
             }
-            if ui.button(tr!("Copy address", "Adresi kopyala")).clicked() {
-                ui.ctx().copy_text(p.address());
-                ui.close();
+            if Symbol::Path.row(ui, tr!("Copy address", "Adresi kopyala")) {
+                ui.ctx().copy_text(p.copy_address());
             }
-            if ui.button("★").clicked() {
+            if Symbol::Favorite.row(
+                ui,
+                if p.favorite {
+                    tr!("Remove favorite", "Favorilerden kaldır")
+                } else {
+                    tr!("Add favorite", "Favorilere ekle")
+                },
+            ) {
                 p.favorite = !p.favorite;
                 self.save(p.clone());
-                ui.close();
             }
-            if ui.button(tr!("Delete", "Sil")).clicked() {
+            separator(ui);
+            if Symbol::Delete.key(
+                ui,
+                if recent {
+                    tr!("Remove from history", "Geçmişten kaldır")
+                } else {
+                    tr!("Delete", "Sil")
+                },
+                "Delete",
+                true,
+            ) {
                 self.dialog = Some(Dialog::Remove(p.clone(), recent));
-                ui.close();
             }
         });
     }
@@ -574,7 +598,7 @@ impl Workspace {
         let mut keep = true;
         let mut request = None;
         let title = match &d {
-            Dialog::Edit(p) | Dialog::Login(p) => p.kind.label(),
+            Dialog::Edit(p) | Dialog::Login { profile: p, .. } => p.kind.label(),
             Dialog::Folder(..) | Dialog::RemoveFolder(..) => tr!("Group", "Grup"),
             Dialog::Import(..) => tr!("Import", "İçe aktar"),
             _ => tr!("Connections", "Bağlantılar"),
@@ -751,9 +775,19 @@ impl Workspace {
                             }
                         });
                     }
-                    Dialog::Login(p) => {
+                    Dialog::Login {
+                        profile: p,
+                        rejected,
+                        focus,
+                    } => {
                         ui.heading(&p.name);
                         ui.monospace(p.address());
+                        if *rejected {
+                            ui.colored_label(
+                                ui.visuals().error_fg_color,
+                                super::rejected_message(),
+                            );
+                        }
                         if p.kind == Kind::Vnc {
                             ui.colored_label(
                                 ui.visuals().warn_fg_color,
@@ -765,15 +799,28 @@ impl Workspace {
                         } else {
                             field(ui, tr!("Username", "Kullanıcı adı"), &mut p.user, false);
                         }
-                        field(ui, tr!("Password", "Parola"), &mut p.password, true);
+                        ui.weak(tr!("Password", "Parola"));
+                        let password = ui.add(
+                            TextEdit::singleline(&mut p.password)
+                                .password(true)
+                                .desired_width(f32::INFINITY)
+                                .margin(egui::vec2(7., 4.)),
+                        );
+                        if std::mem::take(focus) {
+                            password.request_focus();
+                        }
                         ui.checkbox(
                             &mut p.remember,
                             tr!("Remember password", "Parolayı hatırla"),
                         );
-                        if primary(ui, tr!("Connect", "Bağlan"))
-                            || ui.input(|v| v.key_pressed(egui::Key::Enter))
+                        let allowed = !*rejected || !p.password.is_empty();
+                        if ui
+                            .add_enabled_ui(allowed, |ui| primary(ui, tr!("Connect", "Bağlan")))
+                            .inner
+                            || (allowed
+                                && password.lost_focus()
+                                && ui.input(|v| v.key_pressed(egui::Key::Enter)))
                         {
-                            p.consent = true;
                             if !p.remember
                                 && let Some(item) =
                                     self.book.items.iter_mut().find(|a| a.id == p.id)
@@ -888,5 +935,100 @@ fn prefixes(folders: &mut BTreeSet<String>, path: &str) {
             break;
         }
         g = g.rsplit_once('/').map_or("", |p| p.0);
+    }
+}
+
+impl crate::remote::Remote {
+    pub(in crate::remote) fn desktop_accounts(&mut self, ui: &mut Ui, k: Kind) {
+        let mut leave = false;
+        ui.horizontal_wrapped(|ui| {
+            if primary(ui, tr!("New connection", "Yeni bağlantı")) {
+                self.work.new_profile(k);
+                leave = true;
+            }
+            if ui.button(tr!("Import", "İçe aktar")).clicked() {
+                self.work.import_file();
+                leave = self.work.modal();
+            }
+            if ui.button(tr!("Export", "Dışa aktar")).clicked() {
+                self.work.export();
+                leave = self.work.modal();
+            }
+            if ui
+                .button(tr!("Edit as text", "Metin olarak düzenle"))
+                .clicked()
+            {
+                self.open_text_scope(self.manager_scope);
+            }
+        });
+        ui.add(
+            TextEdit::singleline(&mut self.filter)
+                .hint_text(tr!("Search", "Ara"))
+                .desired_width(f32::INFINITY)
+                .margin(egui::vec2(8., 6.)),
+        );
+        let filter = self.filter.to_lowercase();
+        let mut entries: Vec<_> = self
+            .work
+            .book
+            .items
+            .iter()
+            .filter(|p| {
+                p.kind == k
+                    && [&p.group, &p.name, &p.host, &p.user]
+                        .iter()
+                        .any(|v| v.to_lowercase().contains(&filter))
+            })
+            .collect();
+        entries.sort_by_key(|p| (&p.group, &p.name));
+        if entries.is_empty() {
+            ui.weak(tr!("No results", "Sonuç yok"));
+        }
+        let mut connect = None;
+        for p in entries {
+            ui.push_id(&p.id, |ui| {
+                crate::remote::ui::dialog::card(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let (rect, _) =
+                            ui.allocate_exact_size(egui::vec2(19., 18.), egui::Sense::hover());
+                        k.paint(ui.painter(), rect.center(), ui.visuals().dark_mode);
+                        ui.add(egui::Label::new(egui::RichText::new(&p.name).strong()).truncate())
+                            .on_hover_text(&p.name);
+                    });
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(if p.group.is_empty() {
+                                p.address()
+                            } else {
+                                format!("{}  ·  {}", p.group, p.address())
+                            })
+                            .weak(),
+                        )
+                        .truncate(),
+                    )
+                    .on_hover_text(p.address());
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button(tr!("Connect", "Bağlan")).clicked() {
+                            connect = Some(p.clone());
+                            leave = true;
+                        }
+                        if ui.button(tr!("Edit", "Düzenle")).clicked() {
+                            self.work.dialog = Some(Dialog::Edit(p.clone()));
+                            leave = true;
+                        }
+                        if ui.button(tr!("Remove", "Kaldır")).clicked() {
+                            self.work.dialog = Some(Dialog::Remove(p.clone(), false));
+                            leave = true;
+                        }
+                    });
+                });
+            });
+        }
+        if let Some(p) = connect {
+            self.work.open(p);
+        }
+        if leave {
+            self.manager = false;
+        }
     }
 }

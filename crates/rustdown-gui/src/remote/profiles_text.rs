@@ -66,7 +66,7 @@ pub(super) enum Scope {
     Desktop(super::work::Kind),
 }
 impl Scope {
-    fn accepts(self, account: &Account) -> bool {
+    pub(super) fn accepts(self, account: &Account) -> bool {
         match self {
             Self::All => true,
             Self::Files => account.protocol != Protocol::Ssh,

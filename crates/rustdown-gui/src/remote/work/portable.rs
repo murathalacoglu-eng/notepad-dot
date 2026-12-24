@@ -116,7 +116,6 @@ impl Portable {
             }
             p.id = vault::unique();
             p.certificate = None;
-            p.consent = false;
             p.shared &= p.kind == Kind::Browser && !p.group.is_empty();
             let label = format!("{}  /  {}  ·  {}", p.kind.label(), p.group, p.name);
             let identity = key(&p);

@@ -6,18 +6,24 @@ use std::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, MSG, MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, PM_REMOVE,
-    PeekMessageW, QS_ALLINPUT, TranslateMessage, WM_QUIT,
+    PeekMessageW, QS_ALLINPUT, TranslateMessage, WM_KEYDOWN, WM_KEYUP, WM_QUIT,
 };
 
 type Placement = (Option<egui::Rect>, f32);
 type Status = Result<bool, String>;
+enum Event {
+    Ready(bool),
+    Fullscreen,
+}
+type Update = Result<Event, String>;
 
 pub(crate) struct Rdp {
     positions: mpsc::Sender<Placement>,
-    events: mpsc::Receiver<Status>,
+    events: mpsc::Receiver<Update>,
     shown: Option<Placement>,
     last_change: Instant,
     ready: bool,
+    fullscreen: bool,
 }
 impl Rdp {
     pub(crate) fn new(
@@ -47,12 +53,17 @@ impl Rdp {
             shown: None,
             last_change: Instant::now(),
             ready: false,
+            fullscreen: false,
         })
+    }
+    pub(crate) const fn take_fullscreen(&mut self) -> bool {
+        std::mem::replace(&mut self.fullscreen, false)
     }
     pub(crate) fn poll(&mut self) -> Status {
         loop {
             match self.events.try_recv() {
-                Ok(Ok(value)) => {
+                Ok(Ok(Event::Fullscreen)) => self.fullscreen = true,
+                Ok(Ok(Event::Ready(value))) => {
                     self.ready = value;
                     self.last_change = Instant::now();
                 }
@@ -89,7 +100,7 @@ fn run(
     width: i32,
     height: i32,
     rx: &mpsc::Receiver<Placement>,
-    tx: &mpsc::Sender<Status>,
+    tx: &mpsc::Sender<Update>,
 ) -> Result<(), String> {
     use zeroize::Zeroize as _;
     let Ok(initial) = rx.recv() else {
@@ -133,19 +144,19 @@ fn run(
             let ready = state == 1;
             if connected != Some(ready) {
                 connected = Some(ready);
-                if tx.send(Ok(ready)).is_err() {
+                if tx.send(Ok(Event::Ready(ready))).is_err() {
                     return Ok(());
                 }
             }
         }
-        if !pump() {
+        if !pump(Some(tx)) {
             return Ok(());
         }
     }
 }
 
 #[allow(unsafe_code)]
-fn pump() -> bool {
+fn pump(tx: Option<&mpsc::Sender<Update>>) -> bool {
     // SAFETY: dispatch only this STA's own messages with a live stack MSG.
     // Bound the batch so continuous desktop updates cannot starve cancellation.
     unsafe {
@@ -156,6 +167,18 @@ fn pump() -> bool {
             }
             if msg.message == WM_QUIT {
                 return false;
+            }
+            // F11 belongs to this viewer even with focus inside the ActiveX child.
+            // Only consume keys from our own STA, ignoring auto-repeat.
+            if let Some(tx) = tx
+                && matches!(msg.message, WM_KEYDOWN | WM_KEYUP)
+                && msg.wParam.0
+                    == usize::from(windows::Win32::UI::Input::KeyboardAndMouse::VK_F11.0)
+            {
+                if msg.message == WM_KEYDOWN && msg.lParam.0 & (1 << 30) == 0 {
+                    let _ = tx.send(Ok(Event::Fullscreen));
+                }
+                continue;
             }
             let _ = TranslateMessage(&raw const msg);
             DispatchMessageW(&raw const msg);
@@ -191,7 +214,7 @@ mod tests {
             if Instant::now() >= until {
                 return Err("RDP worker did not reach the loopback listener".into());
             }
-            pump();
+            pump(None);
         };
         // The listener deliberately never answers. UI work must continue.
         for _ in 0..8 {
@@ -200,7 +223,7 @@ mod tests {
             session.place(None, 1.);
             session.place(Some(area), 1.);
             assert!(start.elapsed() < Duration::from_millis(200));
-            pump();
+            pump(None);
         }
         drop(session.positions);
         drop(stream);
@@ -211,7 +234,7 @@ mod tests {
             ) {
                 return Ok(());
             }
-            pump();
+            pump(None);
         }
         Err("RDP control did not exit".into())
     }

@@ -458,7 +458,12 @@ pub(crate) fn menu_section(ui: &mut egui::Ui, table: &Table, line: usize) -> Opt
         let enabled = table.allows(op, line);
         let clicked = ui
             .add_enabled_ui(enabled, |ui| {
-                menu::plain_row(ui, op.label(), menu::Mark::None)
+                (if matches!(op, TableOp::DeleteRow | TableOp::DeleteColumn) {
+                    menu::Symbol::Delete
+                } else {
+                    menu::Symbol::Add
+                })
+                .row(ui, op.label())
             })
             .inner;
         if clicked {

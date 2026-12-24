@@ -94,6 +94,9 @@ struct TabVisual {
     paint: Rect,
     close_paint: Rect,
     galley: Arc<Galley>,
+    #[cfg(windows)]
+    connection: Option<crate::remote::work::Kind>,
+    icon_width: f32,
     active: bool,
     dirty: bool,
     hovered: bool,
@@ -215,7 +218,7 @@ pub(crate) fn reopen_item(ui: &mut egui::Ui, app: &RustdownApp, cmds: &mut Vec<A
     if crate::menu::menu_row(
         ui,
         crate::shortcuts::name(&cmd),
-        crate::menu::Mark::None,
+        crate::menu::Mark::Action(crate::menu::Symbol::Undo),
         &crate::menu::Trailing::shortcut_of(ui.ctx(), &cmd),
         app.closed_tabs.available() && !app.dialog_open(),
     )
@@ -264,7 +267,14 @@ fn tab_button(
 ) -> TabVisual {
     // Notepad's Caption size (the Small text style).
     let font = egui::TextStyle::Small.resolve(ui.style());
-    let label = egui::RichText::new(tab_label(tab)).font(font);
+    #[cfg(windows)]
+    let heading = app.remote.work.tab_heading(tab.id);
+    #[cfg(windows)]
+    let (text, icon_width) =
+        heading.map_or_else(|| (tab_label(tab), 0.), |(_, name)| (name.to_owned(), 23.));
+    #[cfg(not(windows))]
+    let (text, icon_width) = (tab_label(tab), 0.);
+    let label = egui::RichText::new(text).font(font);
     let galley = egui::WidgetText::from(if tab.is_preview_tab() {
         label.italics()
     } else {
@@ -273,7 +283,7 @@ fn tab_button(
     .into_galley(
         ui,
         Some(TextWrapMode::Truncate),
-        max_title_width(width),
+        (max_title_width(width) - icon_width).max(1.),
         egui::TextStyle::Button,
     );
     // Senses drags too, so a drag that starts on a tab does not move the
@@ -311,48 +321,65 @@ fn tab_button(
     });
     let reveal = || AppCommand::Explorer(crate::explorer::ExplorerCommand::RevealTab(tab.id));
     crate::menu::context_menu(&response, |ui| {
-        crate::menu::hide_lead_column(ui);
+        use crate::menu::{Mark, Symbol, Trailing, menu_row, separator};
+        if tab.connection.is_none() {
+            if tab.remote.is_some() || tab.doc.path.is_some() {
+                if Symbol::Folder.row(
+                    ui,
+                    if tab.remote.is_some() {
+                        tr!("Show on server", "Sunucuda göster")
+                    } else {
+                        tr!("Show in folder", "Klasörde göster")
+                    },
+                ) && let Some(cmd) = context_reveal(tab)
+                {
+                    cmds.push(AppCommand::Explorer(cmd));
+                }
+                if Symbol::Path.row(ui, tr!("Copy path", "Yolu kopyala")) {
+                    if let Some(origin) = &tab.remote {
+                        ui.ctx().copy_text(origin.path.clone());
+                    } else if let Some(path) = &tab.doc.path {
+                        ui.ctx().copy_text(path.display().to_string());
+                    }
+                }
+                separator(ui);
+            }
+            if tab.text_editor()
+                && menu_row(
+                    ui,
+                    crate::remote::save_label(),
+                    Mark::Action(Symbol::Upload),
+                    &Trailing::Nothing,
+                    !app.remote.writing(tab.id),
+                )
+                .clicked()
+            {
+                cmds.push(AppCommand::SaveToServer(tab.id));
+            }
+            #[cfg(windows)]
+            if let Some((id, path)) = app.remote.ssh_target(tab)
+                && Symbol::Terminal.row(ui, tr!("Open SSH terminal", "SSH terminali aç"))
+            {
+                cmds.push(AppCommand::SshFolder(id.into(), path.into()));
+            }
+        }
         reopen_item(ui, app, cmds);
-        if tab.text_editor()
-            && crate::menu::menu_row(
-                ui,
-                crate::remote::save_label(),
-                crate::menu::Mark::None,
-                &crate::menu::Trailing::Nothing,
-                !app.remote.writing(tab.id),
-            )
-            .clicked()
-        {
-            cmds.push(AppCommand::SaveToServer(tab.id));
-            ui.close();
-        }
-        #[cfg(windows)]
-        if let Some((id, path)) = app.remote.ssh_target(tab)
-            && crate::menu::plain_row(
-                ui,
-                tr!("Open SSH terminal", "SSH terminali aç"),
-                crate::menu::Mark::None,
-            )
-        {
-            cmds.push(AppCommand::SshFolder(id.into(), path.into()));
-        }
-        if crate::menu::menu_row(
+        separator(ui);
+        let shortcut = if active {
+            Trailing::shortcut_of(ui.ctx(), &AppCommand::CloseActiveTab)
+        } else {
+            Trailing::Nothing
+        };
+        if menu_row(
             ui,
-            if tab.remote.is_some() {
-                tr!("Show on server", "Sunucuda göster")
-            } else {
-                tr!("Show in folder", "Klasörde göster")
-            },
-            crate::menu::Mark::None,
-            &crate::menu::Trailing::Nothing,
-            tab.remote.is_some() || tab.doc.path.is_some(),
+            tr!("Close tab", "Sekmeyi kapat"),
+            Mark::Action(Symbol::Close),
+            &shortcut,
+            true,
         )
         .clicked()
         {
-            ui.close();
-            if let Some(cmd) = context_reveal(tab) {
-                cmds.push(AppCommand::Explorer(cmd));
-            }
+            cmds.push(AppCommand::CloseTab(tab.id));
         }
     });
 
@@ -389,6 +416,9 @@ fn tab_button(
         paint: rect,
         close_paint: close_rect,
         galley,
+        #[cfg(windows)]
+        connection: heading.map(|(kind, _)| kind),
+        icon_width,
         active,
         dirty: tab.doc.dirty,
         hovered: response.hovered() || close.hovered(),
@@ -526,7 +556,7 @@ fn title_rect(tab: &TabVisual) -> Rect {
     let rect = tab.paint;
     Rect::from_min_size(
         pos2(
-            rect.left() + TITLE_INSET,
+            rect.left() + TITLE_INSET + tab.icon_width,
             rect.center().y - tab.galley.size().y / 2.0 + TITLE_DROP,
         ),
         tab.galley.size(),
@@ -582,6 +612,14 @@ fn paint_tab(ui: &egui::Ui, tab: &TabVisual) {
     } else {
         visuals.weak_text_color()
     };
+    #[cfg(windows)]
+    if let Some(kind) = tab.connection {
+        kind.paint(
+            painter,
+            pos2(rect.left() + TITLE_INSET + 8., rect.center().y + TITLE_DROP),
+            ui.visuals().dark_mode,
+        );
+    }
     let text_pos = title_rect(tab).min;
     painter.galley(text_pos, tab.galley.clone(), text_color);
 
@@ -628,7 +666,6 @@ fn new_tab_button(ui: &mut egui::Ui, app: &RustdownApp, cmds: &mut Vec<AppComman
         }
     }
     crate::menu::context_menu(&response, |ui| {
-        crate::menu::hide_lead_column(ui);
         reopen_item(ui, app, cmds);
     });
     if response

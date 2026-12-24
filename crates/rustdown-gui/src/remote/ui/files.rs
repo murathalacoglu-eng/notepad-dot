@@ -337,35 +337,25 @@ impl Parents<'_> {
     }
 }
 
-fn shortcut_row(ui: &mut egui::Ui, label: &str, shortcut: &str, enabled: bool) -> bool {
-    menu::menu_row(
-        ui,
-        label,
-        menu::Mark::None,
-        &menu::Trailing::Shortcut(shortcut.to_owned()),
-        enabled,
-    )
-    .clicked()
-}
-
 fn folder_menu(
     ui: &mut egui::Ui,
     dir: &str,
     clip: Option<&RemoteClipboard>,
     command: &mut Option<Command>,
 ) {
-    if menu::plain_row(ui, tr!("New file", "Yeni dosya"), menu::Mark::None) {
+    if menu::Symbol::Add.row(ui, tr!("New file", "Yeni dosya")) {
         *command = Some(Command::Name(dir.to_owned(), String::new(), NameMode::File));
     }
-    if menu::plain_row(ui, tr!("New folder", "Yeni klasör"), menu::Mark::None) {
+    if menu::Symbol::NewFolder.row(ui, tr!("New folder", "Yeni klasör")) {
         *command = Some(Command::Name(
             dir.to_owned(),
             String::new(),
             NameMode::Folder,
         ));
     }
+    menu::separator(ui);
     let paste = clip.and_then(|c| transfer_command(&c.source, dir, c.cut));
-    if shortcut_row(ui, tr!("Paste", "Yapıştır"), "Ctrl+V", paste.is_some()) {
+    if menu::Symbol::Paste.key(ui, tr!("Paste", "Yapıştır"), "Ctrl+V", paste.is_some()) {
         *command = paste;
     }
 }
@@ -443,12 +433,11 @@ fn row_menu(
     options: &RowOptions<'_>,
     command: &mut Option<Command>,
 ) {
-    use menu::{Mark::None as Plain, plain_row};
-    menu::hide_lead_column(ui);
-    if plain_row(ui, tr!("Open", "Aç"), Plain) {
+    if menu::Symbol::Open.row(ui, tr!("Open", "Aç")) {
         *command = Some(open(path, e.dir));
     }
-    if options.shell && plain_row(ui, tr!("Open SSH terminal", "SSH terminali aç"), Plain) {
+    if options.shell && menu::Symbol::Terminal.row(ui, tr!("Open SSH terminal", "SSH terminali aç"))
+    {
         *command = Some(Command::Shell(if e.dir {
             path.into()
         } else {
@@ -456,7 +445,7 @@ fn row_menu(
         }));
     }
     if e.dir {
-        if plain_row(ui, tr!("Download", "İndir"), Plain)
+        if menu::Symbol::Download.row(ui, tr!("Download", "İndir"))
             && let Some(folder) = rfd::FileDialog::new()
                 .set_title(tr!("Choose destination folder", "Hedef klasörü seçin"))
                 .pick_folder()
@@ -467,13 +456,13 @@ fn row_menu(
             ));
         }
     } else {
-        if plain_row(ui, tr!("Download", "İndir"), Plain)
+        if menu::Symbol::Download.row(ui, tr!("Download", "İndir"))
             && let Some(file) = rfd::FileDialog::new().set_file_name(&e.name).save_file()
         {
             *command = Some(Command::Request(path.to_owned(), Action::Download(file)));
         }
         if let Some(dest) = options.paired
-            && plain_row(ui, tr!("Local folder", "Yerel klasör"), Plain)
+            && menu::Symbol::Folder.row(ui, tr!("Local folder", "Yerel klasör"))
         {
             if dest.is_file() {
                 *command = Some(Command::SelectFile(dest.to_path_buf()));
@@ -485,17 +474,18 @@ fn row_menu(
             }
         }
     }
-    if plain_row(ui, tr!("Copy path", "Yolu kopyala"), Plain) {
+    if menu::Symbol::Path.row(ui, tr!("Copy path", "Yolu kopyala")) {
         ui.ctx().copy_text(path.to_owned());
     }
     if !options.readonly {
         menu::separator(ui);
-        if shortcut_row(ui, tr!("Cut", "Kes"), "Ctrl+X", true) {
+        if menu::Symbol::Cut.key(ui, tr!("Cut", "Kes"), "Ctrl+X", true) {
             *command = Some(clipboard_command(path, true));
         }
-        if shortcut_row(ui, tr!("Copy", "Kopyala"), "Ctrl+C", true) {
+        if menu::Symbol::Copy.key(ui, tr!("Copy", "Kopyala"), "Ctrl+C", true) {
             *command = Some(clipboard_command(path, false));
         }
+        menu::separator(ui);
         folder_menu(
             ui,
             if e.dir { path } else { parent_dir(path) },
@@ -510,8 +500,7 @@ fn row_menu(
 }
 
 impl Remote {
-    pub(crate) fn panel_header(&mut self, ui: &mut egui::Ui) {
-        ui.spacing_mut().item_spacing.x = 3.;
+    pub(super) fn ftp_picker(&mut self, ui: &mut egui::Ui) {
         let mut picked = None;
         let title = tr!("Accounts", "Hesaplar");
         let current = self
@@ -520,7 +509,7 @@ impl Remote {
             .and_then(|id| self.get(id))
             .map_or(title, |a| a.name.as_str());
         egui::ComboBox::from_id_salt("ftp_accounts")
-            .width((ui.available_width() - 59.).max(55.))
+            .width(ui.available_width().max(35.))
             .truncate()
             .selected_text(current)
             .show_ui(ui, |ui| {
@@ -545,21 +534,6 @@ impl Remote {
             .on_hover_text(title);
         if let Some(id) = picked {
             self.open_panel(id);
-        }
-        if icon_button(ui, Icon::Add, tr!("New connection", "Yeni bağlantı")).clicked() {
-            self.manager = true;
-            self.message.clear();
-            self.draft = Some(super::Account::new());
-        }
-        if icon_button(
-            ui,
-            Icon::Accounts,
-            tr!("Manage accounts", "Hesapları yönet"),
-        )
-        .clicked()
-        {
-            self.manager = true;
-            self.message.clear();
         }
     }
     fn account_rows(&mut self, ui: &mut egui::Ui) {
@@ -609,12 +583,17 @@ impl Remote {
                         }
                     }
                     menu::context_menu(&response, |ui| {
+                        use menu::Symbol;
+                        let (icon, label) = if expanded {
+                            (Symbol::Disconnect, tr!("Disconnect", "Bağlantıyı kes"))
+                        } else {
+                            (Symbol::Connect, tr!("Connect", "Bağlan"))
+                        };
+                        if icon.row(ui, label) {
+                            picked = Some(id.clone());
+                        }
                         if !expanded
-                            && menu::plain_row(
-                                ui,
-                                tr!("Open in second pane", "İkinci panelde aç"),
-                                menu::Mark::None,
-                            )
+                            && Symbol::Move.row(ui, tr!("Open in second pane", "İkinci panelde aç"))
                         {
                             if !self.views.contains_key(&id) && !self.busy(&id) {
                                 self.browse(&id, dest.clone());
@@ -625,33 +604,16 @@ impl Remote {
                         if self
                             .get(&id)
                             .is_some_and(crate::remote::Account::shell_enabled)
-                            && menu::plain_row(
-                                ui,
-                                tr!("Open SSH terminal", "SSH terminali aç"),
-                                menu::Mark::None,
-                            )
+                            && Symbol::Terminal
+                                .row(ui, tr!("Open SSH terminal", "SSH terminali aç"))
                         {
                             self.ssh.open(&id, None, false);
                         }
-                        if menu::plain_row(
-                            ui,
-                            if expanded {
-                                tr!("Disconnect", "Bağlantıyı kes")
-                            } else {
-                                tr!("Connect", "Bağlan")
-                            },
-                            menu::Mark::None,
-                        ) {
-                            picked = Some(id.clone());
-                        }
-                        if menu::plain_row(
-                            ui,
-                            tr!("Edit connection", "Bağlantıyı düzenle"),
-                            menu::Mark::None,
-                        ) {
-                            self.draft = self.get(&id).cloned();
-                            self.manager = true;
-                            self.message.clear();
+                        if let Some(action) = self
+                            .get(&id)
+                            .and_then(|a| super::accounts::account_menu(ui, a))
+                        {
+                            self.account_action(&id, action, super::Scope::Files);
                         }
                     });
                     response.on_hover_text(format!(
@@ -723,9 +685,9 @@ impl Remote {
                         .add_sized([24., 24.], egui::Button::new("•••").frame(false))
                         .on_hover_text(tr!("More actions", "Diğer işlemler"));
                     menu::popup_menu(&more).show(|ui| {
-                        files = menu::plain_row(ui, upload, menu::Mark::None);
-                        folders = menu::plain_row(ui, folder, menu::Mark::None);
-                        fold = menu::plain_row(ui, collapse, menu::Mark::None);
+                        files = menu::Symbol::Upload.row(ui, upload);
+                        folders = menu::Symbol::NewFolder.row(ui, folder);
+                        fold = menu::Symbol::Collapse.row(ui, collapse);
                         if files || folders || fold {
                             ui.close();
                         }
@@ -771,7 +733,7 @@ impl Remote {
                     let list = self.desktop.places.remote.entry(id.to_owned()).or_default();
                     favorite_menu(ui, &favorite, list);
                     for p in list.iter() {
-                        if menu::plain_row(ui, &format!("★ {p}"), menu::Mark::None) {
+                        if menu::Symbol::Favorite.row(ui, p) {
                             command = Some(open(p, true));
                         }
                     }
@@ -804,7 +766,7 @@ impl Remote {
             if menu::plain_row(
                 ui,
                 tr!("Compare with local folder…", "Yerel klasörle karşılaştır…"),
-                menu::Mark::None,
+                menu::Mark::Action(menu::Symbol::Move),
             ) {
                 let mut picker = rfd::FileDialog::new();
                 if let Some(a) = self.get(id)
@@ -832,7 +794,7 @@ impl Remote {
             }
             ui.data_mut(|d| d.insert_temp(address_id, address));
             for p in list.iter() {
-                if menu::plain_row(ui, &format!("★ {p}"), menu::Mark::None) {
+                if menu::Symbol::Favorite.row(ui, p) {
                     command = Some(open(p, true));
                 }
             }
@@ -843,12 +805,12 @@ impl Remote {
                 && menu::plain_row(
                     ui,
                     tr!("Open SSH terminal", "SSH terminali aç"),
-                    menu::Mark::None,
+                    menu::Mark::Action(menu::Symbol::Terminal),
                 )
             {
                 self.ssh.open(id, Some(dir.to_owned()), true);
             }
-            if menu::plain_row(ui, tr!("Copy path", "Yolu kopyala"), menu::Mark::None) {
+            if menu::Symbol::Path.row(ui, tr!("Copy path", "Yolu kopyala")) {
                 ui.ctx().copy_text(dir.to_owned());
             }
             if !readonly {
@@ -970,7 +932,6 @@ impl Remote {
                 );
                 folder_target(ui, &blank, &id, &dir, view.clipboard.as_ref(), &mut command);
                 menu::context_menu(&blank, |ui| {
-                    menu::hide_lead_column(ui);
                     folder_menu(ui, &dir, view.clipboard.as_ref(), &mut command);
                 });
             }
@@ -1274,7 +1235,7 @@ fn favorite_menu(ui: &mut egui::Ui, dir: &str, list: &mut Vec<String>) {
         } else {
             tr!("Add favorite", "Favorilere ekle")
         },
-        menu::Mark::None,
+        menu::Mark::Action(menu::Symbol::Favorite),
     ) {
         if saved {
             list.retain(|p| p != dir);

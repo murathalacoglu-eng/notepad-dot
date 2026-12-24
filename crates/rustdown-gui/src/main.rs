@@ -51,6 +51,8 @@ mod clipboard;
 mod closed_tabs;
 mod code;
 mod commands;
+#[cfg(windows)]
+mod connection_icon;
 mod crash_report;
 mod diagnostics;
 mod dialog;
@@ -727,22 +729,28 @@ impl eframe::App for RustdownApp {
         // upwards, side panels inwards, then the central panel fills the rest.
         // Row 1: icon, tabs, caption buttons.  Row 2: menus, formatting
         // controls, settings.  Focus mode shows only the document.
-        if !self.focus_mode {
-            self.show_title_bar(ctx);
-            self.show_menu_bar(ctx);
-            self.show_status_bar(ctx);
-        }
-        self.remote_status(ctx);
-        if self.focus_mode {
-            self.desktop_frame(ctx);
-        } else {
-            self.show_explorer_panel(ctx);
-        }
         #[cfg(windows)]
-        self.show_terminal(ctx);
-        self.code_panels(ctx);
-        if self.search.visible && self.tab().text_editor() {
-            self.show_search_bar(ctx);
+        let session_only = self.remote.work.fullscreen();
+        #[cfg(not(windows))]
+        let session_only = false;
+        if !session_only {
+            if !self.focus_mode {
+                self.show_title_bar(ctx);
+                self.show_menu_bar(ctx);
+                self.show_status_bar(ctx);
+            }
+            self.remote_status(ctx);
+            if self.focus_mode {
+                self.desktop_frame(ctx);
+            } else {
+                self.show_explorer_panel(ctx);
+            }
+            #[cfg(windows)]
+            self.show_terminal(ctx);
+            self.code_panels(ctx);
+            if self.search.visible && self.tab().text_editor() {
+                self.show_search_bar(ctx);
+            }
         }
         #[cfg(windows)]
         self.workspace_frame(ctx);
@@ -774,7 +782,7 @@ impl eframe::App for RustdownApp {
         self.show_quick_open(ctx);
         self.show_focus_hint(ctx);
         self.show_toast(ctx);
-        if !self.focus_mode {
+        if !self.focus_mode && !session_only {
             title_bar::show_resize_edges(ctx);
         }
         #[cfg(windows)]

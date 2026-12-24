@@ -100,7 +100,13 @@ pub(crate) fn paint(
 }
 
 /// [`paint`] for any character of the icon family.
-fn paint_char(painter: &Painter, chr: char, center: Pos2, size: f32, color: Color32) -> bool {
+pub(crate) fn paint_char(
+    painter: &Painter,
+    chr: char,
+    center: Pos2,
+    size: f32,
+    color: Color32,
+) -> bool {
     let font_id = FontId::new(size, ui_style::icon_family());
     let available = painter.ctx().fonts_mut(|fonts| {
         fonts.definitions().families.contains_key(&font_id.family) && fonts.has_glyph(&font_id, chr)

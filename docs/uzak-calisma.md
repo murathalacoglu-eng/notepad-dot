@@ -14,6 +14,10 @@ Sağ kenardaki **RDP**, **VNC** veya **TARAYICI** sekmesini açın. Sekmeyi baş
 
 ## Bağlantıları düzenleme
 
+- FTP/SFTP, SSH, RDP, VNC ve TARAYICI panellerinde **+** düğmesinin sağındaki **Hesapları yönet** simgesine tıklayın. İlgili hesap listesi açılır. Üstteki sekmelerden diğer bağlantı türlerine geçebilirsiniz.
+- Hesaba sağ tıklayarak bağlantı açabilir, adresi kopyalayabilir, kaydı düzenleyebilir veya kaldırabilirsiniz. **Çoğalt** ile açılan yeni formda parolayı yeniden girin.
+- Kayıtlı VNC hesabına çift tıkladığınızda bağlantı doğrudan başlar. Parola yoksa veya sunucu parolayı reddederse giriş penceresi açılır. **Parolayı hatırla** işaretliyse düzeltilen parola başarılı bağlantıdan sonra saklanır.
+- **F11** etkin uzak masaüstünü tek başına tam ekranda gösterir. Önceki düzene dönmek için tekrar **F11** tuşuna basın.
 - Kayda bir kere tıklayınca adres ve notlar görünür. Çift tıklama bağlantıyı açar. Aynı hedef ve kullanıcı için açık sekmeye geçersiniz. Bağlantı henüz kuruluyorsa o sekmede bekleyebilir veya **×** ile iptal edebilirsiniz. Başarısız bir bağlantıyı yeniden denediğinizde aynı sekme kullanılır.
 - **F2** kaydı düzenler. **Delete** ile seçilen kaydı kaldırabilirsiniz. Geçmiş bölümünden silme işlemi kayıtlı hesabı korur.
 - Grup alanına `Firma/Ofis/Sunucular` yazın veya yanındaki okla mevcut gruplardan birini seçin. Kaydı başka gruba sürükleyerek taşıyın. Ctrl tuşunu basılı tutarak sürüklerseniz kopyası oluşturulur. Bir grubu sildiğinizde içindeki hesaplar ana listeye taşınır.
@@ -40,7 +44,9 @@ Yedek FTP, FTPS, SFTP, SSH, RDP, VNC ve tarayıcı kayıtlarını, bağlantı ay
 ## Pano ve dosyalar
 
 - RDP için **Panoyu paylaş** seçeneğini açın. Uzak bilgisayarın ilkeleri ve istemci destekliyorsa metin ve dosyaları iki yönde kopyalayabilirsiniz. Yerel sürücüler otomatik paylaşılmaz.
-- VNC görüntüsüne tıklayarak klavyeyi uzak masaüstüne yönlendirin. **Ctrl+Alt+Del** düğmesi tuşları uzak makineye gönderir. Metin panosu için iki tarafta da paylaşım açık olmalıdır. Gömülü VNC üzerinden dosya kopyalama desteklenmez. **FTP/SFTP** düğmesi ayrı aktarım panelini açar. Doğru hesabı ve hedefi seçin.
+- **KLASÖRLER** panelinden bir veya daha fazla dosyayı ya da klasörü RDP oturumuna sürükleyin. Bırakınca dosyalar Windows panosuna alınır. Uzak bilgisayarda istediğiniz klasörü açıp **Ctrl+V** ile yapıştırın.
+- VNC görüntüsüne tıklayarak klavyeyi uzak masaüstüne yönlendirin. **Ctrl+Alt+Del** düğmesi tuşları uzak makineye gönderir. Metin panosu için iki tarafta da paylaşım açık olmalıdır.
+- **KLASÖRLER** panelinden VNC oturumuna dosya bırakın veya dosyaları kopyalayıp **FTP/SFTP → Dosyaları yapıştır** seçeneğini kullanın. Pano paylaşımı açık, salt okunur mod kapalı olmalıdır. VNC ile aynı sunucu adına veya IP adresine kayıtlı, yazılabilir bir FTP/SFTP hesabı seçin. Hedef yolu kontrol edip **Yükle** düğmesine basın. Bu yol FTP/SFTP hesabının görebildiği klasörlere göredir. Uzak masaüstünde açık olan klasör otomatik seçilmez.
 - VNC ekranında **1:1** ile gerçek boyuta geçin. Tekrar tıklayarak pencereye sığdırın. **Yenile** sunucudan tüm görüntüyü yeniden ister. **⋯ → Salt okunur** seçeneğiyle uzak bilgisayara fare ve klavye girdisi göndermeden ekranı izleyebilirsiniz. Dar sekmelerde araçlara **VNC** menüsünden erişebilirsiniz.
 - Bu VNC istemcisi şifrelenmemiş bağlantı kullanır. Güvendiğiniz ağda veya VPN üzerinden kullanın.
 

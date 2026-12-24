@@ -10,6 +10,7 @@ enum Engine {
     Rdp(Rdp),
     Web(Web),
     Vnc(viewer::Viewer),
+    Rejected,
     Failed(String),
 }
 pub(super) struct Session {
@@ -22,9 +23,15 @@ pub(super) struct Session {
     recorded: bool,
     temporary_trust: Option<super::Certificate>,
     was_saved: bool,
+    replace: Option<zeroize::Zeroizing<String>>,
 }
 impl Session {
-    fn new(p: Profile, was_saved: bool) -> Self {
+    fn new(p: Profile, saved: Option<&Profile>) -> Self {
+        let replace = saved
+            .filter(|item| {
+                item.same(&p) && p.kind == Kind::Vnc && p.remember && item.password != p.password
+            })
+            .map(|item| zeroize::Zeroizing::new(item.password.clone()));
         Self {
             address: p.address(),
             last_url: String::new(),
@@ -34,7 +41,8 @@ impl Session {
             zoom: 1.,
             recorded: false,
             temporary_trust: None,
-            was_saved,
+            was_saved: saved.is_some(),
+            replace,
         }
     }
     fn start(&mut self, parent: isize, ctx: &Context, rect: egui::Rect) {
@@ -62,7 +70,7 @@ impl Session {
         self.profile.same_target(p)
     }
     pub(super) const fn failed(&self) -> bool {
-        matches!(self.engine, Engine::Failed(_))
+        matches!(self.engine, Engine::Failed(_) | Engine::Rejected)
     }
     fn label(&self) -> String {
         format!("{}  ·  {}", self.profile.kind.label(), self.profile.name)
@@ -70,7 +78,7 @@ impl Session {
     fn poll(&mut self, ctx: &Context, foreground: bool) -> bool {
         let mut failure = None;
         match &mut self.engine {
-            Engine::Boot | Engine::Failed(_) => return false,
+            Engine::Boot | Engine::Rejected | Engine::Failed(_) => return false,
             Engine::Web(w) => {
                 let s = w.data();
                 if !s.error.is_empty() {
@@ -100,7 +108,14 @@ impl Session {
                 Err(e) => failure = Some(e),
             },
             Engine::Vnc(v) => {
-                v.poll(ctx, foreground);
+                if v.poll(ctx, foreground) {
+                    use zeroize::Zeroize as _;
+                    self.profile.password.zeroize();
+                    self.replace = None;
+                    self.engine = Engine::Rejected;
+                    self.ready = false;
+                    return false;
+                }
                 if !v.error.is_empty() {
                     failure = Some(v.error.clone());
                 }
@@ -121,6 +136,14 @@ impl Session {
             false
         }
     }
+    const fn accepts_files(&self) -> bool {
+        self.ready
+            && match &self.engine {
+                Engine::Rdp(_) => self.profile.clipboard,
+                Engine::Vnc(v) => v.accepts_files(),
+                _ => false,
+            }
+    }
     fn place(&mut self, area: Option<egui::Rect>, scale: f32) {
         match &mut self.engine {
             Engine::Web(w) => w.place(area, scale),
@@ -130,6 +153,19 @@ impl Session {
     }
 }
 impl Workspace {
+    pub(crate) const fn fullscreen(&self) -> bool {
+        self.fullscreen.is_some()
+    }
+    fn toggle_fullscreen(&mut self, ctx: &Context, id: u64) {
+        let enable = if let Some((_, previous)) = self.fullscreen.take() {
+            previous
+        } else {
+            self.fullscreen = Some((id, ctx.input(|i| i.viewport().fullscreen.unwrap_or(false))));
+            true
+        };
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(enable));
+        ctx.request_repaint();
+    }
     pub(crate) fn confirm_exit(&mut self) -> bool {
         if std::mem::take(&mut self.exit_ok) || self.sessions.is_empty() {
             return true;
@@ -141,6 +177,15 @@ impl Workspace {
         let Some(s) = self.sessions.get_mut(&id) else {
             return false;
         };
+        if self.fullscreen.is_some() && s.ready {
+            let area = ui.available_rect_before_wrap();
+            match &mut s.engine {
+                Engine::Vnc(v) => v.show(ui),
+                Engine::Rdp(_) | Engine::Web(_) => self.shown.push((id, area)),
+                _ => {}
+            }
+            return false;
+        }
         let mut close = false;
         let mut edit = false;
         let mut restart = false;
@@ -155,7 +200,7 @@ impl Workspace {
             ui.spacing_mut().interact_size = egui::vec2(25., 26.);
             let color = if s.ready {
                 egui::Color32::from_rgb(31, 166, 109)
-            } else if matches!(s.engine, Engine::Failed(_)) {
+            } else if s.failed() {
                 ui.visuals().error_fg_color
             } else {
                 egui::Color32::from_rgb(217, 151, 22)
@@ -270,13 +315,24 @@ impl Workspace {
                             v.controls(ui);
                         });
                     }
-                    if wide
-                        && ui
-                            .button("FTP/SFTP")
-                            .on_hover_text(tr!("Transfers", "Aktarımlar"))
-                            .clicked()
-                    {
-                        self.show_transfer = true;
+                    if wide {
+                        ui.menu_button("FTP/SFTP", |ui| {
+                            use crate::menu::Symbol;
+                            if Symbol::Folder.row(ui, tr!("Show in sidebar", "Yan panelde göster"))
+                            {
+                                self.show_transfer = true;
+                                ui.close();
+                            }
+                            if Symbol::Paste.key(
+                                ui,
+                                tr!("Paste files", "Dosyaları yapıştır"),
+                                "Ctrl+V",
+                                s.ready && v.accepts_files(),
+                            ) {
+                                self.paste_files = Some(id);
+                                ui.close();
+                            }
+                        });
                     }
                 }
                 if !compact
@@ -301,7 +357,12 @@ impl Workspace {
             {
                 self.open_notes = !self.open_notes;
             }
-            if !compact && ui.button("⛶").on_hover_text("F11").clicked() {
+            if !compact
+                && ui
+                    .add_enabled(s.ready, egui::Button::new("⛶"))
+                    .on_hover_text("F11")
+                    .clicked()
+            {
                 capture = true;
             }
             close = ui
@@ -309,11 +370,8 @@ impl Workspace {
                 .on_hover_text(tr!("Disconnect", "Bağlantıyı kes"))
                 .clicked();
         });
-        if capture {
-            ui.ctx()
-                .send_viewport_cmd(egui::ViewportCommand::Fullscreen(
-                    !ui.input(|i| i.viewport().fullscreen.unwrap_or(false)),
-                ));
+        if capture && s.ready {
+            self.expand = Some(id);
         }
         if self.open_notes {
             ui.add(egui::Label::new(s.profile.notes.as_str()).wrap());
@@ -338,6 +396,16 @@ impl Workspace {
             self.dialog = Some(Dialog::Edit(copy));
         }
         ui.separator();
+        if s.profile.kind == Kind::Rdp
+            && self
+                .paste_hint
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(8))
+        {
+            ui.strong(tr!(
+                "Files copied. Press Ctrl+V inside the remote folder.",
+                "Dosyalar panoda. Uzak klasörde Ctrl+V ile yapıştırın."
+            ));
+        }
         let rect = ui.available_rect_before_wrap();
         if rect.width() < 40. || rect.height() < 40. {
             return close;
@@ -418,7 +486,15 @@ impl Workspace {
                     ui.heading(&s.profile.name);
                     ui.colored_label(ui.visuals().error_fg_color, e.as_str());
                     if ui.button(tr!("Retry", "Yeniden dene")).clicked() {
-                        s.engine = Engine::Boot;
+                        if s.profile.kind == Kind::Vnc && s.profile.password.is_empty() {
+                            self.dialog = Some(Dialog::Login {
+                                profile: s.profile.clone(),
+                                rejected: false,
+                                focus: true,
+                            });
+                        } else {
+                            s.engine = Engine::Boot;
+                        }
                     }
                     if ui
                         .button(tr!("Edit connection", "Bağlantıyı düzenle"))
@@ -440,7 +516,7 @@ impl Workspace {
                         ui.spinner();
                     }
                 }
-                Engine::Boot => {}
+                Engine::Rejected | Engine::Boot => {}
             }
         }
         close
@@ -448,6 +524,12 @@ impl Workspace {
 }
 impl RustdownApp {
     pub(crate) fn workspace_keys(&mut self, ctx: &Context) -> bool {
+        let active = self.tab().id;
+        if let Some((id, _)) = self.remote.work.fullscreen
+            && (id != active || self.remote.work.sessions.get(&id).is_none_or(|s| !s.ready))
+        {
+            self.remote.work.toggle_fullscreen(ctx, id);
+        }
         if self.remote.work.modal() {
             return true;
         }
@@ -479,10 +561,56 @@ impl RustdownApp {
             }
             return true;
         }
-        if shortcut == Some(122) || ctx.input(|i| i.key_pressed(Key::F11)) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(
-                !ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)),
-            ));
+        let native = self.remote.work.sessions.iter_mut().find_map(|(tab, s)| {
+            if let Engine::Rdp(client) = &mut s.engine
+                && client.take_fullscreen()
+            {
+                Some(*tab)
+            } else {
+                None
+            }
+        });
+        let f11 = ctx.input(|i| {
+            i.events.iter().any(|e| {
+                matches!(
+                    e,
+                    egui::Event::Key {
+                        key: Key::F11,
+                        pressed: true,
+                        repeat: false,
+                        ..
+                    }
+                )
+            })
+        });
+        if let Some(tab) = self
+            .remote
+            .work
+            .expand
+            .take()
+            .or(native)
+            .or_else(|| (shortcut == Some(122) || f11).then_some(id))
+            && (tab == id || self.remote.work.split.contains(&tab))
+            && self.remote.work.sessions.get(&tab).is_some_and(|s| s.ready)
+        {
+            if let Some(index) = self.tab_index(tab)
+                && tab != id
+            {
+                if let Some(other) = self
+                    .remote
+                    .work
+                    .split
+                    .iter_mut()
+                    .find(|other| **other == tab)
+                {
+                    *other = id;
+                }
+                self.activate_tab(index);
+            }
+            self.remote.work.toggle_fullscreen(ctx, tab);
+            return true;
+        }
+        if ctx.input(|i| i.key_pressed(Key::F11)) {
             return true;
         }
         let ctrl = ctx.input(|i| i.modifiers.ctrl);
@@ -544,7 +672,7 @@ impl RustdownApp {
                     .book
                     .items
                     .iter()
-                    .any(|item| item.id == p.id);
+                    .find(|item| item.id == p.id);
                 if let Some(session) = self.remote.work.sessions.get_mut(&self.tabs[index].id)
                     && session.failed()
                 {
@@ -562,7 +690,7 @@ impl RustdownApp {
                     .book
                     .items
                     .iter()
-                    .any(|item| item.id == p.id);
+                    .find(|item| item.id == p.id);
                 let s = Session::new(p, saved);
                 let tab = Tab {
                     connection: Some(s.label()),
@@ -585,7 +713,11 @@ impl RustdownApp {
         for (tab, s) in &mut work.sessions {
             if s.poll(
                 ctx,
-                !block && (*tab == id || active_workspace && work.split.contains(tab)),
+                !block
+                    && (*tab == id
+                        || active_workspace
+                            && work.fullscreen.is_none()
+                            && work.split.contains(tab)),
             ) {
                 work.book.record(&s.profile);
                 if s.profile.kind != Kind::Browser {
@@ -595,7 +727,13 @@ impl RustdownApp {
                         .iter_mut()
                         .find(|item| item.id == s.profile.id)
                     {
-                        if item.same(&s.profile) && item.password.is_empty() && s.profile.remember {
+                        if item.same(&s.profile)
+                            && s.profile.remember
+                            && (item.password.is_empty()
+                                || s.replace
+                                    .as_ref()
+                                    .is_some_and(|before| **before == item.password))
+                        {
                             item.password.clone_from(&s.profile.password);
                             item.remember = true;
                         }
@@ -606,15 +744,31 @@ impl RustdownApp {
                 if let Some(t) = self.tabs.iter_mut().find(|t| t.id == *tab) {
                     t.connection = Some(s.label());
                 }
+                s.replace = None;
                 work.dirty = true;
+            }
+            if *tab == id && !block && work.dialog.is_none() && matches!(s.engine, Engine::Rejected)
+            {
+                s.engine = Engine::Failed(super::rejected_message().into());
+                work.dialog = Some(Dialog::Login {
+                    profile: s.profile.clone(),
+                    rejected: true,
+                    focus: true,
+                });
             }
         }
         if !work.sessions.contains_key(&id) {
             return;
         }
         let mut close = None;
-        egui::CentralPanel::default().show(ctx, |ui| {
-            if work.sessions.len() > 1 {
+        let mut file_drop = None;
+        let fullscreen = work.fullscreen();
+        let mut panel = egui::CentralPanel::default();
+        if fullscreen {
+            panel = panel.frame(egui::Frame::NONE.fill(egui::Color32::BLACK));
+        }
+        panel.show(ctx, |ui| {
+            if !fullscreen && work.sessions.len() > 1 {
                 ui.horizontal(|ui| {
                     if ui.selectable_label(work.split.is_empty(), "1").clicked() {
                         work.split.clear();
@@ -642,7 +796,7 @@ impl RustdownApp {
             work.split
                 .retain(|other| work.sessions.contains_key(other) && *other != id);
             let ids: Vec<_> = std::iter::once(id)
-                .chain(work.split.iter().copied())
+                .chain(work.split.iter().copied().filter(|_| !fullscreen))
                 .collect();
             let area = ui.available_rect_before_wrap();
             let cols = if ids.len() > 2 || ids.len() == 2 && work.vertical {
@@ -657,11 +811,79 @@ impl RustdownApp {
                     area.min + egui::vec2((i % cols) as f32 * cell.x, (i / cols) as f32 * cell.y),
                     cell,
                 )
-                .shrink(2.);
+                .shrink(if fullscreen { 0. } else { 2. });
                 ui.scope_builder(egui::UiBuilder::new().id_salt(t).max_rect(rect), |ui| {
                     ui.set_clip_rect(rect);
                     if block {
                         ui.disable();
+                    }
+                    if !block
+                        && let Some(session) = work.sessions.get(&t)
+                        && session.ready
+                        && session.profile.kind != Kind::Browser
+                    {
+                        if let Some(source) = egui::DragAndDrop::payload::<std::path::PathBuf>(ctx)
+                        {
+                            let accepts = session.accepts_files();
+                            let prompt = if !accepts {
+                                tr!(
+                                    "Clipboard sharing is off or this session is read-only.",
+                                    "Pano paylaşımı kapalı veya oturum salt okunur."
+                                )
+                            } else if session.profile.kind == Kind::Rdp {
+                                tr!(
+                                    "Drop to copy, then paste in the remote folder with Ctrl+V",
+                                    "Kopyalamak için bırakın, uzak klasörde Ctrl+V ile yapıştırın"
+                                )
+                            } else {
+                                tr!(
+                                    "Drop to choose an FTP/SFTP destination",
+                                    "FTP/SFTP hedefi seçmek için bırakın"
+                                )
+                            };
+                            let over = ui.rect_contains_pointer(rect);
+                            let ink = ui.visuals().text_color();
+                            ui.painter().rect_filled(
+                                rect,
+                                8.,
+                                ui.visuals()
+                                    .selection
+                                    .bg_fill
+                                    .gamma_multiply(if accepts && over { 0.18 } else { 0.07 }),
+                            );
+                            ui.centered_and_justified(|ui| {
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "{}\n{prompt}",
+                                        session.profile.name
+                                    ))
+                                    .color(ink)
+                                    .strong(),
+                                );
+                            });
+                            if over && accepts && ctx.input(|i| i.pointer.primary_released()) {
+                                let paths = crate::explorer_ui::manager::paths(ctx, &source);
+                                egui::DragAndDrop::clear_payload(ctx);
+                                file_drop = Some((
+                                    session.profile.kind,
+                                    session.profile.host.clone(),
+                                    paths,
+                                ));
+                            }
+                            return;
+                        }
+                        if session.accepts_files()
+                            && let Engine::Vnc(v) = &session.engine
+                            && v.focused()
+                            && ctx.input(|i| {
+                                i.events.iter().any(|e| matches!(e, egui::Event::Paste(_)))
+                                    || i.modifiers.ctrl && i.key_pressed(Key::V)
+                            })
+                            && let Some((paths, _)) = crate::win_ffi::clipboard_paths()
+                        {
+                            file_drop = Some((Kind::Vnc, session.profile.host.clone(), paths));
+                            return;
+                        }
                     }
                     if work.display(ui, t, parent) {
                         close = Some(t);
@@ -669,7 +891,26 @@ impl RustdownApp {
                 });
             }
         });
-        if std::mem::take(&mut work.show_transfer) {
+        if let Some(tab) = work.paste_files.take()
+            && let Some(session) = work.sessions.get(&tab)
+            && session.profile.kind == Kind::Vnc
+            && session.accepts_files()
+        {
+            if let Some((files, _)) = crate::win_ffi::clipboard_paths() {
+                file_drop = Some((Kind::Vnc, session.profile.host.clone(), files));
+            } else {
+                work.error = tr!(
+                    "Copy files or folders first.",
+                    "Önce dosya veya klasör kopyalayın."
+                )
+                .into();
+            }
+        }
+        let transfer = std::mem::take(&mut work.show_transfer);
+        if let Some((kind, host, files)) = file_drop {
+            self.remote.desktop_drop(ctx, kind, host, files);
+        }
+        if transfer {
             self.show_remote_sidebar();
         }
         if let Some(id) = close {
@@ -678,6 +919,7 @@ impl RustdownApp {
     }
     pub(crate) fn workspace_finish(&mut self, ctx: &Context) {
         let quit = self.remote.work.dialogs(ctx);
+        self.remote.desktop_upload_sheet(ctx);
         let blocked = self.dialog_open() || self.show_about || egui::Popup::is_any_open(ctx);
         let work = &mut self.remote.work;
         for (id, session) in &mut work.sessions {
@@ -693,5 +935,73 @@ impl RustdownApp {
         if quit {
             self.request_exit();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn f11_is_reversible_for_one_session_and_leaves_the_layout_untouched() -> Result<(), String> {
+        for kind in [Kind::Vnc, Kind::Rdp] {
+            let mut app = RustdownApp::default();
+            let ctx = crate::test_harness::Harness::new().ctx;
+            let id = app.tab().id;
+            let mut s = Session::new(Profile::quick(kind, "fixture.example")?, None);
+            s.ready = true;
+            app.remote.work.sessions.insert(id, s);
+            app.remote.work.split = vec![id + 1];
+            // Press, auto-repeat while held, release, then press again.
+            for (step, (pressed, expected)) in
+                [(true, true), (true, true), (false, true), (true, false)]
+                    .into_iter()
+                    .enumerate()
+            {
+                let mut input = crate::diagnostics::diagnostics_raw_input();
+                input.events.push(egui::Event::Key {
+                    key: Key::F11,
+                    physical_key: None,
+                    pressed,
+                    repeat: step == 1,
+                    modifiers: egui::Modifiers::NONE,
+                });
+                let _ = ctx.run(input, |ctx| {
+                    app.workspace_keys(ctx);
+                });
+                assert_eq!(
+                    app.remote.work.fullscreen(),
+                    expected,
+                    "{kind:?} step {step}"
+                );
+                assert_eq!(app.remote.work.split, vec![id + 1]);
+            }
+        }
+        Ok(())
+    }
+    #[test]
+    fn vnc_retry_is_prompted_once_in_the_existing_tab() -> Result<(), String> {
+        let mut app = RustdownApp::default();
+        let ctx = crate::test_harness::Harness::new().ctx;
+        let mut p = Profile::quick(Kind::Vnc, "lab.invalid")?;
+        p.password = "fixture".into();
+        app.remote.work.save(p.clone());
+        let id = app.tab().id;
+        let mut s = Session::new(p, None);
+        s.profile.password.clear();
+        s.engine = Engine::Rejected;
+        app.remote.work.sessions.insert(id, s);
+        let _ = ctx.run(crate::diagnostics::diagnostics_raw_input(), |ctx| {
+            app.workspace_frame(ctx);
+        });
+        assert!(
+            matches!(app.remote.work.dialog.take(),Some(Dialog::Login{rejected:true,profile,..}) if profile.password.is_empty())
+        );
+        let _ = ctx.run(crate::diagnostics::diagnostics_raw_input(), |ctx| {
+            app.workspace_frame(ctx);
+        });
+        assert!(app.remote.work.dialog.is_none());
+        assert_eq!(app.remote.work.sessions.len(), 1);
+        assert_eq!(app.remote.work.book.items[0].password, "fixture");
+        Ok(())
     }
 }
