@@ -959,6 +959,9 @@ impl crate::RustdownApp {
     pub(crate) fn drop_colour_caches(&mut self) {
         for tab in &mut self.tabs {
             tab.doc.editor_galley_cache = None;
+            // Code blocks also retain glyph coordinates in the old font atlas.
+            // Clearing only the joined layout would reuse those stale rows.
+            tab.code.chunks = crate::editor::Chunks::default();
             tab.doc.preview_cache.clear();
             // Links and quote bars use the accent colour.
             tab.preview_style_cache.style = None;
@@ -1303,6 +1306,79 @@ mod tests {
         assert!(!same(&first, &after), "laid out again in the new atlas");
         render(&mut app);
         assert!(same(&after, &galley(&app)), "then kept again");
+    }
+
+    #[test]
+    fn restored_php_chunks_use_the_current_font_atlas() -> Result<(), &'static str> {
+        let ctx = egui::Context::default();
+        configure_style(&ctx);
+        let mut app = crate::RustdownApp {
+            word_wrap: false,
+            ..Default::default()
+        };
+        let tab = app.tab_mut();
+        tab.doc.path = Some("fixture.php".into());
+        let text = Arc::new(format!(
+            "<?php\n{}",
+            "$title = 'İçerik'; // Türkçe 123\n".repeat(600)
+        ));
+        tab.doc.text = text.clone();
+        tab.doc.base_text = text.clone();
+        tab.code.report = Some(Arc::new(crate::code::scan::Report::build(
+            text.clone(),
+            text.clone(),
+            "PHP",
+            None,
+        )));
+        let render = |app: &mut crate::RustdownApp, restored: bool| {
+            let _ = ctx.run(crate::diagnostics::diagnostics_raw_input(), |ctx| {
+                app.sync_font_atlas(ctx);
+                // Restored menus and sidebars can allocate glyphs in a different
+                // order on the next frame. Force the atlas coordinates to change.
+                if restored {
+                    ctx.fonts_mut(|fonts| {
+                        fonts.layout_no_wrap(
+                            "Klasörler Son dosyalar Taslaklar".into(),
+                            egui::FontId::proportional(24.0),
+                            egui::Color32::WHITE,
+                        )
+                    });
+                }
+                egui::CentralPanel::default().show(ctx, |ui| app.show_editor(ui));
+            });
+            assert!(!app.tab().code.chunks.is_empty());
+            app.tab()
+                .doc
+                .editor_galley_cache
+                .as_ref()
+                .map(|cache| cache.galley.clone())
+                .ok_or("missing code layout")
+        };
+        let first = render(&mut app, false)?;
+        // Startup loads the fallback fonts after showing the first frame.
+        ctx.set_fonts(font_definitions(None, None));
+        let restored = render(&mut app, true)?;
+        assert!(!Arc::ptr_eq(&first, &restored));
+        // Compare glyph texture coordinates with a fresh layout in the same atlas.
+        app.tab_mut().doc.editor_galley_cache = None;
+        app.tab_mut().code.chunks = crate::editor::Chunks::default();
+        let fresh = render(&mut app, true)?;
+        assert_eq!(restored.rows.len(), fresh.rows.len());
+        for (i, (a, b)) in restored.rows.iter().zip(&fresh.rows).enumerate() {
+            assert!(
+                a.visuals.mesh.vertices.iter().map(|v| v.uv).eq(b
+                    .visuals
+                    .mesh
+                    .vertices
+                    .iter()
+                    .map(|v| v.uv)),
+                "stale font atlas at row {i}"
+            );
+        }
+        assert!(Arc::ptr_eq(&fresh, &render(&mut app, true)?));
+        assert_eq!(app.tab().doc.text, text);
+        assert!(!app.tab().doc.dirty);
+        Ok(())
     }
 
     #[test]
