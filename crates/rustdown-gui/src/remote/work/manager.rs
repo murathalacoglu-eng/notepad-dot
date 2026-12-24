@@ -729,14 +729,18 @@ impl Workspace {
                                     tr!("Share clipboard", "Panoyu paylaş"),
                                 );
                                 if p.kind == Kind::Rdp {
-                                    let auto = tr!("Automatic", "Otomatik");
                                     let label = |[w, h]: [u16; 2]| format!("{w} × {h}");
+                                    let auto = tr!("Automatic", "Otomatik");
+                                    let automatic = ui.input(|i| i.viewport().monitor_size).map_or_else(
+                                        || auto.to_owned(),
+                                        |screen| format!("{auto} · {}",label(display::rdp_resolution(None,Some(screen),screen,ui.ctx().pixels_per_point())))
+                                    );
                                     egui::ComboBox::from_id_salt("rdp_resolution")
                                         .selected_text(
-                                            p.resolution.map_or_else(|| auto.to_owned(), label),
+                                            p.resolution.map_or_else(|| automatic.clone(), label),
                                         )
                                         .show_ui(ui, |ui| {
-                                            ui.selectable_value(&mut p.resolution, None, auto);
+                                            ui.selectable_value(&mut p.resolution, None, automatic);
                                             for size in [
                                                 [1024, 768],
                                                 [1280, 720],
@@ -757,8 +761,8 @@ impl Workspace {
                                         })
                                         .response
                                         .on_hover_text(tr!(
-                                            "Resolution on next connection",
-                                            "Sonraki bağlantıda ekran çözünürlüğü"
+                                            "Automatic uses the current monitor resolution on the next connection.",
+                                            "Otomatik, bağlantı açılırken pencerenin bulunduğu monitörün çözünürlüğünü kullanır."
                                         ));
                                 }
                             });

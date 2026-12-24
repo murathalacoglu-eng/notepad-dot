@@ -206,8 +206,8 @@ impl RdpControl {
         } else if !p.user.is_empty() {
             put(&client, "UserName", p.user.as_str())?;
         }
-        put(&client, "DesktopWidth", width.clamp(800, 4096))?;
-        put(&client, "DesktopHeight", height.clamp(600, 2160))?;
+        put(&client, "DesktopWidth", width.clamp(800, 8192))?;
+        put(&client, "DesktopHeight", height.clamp(600, 8192))?;
         put(&client, "ColorDepth", 32_i32)?;
         let adv = IDispatch::try_from(&get(&client, "AdvancedSettings9")?)?;
         put(&adv, "RDPPort", i32::from(p.port))?;
@@ -769,8 +769,12 @@ mod tests {
         p.password = "dummy".into();
         p.port = 3389;
         p.clipboard = true;
-        let c = RdpControl::new(host.0.0 as isize, &p, 1024, 768)?;
-        assert_eq!(c.state(), 0);
+        for (w, h) in [(2560, 1440), (1440, 2560), (5120, 1440)] {
+            let c = RdpControl::new(host.0.0 as isize, &p, w, h)?;
+            assert_eq!(c.state(), 0);
+            assert_eq!(i32::try_from(&get(&c.client, "DesktopWidth")?)?, w);
+            assert_eq!(i32::try_from(&get(&c.client, "DesktopHeight")?)?, h);
+        }
         Ok(())
     }
     #[test]

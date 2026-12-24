@@ -50,17 +50,16 @@ impl Session {
         }
     }
     fn start(&mut self, parent: isize, ctx: &Context, rect: egui::Rect) {
-        let size = rect.size() * ctx.pixels_per_point();
         self.recorded = false;
         self.ready = false;
         self.engine = match self.profile.kind {
             Kind::Rdp => {
-                let [width, height] = self
-                    .profile
-                    .resolution
-                    .unwrap_or([size.x as u16, size.y as u16]);
-                let width = width.clamp(800, 4096);
-                let height = height.clamp(600, 2160);
+                let [width, height] = super::display::rdp_resolution(
+                    self.profile.resolution,
+                    ctx.input(|i| i.viewport().monitor_size),
+                    rect.size(),
+                    ctx.pixels_per_point(),
+                );
                 self.rdp_size = egui::vec2(f32::from(width), f32::from(height));
                 Rdp::new(parent, &self.profile, i32::from(width), i32::from(height))
                     .map(Engine::Rdp)
@@ -258,15 +257,15 @@ impl Workspace {
                 }
                 if s.profile.kind != Kind::Browser {
                     row.checkbox(
-                        &mut self.keep_aspect,
-                        egui::RichText::new(tr!("Keep aspect ratio", "Oranı koru"))
+                        &mut self.stretch,
+                        egui::RichText::new(tr!("Stretch to fill", "Ekrana yay"))
                             .color(egui::Color32::WHITE),
                     );
                 }
                 area.min.y = strip.max.y;
                 ui.set_clip_rect(area);
             }
-            let fill = Some(!self.keep_aspect);
+            let fill = Some(self.stretch);
             match &mut s.engine {
                 Engine::Vnc(v) => v.show(ui, fill),
                 Engine::Rdp(_) => s.render_rdp(ui, id, &mut self.shown, fill),

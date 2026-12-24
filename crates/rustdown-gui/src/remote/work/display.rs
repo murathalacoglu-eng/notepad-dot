@@ -2,6 +2,29 @@
 //! All calculations use physical remote pixels and logical local points.
 use egui::{Rect, Ui, Vec2};
 
+// egui-winit reports the current monitor in logical points (including app
+// zoom). Pick physical desktop pixels once at connect, never on a resize.
+pub(super) fn rdp_resolution(
+    fixed: Option<[u16; 2]>,
+    monitor: Option<Vec2>,
+    pane: Vec2,
+    pixels_per_point: f32,
+) -> [u16; 2] {
+    if let Some(size) = fixed {
+        return size;
+    }
+    let pixels = monitor
+        .filter(|s| s.is_finite() && s.x > 0. && s.y > 0.)
+        .unwrap_or(pane)
+        * pixels_per_point;
+    // Scale both axes together on exceptionally wide virtual displays.
+    let scale = (8192. / pixels.max_elem()).min(1.);
+    [
+        ((pixels.x * scale).round() as u16).clamp(800, 8192),
+        ((pixels.y * scale).round() as u16).clamp(600, 8192),
+    ]
+}
+
 #[derive(Default, Clone, Copy)]
 pub(super) struct Zoom {
     percent: u16, // zero fits the viewport
@@ -105,6 +128,42 @@ impl Zoom {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn automatic_desktop_uses_physical_monitor_pixels_even_in_a_small_split_pane() {
+        let pane = egui::vec2(600., 400.);
+        for screen in [
+            egui::vec2(2560., 1440.),
+            egui::vec2(2160., 3840.),
+            egui::vec2(5120., 1440.),
+        ] {
+            for dpi in [1., 1.25, 1.5, 1.75, 2.] {
+                let monitor = screen / dpi;
+                let [w, h] = rdp_resolution(None, Some(monitor), pane, dpi);
+                let desktop = egui::vec2(f32::from(w), f32::from(h));
+                assert_eq!(desktop, screen);
+                let fitted = Zoom::default().scaled(pane, desktop, dpi);
+                assert!(fitted.x <= pane.x + 0.01 && fitted.y <= pane.y + 0.01);
+                let full = Zoom::default()
+                    .for_screen(Some(false))
+                    .scaled(monitor, desktop, dpi);
+                assert!((full * dpi - screen).length() < 0.01);
+            }
+        }
+    }
+    #[test]
+    fn fixed_resolution_and_missing_display_have_predictable_fallbacks() {
+        let pane = egui::vec2(960., 540.);
+        assert_eq!(
+            rdp_resolution(Some([1280, 720]), Some(pane), pane, 2.),
+            [1280, 720]
+        );
+        assert_eq!(rdp_resolution(None, None, pane, 1.5), [1440, 810]);
+        assert_eq!(rdp_resolution(None, Some(Vec2::ZERO), pane, 1.), [960, 600]);
+        assert_eq!(
+            rdp_resolution(None, Some(egui::vec2(10240., 4320.)), pane, 1.),
+            [8192, 3456]
+        );
+    }
     #[test]
     fn enlarged_desktop_leaves_the_scrollbars_outside_the_native_window() {
         let ctx = crate::test_harness::Harness::new().ctx;
