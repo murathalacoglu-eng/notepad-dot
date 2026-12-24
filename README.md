@@ -12,23 +12,35 @@ Edit PHP, JavaScript, Python, SQL and Markdown in one native Windows app. Search
 
 **Windows 10 / 11 x64** · **12 languages** · **Portable ZIP or installer** · **MIT**
 
-| Download 1.9.1 | Choose this if you want to… |
+| Download 2.0.0 | Choose this if you want to… |
 | --- | --- |
-| **[Windows installer · Kurulum EXE](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.9.1/NotepadDot-1.9.1-setup.exe)** | Add a Start menu entry, register file types or enable Markdown preview in File Explorer. |
-| **[Portable edition · Taşınabilir ZIP](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v1.9.1/NotepadDot-1.9.1-portable.zip)** | Extract the ZIP and run `NotepadDot.exe`. Settings stay in the adjacent `data` folder. |
+| **[Windows installer · Kurulum EXE](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v2.0.0/NotepadDot-2.0.0-setup.exe)** | Add a Start menu entry, register file types or enable Markdown preview in File Explorer. |
+| **[Portable edition · Taşınabilir ZIP](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v2.0.0/NotepadDot-2.0.0-portable.zip)** | Extract the ZIP and run `NotepadDot.exe`. Settings stay in the adjacent `data` folder. |
 
 **Verify your download · İndirmeyi doğrulayın** — [GitHub Artifact Attestations](https://github.com/murathalacoglu-eng/notepad-dot/attestations) link the packages to the release workflow and source revision. Windows Authenticode signatures are not included. Run the matching [GitHub CLI](https://cli.github.com/) command in your download folder.
 
 ```powershell
-gh attestation verify .\NotepadDot-1.9.1-setup.exe --repo murathalacoglu-eng/notepad-dot --source-ref refs/tags/v1.9.1 --signer-workflow murathalacoglu-eng/notepad-dot/.github/workflows/release.yml
-gh attestation verify .\NotepadDot-1.9.1-portable.zip --repo murathalacoglu-eng/notepad-dot --source-ref refs/tags/v1.9.1 --signer-workflow murathalacoglu-eng/notepad-dot/.github/workflows/release.yml
+gh attestation verify .\NotepadDot-2.0.0-setup.exe --repo murathalacoglu-eng/notepad-dot --source-ref refs/tags/v2.0.0 --signer-workflow murathalacoglu-eng/notepad-dot/.github/workflows/release.yml
+gh attestation verify .\NotepadDot-2.0.0-portable.zip --repo murathalacoglu-eng/notepad-dot --source-ref refs/tags/v2.0.0 --signer-workflow murathalacoglu-eng/notepad-dot/.github/workflows/release.yml
 ```
 
-İndirdiğiniz dosyaya uygun komutu PowerShell’de çalıştırın. GitHub kaydı dosyanın hangi kaynak koddan ve iş akışından üretildiğini doğrular. Windows yayıncı imzası (Authenticode) bulunmadığı için Windows yayıncı uyarısı gösterebilir. [Sürüm sayfasında](https://github.com/murathalacoglu-eng/notepad-dot/releases/tag/v1.9.1) SHA-256 dosyaları da bulunur.
+İndirdiğiniz dosyaya uygun komutu PowerShell’de çalıştırın. GitHub kaydı dosyanın hangi kaynak koddan ve iş akışından üretildiğini doğrular. Windows yayıncı imzası (Authenticode) bulunmadığı için Windows yayıncı uyarısı gösterebilir. [Sürüm sayfasında](https://github.com/murathalacoglu-eng/notepad-dot/releases/tag/v2.0.0) SHA-256 dosyaları da bulunur.
 
-**[What’s new in 1.9.1 · Yenilikler](docs/releases/1.9.1.md)** · [Code](#code-editor) · [Large files](#large-file-editor-for-windows) · [File transfers](#ftp-ftps-and-sftp-editor-for-windows) · [SSH](#ssh-terminal--ssh-terminali) · [Markdown](#markdown-logs-and-everyday-text) · [Build](#build-from-source)
+**[What’s new in 2.0.0 · Yenilikler](docs/releases/2.0.0.md)** · [Code](#code-editor) · [Large files](#large-file-editor-for-windows) · [File transfers](#ftp-ftps-and-sftp-editor-for-windows) · [SSH](#ssh-terminal--ssh-terminali) · [Markdown](#markdown-logs-and-everyday-text) · [Build](#build-from-source)
 
-## New in 1.9.1 · Yenilikler
+## New in 2.0.0 · Yenilikler
+
+- **Quick Access** opens from the status bar next to Transfers. Drop shortcuts, apps, files and folders into groups. Sort by name, target type or extension. Switch to List to compare full paths.
+- **Organize in batches.** Choose Select, Ctrl-click individual entries or Shift-click a range. Drag the selection onto a group or choose **Group from selection**. Delete removes launcher entries only. Ctrl+Z and Ctrl+Y undo and redo up to 20 changes during the session.
+- **Remote desktops and web consoles** open in tabs alongside your editor. Use grouped RDP, VNC and browser accounts, F11 for a full-screen desktop and the built-in browser for management pages. The embedded browser requires Microsoft WebView2 Runtime.
+- **Markdown** now supports text and background colors and paragraph alignment. Selection formatting uses HTML in the document. Panel colors apply only to your view.
+- **Return to your current tab.** Close the window to hide it in the Windows notification area. Click the tray or pinned taskbar icon to return. Right-click the tray icon and choose Exit to quit. Turn this behavior off in Settings if preferred.
+
+**Türkçe** · Alt çubuktaki **Hızlı Erişim** alanına program, dosya ve klasörlerinizi bırakın. Tür filtresiyle örneğin yalnızca klasörleri gösterin. **Seç → Tümünü seç → Seçimden grup** ile kendi grubunuzu oluşturun. Toplu kaldırma asıl dosyaları korur. RDP, VNC ve tarayıcı oturumlarını aynı pencerede yönetin. Pencereyi kapattığınızda saatin yanındaki simgeden veya görev çubuğundan geri dönebilirsiniz.
+
+[Hızlı Erişim kılavuzu](docs/editor-kilavuzu.md) · [Uzak bağlantılar](docs/uzak-calisma.md) · [Tüm sürüm notları](docs/releases/2.0.0.md)
+
+### 1.9.1
 
 - **Upload once or link a folder.** Drag a local folder to FTP, FTPS or SFTP. Choose **Link local folder** to upload later saves automatically while Notepad. is open. **Upload once** remains the default.
 - **Follow the same path on the server.** Click a linked folder or subfolder in **Folders** to open its remote counterpart. Right-click a file to send it manually.
