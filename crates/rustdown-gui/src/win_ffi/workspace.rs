@@ -303,6 +303,7 @@ mod rdp;
 pub(crate) use rdp::Rdp;
 
 #[derive(Default)]
+#[allow(clippy::struct_excessive_bools)] // Navigation, trust and viewport are independent.
 pub(crate) struct WebState {
     pub url: String,
     pub title: String,
@@ -310,7 +311,9 @@ pub(crate) struct WebState {
     pub ready: bool,
     pub warning: Option<Certificate>,
     pub excepted: bool,
+    pub automatic: bool,
     shortcut: Option<u32>,
+    expanded: bool,
     control: Option<ICoreWebView2Controller>,
     view: Option<ICoreWebView2>,
 }
@@ -338,9 +341,44 @@ fn origin(value: &str) -> Option<String> {
         })
         .map(|u| u.origin().ascii_serialization())
 }
+// Keep exceptions local to this installation. Neither a profile import nor a
+// visit to a different origin in this tab should grant a new exception.
+struct SiteTrust {
+    site: String,
+    file: std::path::PathBuf,
+}
+impl SiteTrust {
+    fn new(base: &std::path::Path, url: &str) -> Option<Self> {
+        use sha2::{Digest as _, Sha256};
+        let site = origin(url).filter(|s| s.starts_with("https://"))?;
+        let file = base
+            .join("web-trust")
+            .join(format!("{:x}.txt", Sha256::digest(site.as_bytes())));
+        Some(Self { site, file })
+    }
+    fn enabled(&self) -> bool {
+        std::fs::read_to_string(&self.file).is_ok_and(|value| value.trim() == self.site)
+    }
+    fn set(&self, enabled: bool) -> std::io::Result<()> {
+        if enabled {
+            std::fs::create_dir_all(
+                self.file
+                    .parent()
+                    .ok_or_else(|| std::io::Error::other("TLS"))?,
+            )?;
+            crate::disk::io::atomic_write_utf8(&self.file, &self.site)
+        } else {
+            match std::fs::remove_file(&self.file) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                other => other,
+            }
+        }
+    }
+}
 #[allow(unsafe_code)]
 fn configure(view: &ICoreWebView2, p: &Profile, state: &Rc<RefCell<WebState>>) -> Result<()> {
     let mut token = 0;
+    let automatic = state.borrow().automatic;
     // SAFETY: WebView2 invokes these handlers on the owning UI apartment. Strings
     // returned by COM are consumed exactly once, callbacks only retain weak state.
     unsafe {
@@ -349,7 +387,7 @@ fn configure(view: &ICoreWebView2, p: &Profile, state: &Rc<RefCell<WebState>>) -
         settings.SetAreHostObjectsAllowed(false)?;
         settings
             .cast::<ICoreWebView2Settings4>()?
-            .SetIsPasswordAutosaveEnabled(p.remember)?;
+            .SetIsPasswordAutosaveEnabled(p.remember && !automatic)?;
         let start = NavigationStartingEventHandler::create(Box::new(move |_, args| {
             if let Some(a) = args {
                 let mut ptr = PWSTR::null();
@@ -404,6 +442,13 @@ fn configure(view: &ICoreWebView2, p: &Profile, state: &Rc<RefCell<WebState>>) -
             if Some(&site) != home.as_ref() {
                 return Ok(());
             }
+            if automatic {
+                if let Some(s) = weak.upgrade() {
+                    s.borrow_mut().excepted = true;
+                    a.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_ALWAYS_ALLOW)?;
+                }
+                return Ok(());
+            }
             let mut pem = PWSTR::null();
             a.ServerCertificate()?.ToPemEncoding(&raw mut pem)?;
             use sha2::{Digest as _, Sha256};
@@ -437,6 +482,7 @@ fn configure(view: &ICoreWebView2, p: &Profile, state: &Rc<RefCell<WebState>>) -
         if !p.user.is_empty()
             && !p.password.is_empty()
             && p.host.starts_with("https://")
+            && !automatic
             && p.certificate.is_none()
         {
             let site = origin(&p.host);
@@ -465,15 +511,31 @@ fn configure(view: &ICoreWebView2, p: &Profile, state: &Rc<RefCell<WebState>>) -
     Ok(())
 }
 impl Web {
-    #[allow(unsafe_code)]
+    pub(crate) fn trust_site(url: &str, enabled: bool) -> std::io::Result<()> {
+        let rule = crate::app_identity::local_data_dir()
+            .and_then(|base| SiteTrust::new(&base, url))
+            .ok_or_else(|| std::io::Error::other("HTTPS"))?;
+        rule.set(enabled)
+    }
     pub(crate) fn new(parent: isize, p: &Profile) -> Result<Self> {
+        let base = crate::app_identity::local_data_dir().ok_or_else(fail)?;
+        Self::with_base(parent, p, &base)
+    }
+    #[allow(unsafe_code)]
+    fn with_base(parent: isize, p: &Profile, base: &std::path::Path) -> Result<Self> {
         let ole = Apartment::start()?;
-        let state = Rc::new(RefCell::new(WebState::default()));
-        let mut folder = crate::app_identity::local_data_dir()
-            .ok_or_else(fail)?
-            .join("web")
-            .join(p.browser_key());
-        if p.certificate.is_some() {
+        let rule = SiteTrust::new(base, &p.host).filter(SiteTrust::enabled);
+        let state = Rc::new(RefCell::new(WebState {
+            automatic: rule.is_some(),
+            ..WebState::default()
+        }));
+        let mut folder = base.join("web").join(p.browser_key());
+        if let Some(rule) = rule {
+            // WebView2 shares certificate decisions within a browser session.
+            folder = folder
+                .join("site-exception")
+                .join(rule.file.file_stem().ok_or_else(fail)?);
+        } else if p.certificate.is_some() {
             folder = folder
                 .join(format!("exception-{}", std::process::id()))
                 .join(
@@ -506,19 +568,32 @@ impl Web {
                                 };
                                 let result = hr.and_then(|()| c.ok_or_else(fail)).and_then(|c| {
                                     c.SetIsVisible(false)?;
-                                    let sink=Rc::downgrade(&s);
-                                    let keys=webview2_com::AcceleratorKeyPressedEventHandler::create(Box::new(move |_,args|{
-                                        use webview2_com::Microsoft::Web::WebView2::Win32::{COREWEBVIEW2_KEY_EVENT_KIND,COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN};
-                                        use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState,VK_CONTROL,VK_SHIFT};
-                                        if let (Some(a),Some(state))=(args,sink.upgrade()){
-                                            let mut key=0;
-                                            let mut event=COREWEBVIEW2_KEY_EVENT_KIND::default();
-                                            a.KeyEventKind(&raw mut event)?;
-                                            a.VirtualKey(&raw mut key)?;
-                                            if event==COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && (key==122||GetKeyState(i32::from(VK_CONTROL.0))<0&&matches!(key,68|76|84|87)){
-                                                if key==84&&GetKeyState(i32::from(VK_SHIFT.0))<0{key=340;}
-                                                if let Ok(mut state)=state.try_borrow_mut(){state.shortcut=Some(key);a.SetHandled(true)?;}
+                                    let sink = Rc::downgrade(&s);
+                                    let keys = webview2_com::AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+                                        use webview2_com::Microsoft::Web::WebView2::Win32::{COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN};
+                                        use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_SHIFT};
+                                        let (Some(a), Some(state)) = (args, sink.upgrade()) else { return Ok(()) };
+                                        let mut key = 0;
+                                        let mut event = COREWEBVIEW2_KEY_EVENT_KIND::default();
+                                        a.KeyEventKind(&raw mut event)?;
+                                        a.VirtualKey(&raw mut key)?;
+                                        if event != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN {
+                                            return Ok(());
+                                        }
+                                        let Ok(mut state) = state.try_borrow_mut() else { return Ok(()) };
+                                        if key == 122 || key == 27 && state.expanded
+                                            || GetKeyState(i32::from(VK_CONTROL.0)) < 0 && matches!(key, 68 | 76 | 84 | 87)
+                                        {
+                                            let mut flags = 0;
+                                            a.KeyEventLParam(&raw mut flags)?;
+                                            if flags & (1 << 30) == 0 {
+                                                if key == 84 && GetKeyState(i32::from(VK_SHIFT.0)) < 0 {
+                                                    key = 340;
+                                                }
+                                                state.shortcut = Some(key);
                                             }
+                                            drop(state);
+                                            a.SetHandled(true)?;
                                         }
                                         Ok(())
                                     }));
@@ -558,6 +633,9 @@ impl Web {
             shown: None,
             _ole: ole,
         })
+    }
+    pub(crate) fn set_expanded(&self, value: bool) {
+        self.state.borrow_mut().expanded = value;
     }
     pub(crate) fn shortcut(&self) -> Option<u32> {
         self.state.borrow_mut().shortcut.take()
@@ -638,6 +716,22 @@ impl Drop for Web {
     }
 }
 
+#[test]
+fn automatic_trust_is_local_exact_and_revocable() -> std::io::Result<()> {
+    let base = tempfile::tempdir()?;
+    let rule = |url| SiteTrust::new(base.path(), url).ok_or_else(|| std::io::Error::other("site"));
+    let site = rule("https://demo.example:443/ui/")?;
+    assert!(!site.enabled());
+    site.set(true)?;
+    assert!(rule("https://DEMO.example/account")?.enabled());
+    assert!(!rule("https://demo.example:8443/ui/")?.enabled());
+    assert!(!rule("https://demo.example.invalid/")?.enabled());
+    assert!(SiteTrust::new(base.path(), "http://demo.example").is_none());
+    assert!(SiteTrust::new(base.path(), "https://user@demo.example").is_none());
+    site.set(false)?;
+    assert!(!site.enabled());
+    Ok(())
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -697,6 +791,43 @@ mod tests {
         p.host = host;
         p.test_key();
         let control = Web::new(parent.0.0 as isize, &p)?;
+        wait_for_browser(&control)
+    }
+    // Supply an ephemeral self-signed PKCS#12 fixture for a loopback-only test.
+    #[test]
+    #[ignore = "requires WebView2 and NOTEPAD_TEST_PFX"]
+    fn browser_self_signed_local_exception() -> std::result::Result<(), Box<dyn std::error::Error>>
+    {
+        use std::io::{Read as _, Write as _};
+        use suppaftp::native_tls::{Identity, TlsAcceptor};
+        let bytes = std::fs::read(std::env::var("NOTEPAD_TEST_PFX")?)?;
+        let tls = TlsAcceptor::new(Identity::from_pkcs12(&bytes, "fixture")?)?;
+        let parent = parent()?;
+        let base = tempfile::tempdir()?;
+        let server = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let mut p = Profile::default();
+        p.host = format!("https://{}/", server.local_addr()?);
+        let rule = SiteTrust::new(base.path(), &p.host).ok_or("origin")?;
+        rule.set(true)?;
+        let _worker = std::thread::spawn(move || {
+            for stream in server.incoming().take(12).flatten() {
+                let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+                if let Ok(mut connection) = tls.accept(stream)
+                    && connection.read(&mut [0u8; 2048]).is_ok_and(|n| n > 0)
+                {
+                    let _=connection.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n<title>NotepadQA</title>ok");
+                    break;
+                }
+            }
+        });
+        let control = Web::with_base(parent.0.0 as isize, &p, base.path())?;
+        wait_for_browser(&control)?;
+        let state = control.data();
+        assert!(state.automatic && state.excepted && state.warning.is_none());
+        Ok(())
+    }
+    #[allow(unsafe_code)]
+    fn wait_for_browser(control: &Web) -> std::result::Result<(), Box<dyn std::error::Error>> {
         let until = std::time::Instant::now() + std::time::Duration::from_secs(15);
         while std::time::Instant::now() < until {
             // SAFETY: process only this test thread's queued window messages.

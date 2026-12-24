@@ -17,7 +17,7 @@ Sağ kenardaki **RDP**, **VNC** veya **TARAYICI** sekmesini açın. Sekmeyi baş
 - FTP/SFTP, SSH, RDP, VNC ve TARAYICI panellerinde **+** düğmesinin sağındaki **Hesapları yönet** simgesine tıklayın. İlgili hesap listesi açılır. Üstteki sekmelerden diğer bağlantı türlerine geçebilirsiniz.
 - Hesaba sağ tıklayarak bağlantı açabilir, adresi kopyalayabilir, kaydı düzenleyebilir veya kaldırabilirsiniz. **Çoğalt** ile açılan yeni formda parolayı yeniden girin.
 - Kayıtlı VNC hesabına çift tıkladığınızda bağlantı doğrudan başlar. Parola yoksa veya sunucu parolayı reddederse giriş penceresi açılır. **Parolayı hatırla** işaretliyse düzeltilen parola başarılı bağlantıdan sonra saklanır.
-- **F11** etkin uzak masaüstünü tek başına tam ekranda gösterir. Önceki düzene dönmek için tekrar **F11** tuşuna basın.
+- **F11** etkin uzak masaüstünü tek başına tam ekranda gösterir. Önceki düzene dönmek için **F11** veya **Esc** tuşuna basın. Fareyi üst kenara götürdüğünüzde **Tam ekrandan çık** düğmesi görünür. Görüntü varsayılan olarak ekranı doldurur. Genişlik ve yükseklik oranını sabit tutmak için **Oranı koru** seçeneğini işaretleyin. Çıkışta pencerenin önceki büyütme ayarı geri gelir.
 - Kayda bir kere tıklayınca adres ve notlar görünür. Çift tıklama bağlantıyı açar. Aynı hedef ve kullanıcı için açık sekmeye geçersiniz. Bağlantı henüz kuruluyorsa o sekmede bekleyebilir veya **×** ile iptal edebilirsiniz. Başarısız bir bağlantıyı yeniden denediğinizde aynı sekme kullanılır.
 - **F2** kaydı düzenler. **Delete** ile seçilen kaydı kaldırabilirsiniz. Geçmiş bölümünden silme işlemi kayıtlı hesabı korur.
 - Grup alanına `Firma/Ofis/Sunucular` yazın veya yanındaki okla mevcut gruplardan birini seçin. Kaydı başka gruba sürükleyerek taşıyın. Ctrl tuşunu basılı tutarak sürüklerseniz kopyası oluşturulur. Bir grubu sildiğinizde içindeki hesaplar ana listeye taşınır.
@@ -50,7 +50,7 @@ Yedek FTP, FTPS, SFTP, SSH, RDP, VNC ve tarayıcı kayıtlarını, bağlantı ay
 
 ## Pano ve dosyalar
 
-- **KLASÖRLER** panelinde dosyaya veya klasöre tıklayın. Birden fazla öğe seçmek için Ctrl veya Shift tuşunu kullanın. **Ctrl+C** ile kopyalayın, hedef klasöre tıklayıp **Ctrl+V** ile yapıştırın. Ana klasöre yapıştırmak için panelin üstündeki klasör adına tıklayın.
+- **KLASÖRLER** panelinde dosyaya tek tıklayarak seçin. Açmak için çift tıklayın veya **Enter** tuşuna basın. Tek tıklamayla önizlemeyi **Görünüm → Tek tıklamayla dosya önizleme** ile açabilirsiniz. Birden fazla öğe seçmek için Ctrl veya Shift tuşunu kullanın. **Ctrl+C** ile kopyalayın, hedef klasöre tıklayıp **Ctrl+V** ile yapıştırın. Ana klasöre yapıştırmak için panelin üstündeki klasör adına tıklayın.
 - RDP'de uzak klasöre tıklayıp **Ctrl+V** kullanın. VNC'de görüntüye tıklayıp **Ctrl+V** ile FTP/SFTP aktarım penceresini açın. Dosya aktarımına başlamadan önce sunucu ve klasörü kontrol edin.
 
 - RDP için **Panoyu paylaş** seçeneğini açın. Uzak bilgisayarın ilkeleri ve istemci destekliyorsa metin ve dosyaları iki yönde kopyalayabilirsiniz. Yerel sürücüler otomatik paylaşılmaz.
@@ -67,3 +67,5 @@ Kaydın açılış seçeneğini Notepad., sistem tarayıcısı veya listede yer 
 Bağlantılar varsayılan olarak ayrı tarayıcı profillerinde açılır. Aynı grupta oturum bilgilerini ortak kullanmak için ilgili kayıtlarda **Bu grupta çerezleri paylaş** seçeneğini etkinleştirin.
 
 Sertifika uyarısında sunucu adresini ve SHA-256 parmak izini yöneticinizin verdiği değerle karşılaştırın. Doğrulayabiliyorsanız yalnızca bu oturumda devam edebilir veya o sertifikayı kaydedebilirsiniz. Kayıt ekranında **Sertifikayı unut** ile kalıcı izni kaldırabilirsiniz.
+
+**Bu adrese her zaman güven** ayarı seçilen HTTPS adresi ve portu için ad uyuşmazlığı, süre aşımı ve geçersiz sertifika uyarılarını atlar. Sertifika değiştiğinde de geçerlidir. Sunucu kimliğini doğrulamadan bağlanmak, aynı adresi kullanan başka bir sunucuya bilgi göndermenize yol açabilir. Bu ayarı yalnızca güvendiğiniz ağlarda kullanın. İzin bu bilgisayarda saklanır, hesap yedeğine girmez. Kaldırmak için ilgili sekmedeki **⚠ TLS** düğmesine basın. Daha önce ayrıca kaydettiğiniz sertifikalar için **Sertifikayı unut** seçeneğini de kullanabilirsiniz.

@@ -53,8 +53,18 @@ impl Zoom {
         .response
         .on_hover_text(tr!("Display size", "Ekran boyutu"));
     }
+    // Full screen temporarily overrides windowed zoom, including manual zoom.
+    pub(super) fn for_screen(self, fill: Option<bool>) -> Self {
+        match fill {
+            None => self,
+            Some(false) => Self::default(),
+            Some(true) => Self { percent: u16::MAX },
+        }
+    }
     fn scaled(self, area: Vec2, pixels: Vec2, ppp: f32) -> Vec2 {
-        if self.percent == 0 {
+        if self.percent == u16::MAX {
+            area
+        } else if self.percent == 0 {
             pixels * (area.x / pixels.x).min(area.y / pixels.y)
         } else {
             pixels * (f32::from(self.percent) / 100. / ppp)
@@ -115,6 +125,21 @@ mod tests {
         assert!(
             clip.x < size.x && clip.y < size.y && clip.x > 0. && clip.y > 0.,
             "{clip:?} {size:?}"
+        );
+    }
+    #[test]
+    fn fullscreen_uses_the_whole_display_and_restores_windowed_zoom() {
+        let zoom = Zoom { percent: 50 };
+        let area = egui::vec2(2560., 1440.);
+        let desktop = egui::vec2(1024., 768.);
+        assert_eq!(zoom.for_screen(Some(true)).scaled(area, desktop, 1.5), area);
+        assert_eq!(
+            zoom.for_screen(Some(false)).scaled(area, desktop, 1.5),
+            egui::vec2(1920., 1440.)
+        );
+        assert_eq!(
+            zoom.for_screen(None).scaled(area, desktop, 1.),
+            desktop * 0.5
         );
     }
     #[test]

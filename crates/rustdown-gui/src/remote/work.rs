@@ -460,6 +460,8 @@ pub(crate) struct Workspace {
     vertical: bool,
     exit_ok: bool,
     fullscreen: Option<(u64, bool)>,
+    keep_aspect: bool,
+    exit_bar_until: f64,
     expand: Option<u64>,
 }
 impl Workspace {

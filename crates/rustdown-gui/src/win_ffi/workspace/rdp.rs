@@ -9,11 +9,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PeekMessageW, QS_ALLINPUT, TranslateMessage, WM_KEYDOWN, WM_KEYUP, WM_QUIT,
 };
 
-type Placement = (Option<egui::Rect>, f32, Option<egui::Rect>);
+type Placement = (Option<egui::Rect>, f32, Option<egui::Rect>, bool);
 type Status = Result<bool, String>;
 enum Event {
     Ready(bool),
     Fullscreen,
+    ExitFullscreen,
 }
 type Update = Result<Event, String>;
 
@@ -24,7 +25,8 @@ pub(crate) struct Rdp {
     pub(crate) canvas: Option<egui::Rect>,
     last_change: Instant,
     ready: bool,
-    fullscreen: bool,
+    fullscreen: Option<bool>,
+    pub(crate) expanded: bool,
 }
 impl Rdp {
     pub(crate) fn new(
@@ -55,16 +57,18 @@ impl Rdp {
             canvas: None,
             last_change: Instant::now(),
             ready: false,
-            fullscreen: false,
+            fullscreen: None,
+            expanded: false,
         })
     }
-    pub(crate) const fn take_fullscreen(&mut self) -> bool {
-        std::mem::replace(&mut self.fullscreen, false)
+    pub(crate) const fn take_fullscreen(&mut self) -> Option<bool> {
+        self.fullscreen.take()
     }
     pub(crate) fn poll(&mut self) -> Status {
         loop {
             match self.events.try_recv() {
-                Ok(Ok(Event::Fullscreen)) => self.fullscreen = true,
+                Ok(Ok(Event::Fullscreen)) => self.fullscreen = Some(true),
+                Ok(Ok(Event::ExitFullscreen)) => self.fullscreen = Some(false),
                 Ok(Ok(Event::Ready(value))) => {
                     self.ready = value;
                     self.last_change = Instant::now();
@@ -86,7 +90,7 @@ impl Rdp {
         Ok(self.ready)
     }
     pub(crate) fn place(&mut self, area: Option<egui::Rect>, scale: f32) {
-        let update = (area, scale, area.and(self.canvas));
+        let update = (area, scale, area.and(self.canvas), self.expanded);
         if self.shown != Some(update) {
             self.shown = Some(update);
             let _ = self.positions.send(update);
@@ -151,14 +155,14 @@ fn run(
                 }
             }
         }
-        if !pump(Some(tx)) {
+        if !pump(Some((tx, position.3))) {
             return Ok(());
         }
     }
 }
 
 #[allow(unsafe_code)]
-fn pump(tx: Option<&mpsc::Sender<Update>>) -> bool {
+fn pump(tx: Option<(&mpsc::Sender<Update>, bool)>) -> bool {
     // SAFETY: dispatch only this STA's own messages with a live stack MSG.
     // Bound the batch so continuous desktop updates cannot starve cancellation.
     unsafe {
@@ -172,13 +176,16 @@ fn pump(tx: Option<&mpsc::Sender<Update>>) -> bool {
             }
             // F11 belongs to this viewer even with focus inside the ActiveX child.
             // Only consume keys from our own STA, ignoring auto-repeat.
-            if let Some(tx) = tx
+            if let Some((tx, expanded)) = tx
                 && matches!(msg.message, WM_KEYDOWN | WM_KEYUP)
-                && msg.wParam.0
-                    == usize::from(windows::Win32::UI::Input::KeyboardAndMouse::VK_F11.0)
+                && (msg.wParam.0 == 122 || expanded && msg.wParam.0 == 27)
             {
                 if msg.message == WM_KEYDOWN && msg.lParam.0 & (1 << 30) == 0 {
-                    let _ = tx.send(Ok(Event::Fullscreen));
+                    let _ = tx.send(Ok(if msg.wParam.0 == 27 {
+                        Event::ExitFullscreen
+                    } else {
+                        Event::Fullscreen
+                    }));
                 }
                 continue;
             }

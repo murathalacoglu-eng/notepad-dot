@@ -303,7 +303,7 @@ impl Viewer {
             ui.checkbox(&mut self.clipboard, tr!("Share clipboard", "Panoyu paylaş"));
         });
     }
-    pub fn show(&mut self, ui: &mut egui::Ui) {
+    pub fn show(&mut self, ui: &mut egui::Ui, fill: Option<bool>) {
         let Some(texture) = self.texture.as_ref() else {
             ui.spinner();
             return;
@@ -315,9 +315,11 @@ impl Viewer {
             (crop.min.to_vec2() / size).to_pos2(),
             (crop.max.to_vec2() / size).to_pos2(),
         );
-        self.zoom.show(ui, crop.size(), |ui, rect| {
-            self.desktop(ui, rect, texture_id, uv, crop);
-        });
+        self.zoom
+            .for_screen(fill)
+            .show(ui, crop.size(), |ui, rect| {
+                self.desktop(ui, rect, texture_id, uv, crop);
+            });
     }
     fn desktop(
         &mut self,

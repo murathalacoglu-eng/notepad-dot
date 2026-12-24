@@ -156,15 +156,24 @@ impl Session {
                 _ => false,
             }
     }
-    fn render_rdp(&mut self, ui: &mut Ui, id: u64, shown: &mut Vec<(u64, egui::Rect)>) {
+    fn render_rdp(
+        &mut self,
+        ui: &mut Ui,
+        id: u64,
+        shown: &mut Vec<(u64, egui::Rect)>,
+        fill: Option<bool>,
+    ) {
         if let Engine::Rdp(client) = &mut self.engine {
-            self.rdp_zoom.show(ui, self.rdp_size, |ui, canvas| {
-                let visible = canvas.intersect(ui.clip_rect());
-                if visible.is_positive() {
-                    client.canvas = Some(canvas);
-                    shown.push((id, visible));
-                }
-            });
+            client.expanded = fill.is_some();
+            self.rdp_zoom
+                .for_screen(fill)
+                .show(ui, self.rdp_size, |ui, canvas| {
+                    let visible = canvas.intersect(ui.clip_rect());
+                    if visible.is_positive() {
+                        client.canvas = Some(canvas);
+                        shown.push((id, visible));
+                    }
+                });
             if !self.ready {
                 ui.spinner();
             }
@@ -186,9 +195,18 @@ impl Workspace {
         let enable = if let Some((_, previous)) = self.fullscreen.take() {
             previous
         } else {
+            self.exit_bar_until = ctx.input(|i| i.time) + 2.5;
             self.fullscreen = Some((id, ctx.input(|i| i.viewport().fullscreen.unwrap_or(false))));
             true
         };
+        self.expand = None;
+        if let Some(Session {
+            engine: Engine::Web(w),
+            ..
+        }) = self.sessions.get(&id)
+        {
+            w.set_expanded(self.fullscreen.is_some());
+        }
         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(enable));
         ctx.request_repaint();
     }
@@ -204,10 +222,54 @@ impl Workspace {
             return false;
         };
         if self.fullscreen.is_some() && s.ready {
-            let area = ui.available_rect_before_wrap();
+            let mut area = ui.available_rect_before_wrap();
+            // Child windows cover egui widgets and don't deliver pointer moves
+            // to the parent. Reveal the exit strip using client coordinates.
+            let now = ui.input(|i| i.time);
+            let pointer = crate::win_ffi::drop_position(parent)
+                .filter(|_| parent != 0)
+                .map(|(x, y)| egui::pos2(x as f32, y as f32) / ui.ctx().pixels_per_point())
+                .or_else(|| ui.input(|i| i.pointer.hover_pos()));
+            if pointer.is_some_and(|p| {
+                area.contains(p)
+                    && p.y - area.top() <= if now < self.exit_bar_until { 42. } else { 6. }
+            }) {
+                self.exit_bar_until = now + 0.8;
+            }
+            if now < self.exit_bar_until {
+                let mut strip = area;
+                strip.set_height(36.);
+                ui.painter()
+                    .rect_filled(strip, 0., egui::Color32::from_rgb(29, 41, 56));
+                let mut row = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(strip.shrink2(egui::vec2(12., 2.)))
+                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                );
+                if row
+                    .button(tr!(
+                        "Exit full screen  ·  Esc / F11",
+                        "Tam ekrandan çık  ·  Esc / F11"
+                    ))
+                    .clicked()
+                {
+                    self.expand = Some(id);
+                    ui.ctx().request_repaint();
+                }
+                if s.profile.kind != Kind::Browser {
+                    row.checkbox(
+                        &mut self.keep_aspect,
+                        egui::RichText::new(tr!("Keep aspect ratio", "Oranı koru"))
+                            .color(egui::Color32::WHITE),
+                    );
+                }
+                area.min.y = strip.max.y;
+                ui.set_clip_rect(area);
+            }
+            let fill = Some(!self.keep_aspect);
             match &mut s.engine {
-                Engine::Vnc(v) => v.show(ui),
-                Engine::Rdp(_) => s.render_rdp(ui, id, &mut self.shown),
+                Engine::Vnc(v) => v.show(ui, fill),
+                Engine::Rdp(_) => s.render_rdp(ui, id, &mut self.shown, fill),
                 Engine::Web(_) => self.shown.push((id, area)),
                 _ => {}
             }
@@ -261,7 +323,24 @@ impl Workspace {
                         let _ = w.navigate(&s.profile.host);
                     }
                 }
-                if w.data().excepted {
+                if w.data().automatic {
+                    if ui
+                        .button(egui::RichText::new("⚠ TLS").color(ui.visuals().warn_fg_color))
+                        .on_hover_text(tr!(
+                            "Stop trusting this site automatically",
+                            "Bu adrese otomatik güvenmeyi kaldır"
+                        ))
+                        .clicked()
+                    {
+                        match Web::trust_site(&s.profile.host, false) {
+                            Ok(()) => {
+                                s.temporary_trust = None;
+                                restart = true;
+                            }
+                            Err(error) => self.error = error.to_string(),
+                        }
+                    }
+                } else if w.data().excepted {
                     ui.colored_label(ui.visuals().warn_fg_color, "⚠ TLS");
                 }
                 let mut output = egui::TextEdit::singleline(&mut s.address)
@@ -402,6 +481,7 @@ impl Workspace {
         });
         if capture && s.ready {
             self.expand = Some(id);
+            ui.ctx().request_repaint();
         }
         if self.open_notes {
             ui.add(egui::Label::new(s.profile.notes.as_str()).wrap());
@@ -451,6 +531,7 @@ impl Workspace {
         if let Some(cert) = warning {
             let mut once = false;
             let mut remember = false;
+            let mut automatic = false;
             ui.add_space(16.);
             ui.vertical_centered(|ui| {
                 ui.set_max_width(550.);
@@ -485,10 +566,22 @@ impl Workspace {
                         remember = ui
                             .button(tr!("Trust this certificate", "Bu sertifikaya güven"))
                             .clicked();
+                        automatic = ui.button(tr!("Always trust this address", "Bu adrese her zaman güven"))
+                            .on_hover_text(tr!("Includes new certificates. The server identity may be unverified.", "Yeni sertifikalar da kabul edilir. Sunucunun kimliği doğrulanamayabilir."))
+                            .clicked();
                     });
                 });
             });
-            if once || remember {
+            if automatic {
+                match Web::trust_site(&cert.site, true) {
+                    Ok(()) => {
+                        s.temporary_trust = None;
+                        s.engine = Engine::Boot;
+                        ui.ctx().request_repaint();
+                    }
+                    Err(error) => self.error = error.to_string(),
+                }
+            } else if once || remember {
                 s.engine = Engine::Boot;
                 if remember {
                     s.temporary_trust = None;
@@ -539,8 +632,8 @@ impl Workspace {
                         self.error = problem;
                     }
                 }
-                Engine::Vnc(v) => v.show(ui),
-                Engine::Rdp(_) => s.render_rdp(ui, id, &mut self.shown),
+                Engine::Vnc(v) => v.show(ui, None),
+                Engine::Rdp(_) => s.render_rdp(ui, id, &mut self.shown, None),
                 Engine::Web(_) => {
                     self.shown.push((id, rect));
                     if !s.ready {
@@ -592,36 +685,41 @@ impl RustdownApp {
             }
             return true;
         }
+        let expanded = self.remote.work.fullscreen();
         let native = self.remote.work.sessions.iter_mut().find_map(|(tab, s)| {
             if let Engine::Rdp(client) = &mut s.engine
-                && client.take_fullscreen()
+                && let Some(toggle) = client.take_fullscreen()
+                && (toggle || expanded && *tab == id)
             {
                 Some(*tab)
             } else {
                 None
             }
         });
-        let f11 = ctx.input(|i| {
-            i.events.iter().any(|e| {
-                matches!(
-                    e,
-                    egui::Event::Key {
-                        key: Key::F11,
-                        pressed: true,
-                        repeat: false,
-                        ..
-                    }
-                )
-            })
+        let toggle_key = ctx.input_mut(|i| {
+            let mut toggle = false;
+            i.events.retain(|event| {
+                if let egui::Event::Key {
+                    key,
+                    physical_key,
+                    pressed,
+                    repeat,
+                    ..
+                } = event
+                    && (*key == Key::F11
+                        || *physical_key == Some(Key::F11)
+                        || expanded && *key == Key::Escape)
+                {
+                    toggle |= *pressed && !*repeat;
+                    return false;
+                }
+                true
+            });
+            toggle
         });
-        if let Some(tab) = self
-            .remote
-            .work
-            .expand
-            .take()
-            .or(native)
-            .or_else(|| (shortcut == Some(122) || f11).then_some(id))
-            && (tab == id || self.remote.work.split.contains(&tab))
+        if let Some(tab) = self.remote.work.expand.take().or(native).or_else(|| {
+            (shortcut == Some(122) || expanded && shortcut == Some(27) || toggle_key).then_some(id)
+        }) && (tab == id || self.remote.work.split.contains(&tab))
             && self.remote.work.sessions.get(&tab).is_some_and(|s| s.ready)
         {
             if let Some(index) = self.tab_index(tab)
@@ -641,7 +739,7 @@ impl RustdownApp {
             self.remote.work.toggle_fullscreen(ctx, tab);
             return true;
         }
-        if ctx.input(|i| i.key_pressed(Key::F11)) {
+        if toggle_key || ctx.input(|i| i.key_pressed(Key::F11)) {
             return true;
         }
         let ctrl = ctx.input(|i| i.modifiers.ctrl);
@@ -652,12 +750,13 @@ impl RustdownApp {
         let Some(session) = self.remote.work.sessions.get(&id) else {
             return false;
         };
-        if self
-            .remote
-            .work
-            .sessions
-            .values()
-            .any(|s| matches!(&s.engine,Engine::Vnc(v) if v.focused()))
+        if !crate::explorer_ui::manager::focused(ctx)
+            && self
+                .remote
+                .work
+                .sessions
+                .values()
+                .any(|s| matches!(&s.engine,Engine::Vnc(v) if v.focused()))
         {
             return true;
         }
@@ -798,6 +897,9 @@ impl RustdownApp {
         let mut close = None;
         let mut file_drop = None;
         let fullscreen = work.fullscreen();
+        if fullscreen {
+            ctx.request_repaint_after(Duration::from_millis(50));
+        }
         let mut panel = egui::CentralPanel::default();
         if fullscreen {
             panel = panel.frame(egui::Frame::NONE.fill(egui::Color32::BLACK));
@@ -1010,6 +1112,43 @@ mod tests {
                     "{kind:?} step {step}"
                 );
                 assert_eq!(app.remote.work.split, vec![id + 1]);
+            }
+        }
+        Ok(())
+    }
+    #[test]
+    fn fullscreen_toolbar_and_escape_restore_the_session_without_disconnect() -> Result<(), String>
+    {
+        for kind in [Kind::Browser, Kind::Vnc, Kind::Rdp] {
+            let mut app = RustdownApp::default();
+            let ctx = crate::test_harness::Harness::new().ctx;
+            let id = app.tab().id;
+            let mut s = Session::new(Profile::quick(kind, "demo.example")?, None);
+            s.ready = true;
+            app.remote.work.sessions.insert(id, s);
+            for via_escape in [false, true] {
+                app.remote.work.expand = Some(id);
+                let _ = ctx.run(crate::diagnostics::diagnostics_raw_input(), |ctx| {
+                    app.workspace_keys(ctx);
+                });
+                assert!(app.remote.work.fullscreen());
+                let mut input = crate::diagnostics::diagnostics_raw_input();
+                if via_escape {
+                    input.events.push(egui::Event::Key {
+                        key: Key::Escape,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    });
+                } else {
+                    app.remote.work.expand = Some(id);
+                }
+                let _ = ctx.run(input, |ctx| {
+                    app.workspace_keys(ctx);
+                });
+                assert!(!app.remote.work.fullscreen());
+                assert!(app.remote.work.sessions[&id].ready);
             }
         }
         Ok(())

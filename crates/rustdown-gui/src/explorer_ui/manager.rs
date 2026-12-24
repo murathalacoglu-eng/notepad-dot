@@ -13,6 +13,7 @@ use std::{
 struct Selection {
     links: Vec<crate::remote::links::Link>,
     root: PathBuf,
+    click_preview: bool,
     paths: HashSet<PathBuf>,
     anchor: Option<PathBuf>,
     focus: Option<PathBuf>,
@@ -65,7 +66,7 @@ fn feedback(ctx: &Context, text: String) {
 pub(crate) fn take_notice(ctx: &Context) -> Option<String> {
     ctx.data_mut(|d| d.remove_temp(Id::new("file_copy_notice")))
 }
-fn copy(ctx: &Context, list: &[PathBuf], cut: bool) {
+pub(crate) fn copy(ctx: &Context, list: &[PathBuf], cut: bool) {
     #[cfg(windows)]
     if let Err(error) = crate::win_ffi::set_clipboard_paths(list, cut) {
         feedback(
@@ -122,9 +123,19 @@ fn paste(dir: &Path) -> Option<Op> {
     let _ = dir;
     None
 }
-pub(super) fn setup(ui: &mut Ui, tree: &ExplorerTree, places: &mut Places, out: &mut Vec<Cmd>) {
+pub(super) fn click_preview(ctx: &Context) -> bool {
+    with(ctx, |s| s.click_preview)
+}
+pub(super) fn setup(
+    ui: &mut Ui,
+    tree: &ExplorerTree,
+    places: &mut Places,
+    out: &mut Vec<Cmd>,
+    click_preview: bool,
+) {
     let root = tree.root();
     let count = with(ui.ctx(), |s| {
+        s.click_preview = click_preview;
         if s.links != places.links {
             s.links.clone_from(&places.links);
         }
@@ -360,6 +371,10 @@ pub(super) fn interact(response: &Response, row: &Row, rows: &[Row]) -> bool {
             },
         )
     });
+    if (clicked || secondary) && !multi && response.id != id(&row.path) {
+        // The second line of a search result belongs to the same selectable file.
+        ctx.memory_mut(|m| m.request_focus(id(&row.path)));
+    }
     if multi && focus != Some(response.id) {
         response.surrender_focus();
         if let Some(next) = focus {
@@ -400,6 +415,11 @@ pub(super) fn root_focus(response: &Response) {
 fn root_focused(ctx: &Context) -> bool {
     let root = ctx.data(|d| d.get_temp::<Id>(Id::new("local_root_focus")));
     root.is_some_and(|id| ctx.memory(|m| m.has_focus(id)))
+}
+pub(crate) fn focused(ctx: &Context) -> bool {
+    root_focused(ctx)
+        || with(ctx, |s| s.focus.as_deref().map(id))
+            .is_some_and(|row| ctx.memory(|m| m.has_focus(row)))
 }
 pub(crate) fn keys(
     ctx: &Context,
@@ -488,10 +508,7 @@ pub(crate) fn keys(
             });
             None
         }
-        Key::C | Key::X => {
-            copy(ctx, &files(), k == Key::X);
-            None
-        }
+        Key::C | Key::X => return Some(Cmd::CopyFiles(files(), k == Key::X)),
         Key::V => paste(&dir),
         Key::Escape => {
             clear_cut(ctx);

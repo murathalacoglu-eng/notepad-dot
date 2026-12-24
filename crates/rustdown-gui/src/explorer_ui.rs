@@ -112,7 +112,7 @@ pub(crate) fn panel_contents(
         return;
     };
     header(ui, tree, show_all, state.pinned, &font, out);
-    manager::setup(ui, tree, places, out);
+    manager::setup(ui, tree, places, out, state.click_preview);
     if tree.root_missing() {
         root_missing(ui, tree, &font, out);
         return;
@@ -258,12 +258,13 @@ pub(crate) fn name_results(
                     vec2(ui.available_width(), hint_h),
                     Sense::click_and_drag(),
                 );
+                let multi = manager::interact(&response, row, rows);
                 if matches!(row.kind, RowKind::Folder { .. }) {
-                    if response.clicked() {
+                    if response.clicked() && !multi {
                         out.push(row.open_result());
                     }
-                } else {
-                    file_click(&response, &row.path, out);
+                } else if !multi {
+                    tree_file_click(&response, &row.path, out);
                 }
                 if response.drag_started() {
                     response.dnd_set_drag_payload(row.path.clone());
@@ -551,7 +552,7 @@ fn tree_row(
                 download_target(ui, response.rect, parent, out);
             }
             if !multi {
-                file_click(&response, &row.path, out);
+                tree_file_click(&response, &row.path, out);
             }
             menu::context_menu(&response, |ui| file_menu(ui, &row.path, out));
         }
@@ -574,8 +575,19 @@ fn item(ui: &mut egui::Ui, label: &str) -> bool {
     menu::plain_row(ui, label, Mark::None)
 }
 
+fn tree_file_click(response: &egui::Response, path: &Path, out: &mut Vec<ExplorerCommand>) {
+    if response.clicked() {
+        file_click(response, path, out, manager::click_preview(&response.ctx));
+    }
+}
+
 // A double-click also produces a first, ordinary click. Open one player only.
-fn file_click(response: &egui::Response, path: &Path, out: &mut Vec<ExplorerCommand>) {
+fn file_click(
+    response: &egui::Response,
+    path: &Path,
+    out: &mut Vec<ExplorerCommand>,
+    preview: bool,
+) {
     if !response.clicked() {
         return;
     }
@@ -589,10 +601,10 @@ fn file_click(response: &egui::Response, path: &Path, out: &mut Vec<ExplorerComm
         previous == Some(file)
     });
     if same_file && (response.double_clicked() || response.triple_clicked()) {
-        if !crate::explorer::viewer_file(path) {
+        if !preview || !crate::explorer::viewer_file(path) {
             out.push(ExplorerCommand::OpenFile(path.to_owned()));
         }
-    } else {
+    } else if preview {
         out.push(ExplorerCommand::PreviewFile(path.to_owned()));
     }
 }
@@ -1258,7 +1270,7 @@ fn file_list_row(
         job.wrap = TextWrapping::truncate_at_width((highlight.right() - x - 4.0).max(1.0));
         painter.galley(Pos2::new(x, y), painter.layout_job(job), color);
     }
-    file_click(&response, path, out);
+    file_click(&response, path, out, true);
     menu::context_menu(&response, |ui| {
         if menu::Symbol::Open.row(ui, tr!("Open", "Aç")) {
             out.push(ExplorerCommand::OpenFile(path.to_path_buf()));

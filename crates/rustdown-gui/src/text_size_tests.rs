@@ -460,13 +460,11 @@ fn editor_lays_out_again_when_the_zoom_changes() {
     assert_ne!(zoomed.map(|key| key.0), editor.map(|key| key.0));
 }
 
-/// The explorer's context menus are drawn like the other popups: items
-/// 30 apart at the shared text column, after the lead column only in the
-/// root's menu (its "Show all files" check item).
 #[test]
 fn opening_a_file_keeps_keyboard_focus_on_the_selected_row() -> std::io::Result<()> {
     let mut window = Window::new("copy-row");
     let mut app = window.app(&UserPreferences::default());
+    app.explorer.click_preview = true;
     app.show_explorer = true;
     let output = window.frames(&mut app, Vec::new());
     let path = window.folder.join("notes.md");
@@ -486,6 +484,66 @@ fn opening_a_file_keeps_keyboard_focus_on_the_selected_row() -> std::io::Result<
     );
     Ok(())
 }
+#[test]
+fn single_click_then_copy_targets_the_file_and_double_click_opens_it() -> std::io::Result<()> {
+    use crate::explorer::ExplorerCommand;
+    let mut window = Window::new("select-copy");
+    let mut app = window.app(&UserPreferences::default());
+    app.show_explorer = true;
+    app.mode = Mode::Edit;
+    let original = app.tab().id;
+    let output = window.frames(&mut app, Vec::new());
+    let path = window.folder.join("notes.md");
+    let pos = text_rects(&output, "notes.md")
+        .first()
+        .ok_or_else(|| std::io::Error::other("no file"))?
+        .center();
+    let _ = window.click(&mut app, pos);
+    assert_eq!(app.tab().id, original);
+
+    for event in [Event::Copy, Event::Cut] {
+        let cut = event == Event::Cut;
+        let mut input = crate::diagnostics::diagnostics_raw_input();
+        input.time = Some(window.time);
+        window.time += 0.1;
+        input.events.push(event);
+        let _ = window.ctx.run(input, |ctx| {
+            let command = app.explorer.tree.as_ref().and_then(|tree| {
+                crate::explorer_ui::manager::keys(ctx, tree, &app.explorer.search)
+            });
+            assert_eq!(
+                command,
+                Some(ExplorerCommand::CopyFiles(vec![path.clone()], cut))
+            );
+            assert!(!ctx.input(|i| {
+                i.events
+                    .iter()
+                    .any(|e| matches!(e, Event::Copy | Event::Cut))
+            }));
+            // Keep the row registered, without writing anything to the real clipboard.
+            app.show_title_bar(ctx);
+            app.show_menu_bar(ctx);
+            app.show_status_bar(ctx);
+            app.show_explorer_panel(ctx);
+            app.show_content_panels(ctx);
+        });
+    }
+    for pressed in [true, false, true, false] {
+        let event = Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let _ = window.frame_after(&mut app, vec![Event::PointerMoved(pos), event], 0.04);
+    }
+    assert_ne!(app.tab().id, original);
+    Ok(())
+}
+
+/// The explorer's context menus are drawn like the other popups: items
+/// 30 apart at the shared text column, after the lead column only in the
+/// root's menu (its "Show all files" check item).
 #[test]
 fn explorer_context_menus_use_the_menu_rows() {
     use crate::menu::{MENU_LEAD_WIDTH, MENU_ROW_HEIGHT, MENU_ROW_PADDING_X, popup_style};

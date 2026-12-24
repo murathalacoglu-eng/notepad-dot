@@ -48,6 +48,7 @@ pub(crate) enum ExplorerCommand {
     TogglePin,
     /// Show every file, not just Markdown.
     ToggleShowAllFiles,
+    ToggleClickPreview,
     /// Re-read every shown folder.
     Refresh,
     CollapseAll,
@@ -61,6 +62,7 @@ pub(crate) enum ExplorerCommand {
     Take(std::sync::Arc<crate::remote::RemoteItem>, PathBuf),
     FileAction(PathBuf, FileAction),
     CopyPath(PathBuf),
+    CopyFiles(Vec<PathBuf>, bool),
     RevealInFileExplorer(PathBuf),
     RevealTab(TabId),
     /// Re-read one folder.
@@ -333,6 +335,7 @@ pub struct ExplorerPreferences {
     /// Persist explicit filter choices separately after this one-time migration.
     #[serde(rename = "include_all_files")]
     pub show_all_files: bool,
+    pub click_preview: bool,
 }
 
 impl Default for ExplorerPreferences {
@@ -348,6 +351,7 @@ impl Default for ExplorerPreferences {
             panel_widths: [PANEL_DEFAULT_WIDTH as u16; 2],
             pinned: false,
             root: None,
+            click_preview: false,
             show_all_files: true,
         }
     }
@@ -356,6 +360,7 @@ impl Default for ExplorerPreferences {
 /// App-level explorer state (the panel's visibility is
 /// `RustdownApp::show_explorer`).
 #[derive(Default)]
+#[allow(clippy::struct_excessive_bools)] // Independent folder panel preferences.
 pub(crate) struct ExplorerState {
     #[cfg(windows)]
     pub(crate) icons: crate::shell_icons::Icons,
@@ -363,6 +368,7 @@ pub(crate) struct ExplorerState {
     pub(crate) tree: Option<ExplorerTree>,
     file_prompt: Option<FilePrompt>,
     pub(crate) show_all_files: bool,
+    pub(crate) click_preview: bool,
     pub(crate) pinned: bool,
     pub(crate) page: SidebarPage,
     pub(crate) hidden_tabs: Vec<SidebarPage>,
@@ -482,6 +488,7 @@ impl RustdownApp {
     pub(crate) fn execute_explorer(&mut self, cmd: ExplorerCommand, ctx: &egui::Context) {
         match cmd {
             ExplorerCommand::Handled => (),
+            ExplorerCommand::CopyFiles(paths, cut) => explorer_ui::manager::copy(ctx, &paths, cut),
             ExplorerCommand::Link(cmd) => self.link_command(cmd),
             ExplorerCommand::Manage(req) => self.manage(ctx, req),
             ExplorerCommand::Expand(dir) => {
@@ -532,6 +539,10 @@ impl RustdownApp {
             ExplorerCommand::TogglePin => {
                 self.explorer.pinned = !self.explorer.pinned;
                 self.explorer.expand_panel();
+                self.save_preferences();
+            }
+            ExplorerCommand::ToggleClickPreview => {
+                self.explorer.click_preview = !self.explorer.click_preview;
                 self.save_preferences();
             }
             ExplorerCommand::ToggleShowAllFiles => {
@@ -702,6 +713,7 @@ impl RustdownApp {
             .panel_widths
             .map(|w| w.clamp(PANEL_MIN_WIDTH as u16, PANEL_MAX_WIDTH as u16));
         self.explorer.pinned = prefs.pinned;
+        self.explorer.click_preview = prefs.click_preview;
         self.explorer.show_all_files = prefs.show_all_files;
         self.show_explorer = prefs.visible;
         if let Some(folder) = folder {
@@ -756,6 +768,7 @@ impl RustdownApp {
                 .as_ref()
                 .map(|tree| tree.root().to_path_buf()),
             show_all_files: self.explorer.show_all_files,
+            click_preview: self.explorer.click_preview,
         }
     }
 
@@ -884,6 +897,15 @@ impl RustdownApp {
             ),
             self.explorer.show_all_files,
             AppCommand::Explorer(ExplorerCommand::ToggleShowAllFiles),
+        );
+        self.menu_toggle(
+            ui,
+            tr!(
+                "Preview files on single click",
+                "Tek tıklamayla dosya önizleme"
+            ),
+            self.explorer.click_preview,
+            AppCommand::Explorer(ExplorerCommand::ToggleClickPreview),
         );
         self.transfers_menu_item(ui);
         crate::menu::submenu(ui, tr!("Sidebar tabs", "Yan panel sekmeleri"), |ui| {
@@ -1995,6 +2017,7 @@ mod tests {
     fn file_preview_clicks_reuse_then_keep_the_same_tab() -> Result<(), &'static str> {
         let dir = sample_dir("preview-clicks");
         let mut app = RustdownApp::default();
+        app.explorer.click_preview = true;
         let mut h = crate::test_harness::Harness::with_sidebars();
         app.explorer.pinned = true;
         app.open_folder(&dir);
@@ -2347,6 +2370,7 @@ mod tests {
             panel_widths: [PANEL_DEFAULT_WIDTH as u16; 2],
             pinned: true,
             root: Some(dir.clone()),
+            click_preview: true,
             show_all_files: true,
         };
         let mut app = RustdownApp::default();
@@ -2367,6 +2391,7 @@ mod tests {
             panel_widths: [PANEL_DEFAULT_WIDTH as u16; 2],
             pinned: false,
             root: Some(dir.join("gone")),
+            click_preview: false,
             show_all_files: false,
         };
         let mut app = RustdownApp::default();
