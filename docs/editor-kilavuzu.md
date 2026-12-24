@@ -25,7 +25,7 @@ Sola, ortaya ve sağa hizalama seçili satırlara veya imlecin bulunduğu satır
 
 ## Bildirim alanı
 
-Windows’ta **X** veya **Alt+F4** pencereyi gizler. Saatin yanındaki Notepad. simgesine tıklayarak geri dön. Gerekirse gizli simgeler okuna bak. Tamamen çıkmak için simgeye sağ tıklayıp **Çıkış**’ı seç. **Ayarlar → Kapatınca bildirim alanına küçült** seçimini kaldırırsan pencere eskisi gibi kapanır.
+Windows’ta **X** veya **Alt+F4** pencereyi gizler. Saatin yanındaki Notepad. simgesine veya görev çubuğuna sabitlediğin uygulama simgesine tıklayarak aynı pencereye geri dön. Açık sekmelerin ve seçili belgen korunur. Yeni boş sekme için **Ctrl+N** kullan. Gerekirse gizli simgeler okuna bak. Tamamen çıkmak için simgeye sağ tıklayıp **Çıkış**’ı seç. **Ayarlar → Kapatınca bildirim alanına küçült** seçimini kaldırırsan pencere eskisi gibi kapanır.
 
 ## PHP işlevlerini yazarken tamamla
 

@@ -781,6 +781,55 @@ mod tests {
     }
     #[test]
     #[ignore = "requires Explorer notification area"]
+    #[allow(unsafe_code)]
+    fn native_desktop_tray_wakes_without_an_editor_frame() -> Result<()> {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GWL_STYLE, GetWindowLongW, WINDOW_EX_STYLE, WS_VISIBLE,
+        };
+        let host = parent()?;
+        // SAFETY: the parent stays hidden. Only its thread-owned child changes
+        // visibility, so this test cannot cover the user's desktop.
+        let child = Child(unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                w!("STATIC"),
+                w!("Tray test"),
+                WS_CHILD,
+                0,
+                0,
+                16,
+                16,
+                Some(host.0),
+                None,
+                None,
+                None,
+            )?
+        });
+        let window = child.0.0 as isize;
+        let message = crate::win_ffi::tray::WAKE;
+        for _ in 0..2 {
+            assert!(crate::win_ffi::tray::hide(window));
+            assert!(
+                std::thread::spawn(move || crate::win_ffi::wake_window(window))
+                    .join()
+                    .is_ok()
+            );
+            let mut msg = MSG::default();
+            // SAFETY: dispatch just the wake message to our own live child.
+            unsafe {
+                assert!(
+                    PeekMessageW(&raw mut msg, Some(child.0), message, message, PM_REMOVE)
+                        .as_bool()
+                );
+                DispatchMessageW(&raw const msg);
+                assert_ne!(GetWindowLongW(child.0, GWL_STYLE) as u32 & WS_VISIBLE.0, 0);
+            }
+            assert!(!crate::win_ffi::tray::restore(window));
+        }
+        Ok(())
+    }
+    #[test]
+    #[ignore = "requires Explorer notification area"]
     fn native_desktop_tray_lifetime() -> Result<()> {
         let host = parent()?;
         let window = host.0.0 as isize;

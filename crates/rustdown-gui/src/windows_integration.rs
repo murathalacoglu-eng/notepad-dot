@@ -448,8 +448,7 @@ impl RustdownApp {
     }
 
     /// Open each forwarded path in a tab (or focus its tab); an empty
-    /// request opens a new tab, like launching Notepad again.  Then bring
-    /// the window to the front.
+    /// launch just brings the existing window and selection to the front.
     fn open_forwarded_files(&mut self, ctx: &egui::Context) {
         if self.editing_section() {
             return;
@@ -462,13 +461,8 @@ impl RustdownApp {
             return;
         }
         #[cfg(windows)]
-        let restored = crate::win_ffi::tray::restore(self.windows.parent_window());
-        #[cfg(not(windows))]
-        let restored = false;
+        crate::win_ffi::tray::restore(self.windows.parent_window());
         for request in requests {
-            if request.paths.is_empty() && !restored {
-                self.new_tab();
-            }
             for path in request.paths {
                 self.open_path_or_folder(path);
             }
@@ -593,15 +587,18 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn launch_without_paths_opens_a_new_tab() {
+    fn repeated_taskbar_launch_preserves_the_current_document() {
         let ctx = egui::Context::default();
         let (mut app, tx) = primary_app();
+        app.new_tab();
+        app.activate_tab(0);
+        let active = app.tab().id;
         assert!(tx.send(OpenRequest::default()).is_ok());
         assert!(tx.send(OpenRequest::default()).is_ok());
         let commands = frame(&mut app, &ctx);
         assert!(commands.contains(&egui::ViewportCommand::Focus));
-        assert_eq!(app.tabs.len(), 3);
-        assert_eq!(app.active, 2);
+        assert_eq!(app.tabs.len(), 2);
+        assert_eq!(app.tab().id, active);
     }
 
     #[test]

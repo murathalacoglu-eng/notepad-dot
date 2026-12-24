@@ -386,16 +386,22 @@ pub(crate) fn allow_set_foreground_window(pid: u32) {
     let _ = unsafe { AllowSetForegroundWindow(pid) };
 }
 
-/// Restore the window `hwnd` (an `HWND` value) if it is minimized.  Never
-/// blocks, even when the window's thread is busy.
+/// Wake the primary window from the pipe thread. Hidden windows may not
+/// receive repaint events, so let the owning thread remove its tray icon
+/// and show the window without waiting for an egui frame.
 #[allow(unsafe_code)]
-pub(crate) fn restore_if_minimized(hwnd: isize) {
+pub(crate) fn wake_window(hwnd: isize) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IsWindowVisible, PostMessageW};
     let hwnd = hwnd as HWND;
-    // SAFETY: both functions accept any HWND value — a stale or invalid one
-    // only makes them fail.  `ShowWindowAsync` posts the request to the
-    // window's own thread instead of waiting for it.
+    if hwnd.is_null() {
+        return;
+    }
+    // SAFETY: the stored main window handle is used only for scalar queries
+    // and nonblocking messages with no pointers to caller-owned data.
     unsafe {
-        if IsIconic(hwnd) != 0 {
+        if IsWindowVisible(hwnd) == 0 {
+            let _ = PostMessageW(hwnd, tray::WAKE, 0, 0);
+        } else if IsIconic(hwnd) != 0 {
             let _ = ShowWindowAsync(hwnd, SW_RESTORE);
         }
     }

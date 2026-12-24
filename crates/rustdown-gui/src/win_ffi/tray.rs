@@ -1,4 +1,5 @@
 //! The main HWND owns its notification icon. No second message loop.
+mod icon;
 use super::wide;
 use std::{cell::Cell, ptr};
 use windows_sys::Win32::{
@@ -18,6 +19,7 @@ use windows_sys::Win32::{
     },
 };
 const EVENT: u32 = WM_APP + 0x361;
+pub(super) const WAKE: u32 = WM_APP + 0x362;
 const ID: usize = 0x4e50;
 thread_local! {
     static HIDDEN: Cell<isize> = const { Cell::new(0) };
@@ -49,10 +51,14 @@ pub(crate) fn hide(window: isize) -> bool {
     for (dst, src) in icon.szTip.iter_mut().zip("Notepad.".encode_utf16()) {
         *dst = src;
     }
-    // SAFETY: this is the UI thread's own window. The icon is borrowed from
-    // the main window. Never hide without an installed restore callback.
+    let badge = icon::Badge::new();
+    // SAFETY: this is the UI thread's own window. The dedicated icon lives
+    // through NIM_ADD, which copies it. Fall back to the borrowed window icon.
     unsafe {
-        icon.hIcon = SendMessageW(hwnd, WM_GETICON, ICON_SMALL as usize, 0) as _;
+        icon.hIcon = badge.as_ref().map_or_else(
+            || SendMessageW(hwnd, WM_GETICON, ICON_SMALL as usize, 0) as _,
+            |badge| badge.0,
+        );
         let created = RegisterWindowMessageW(wide("TaskbarCreated").as_ptr());
         if icon.hIcon.is_null()
             || created == 0
@@ -140,6 +146,10 @@ unsafe extern "system" fn callback(
     created: usize,
 ) -> isize {
     let window = hwnd as isize;
+    if msg == WAKE {
+        restore(window);
+        return 0;
+    }
     if msg == EVENT && wp == 1 {
         let action = match lp as u32 {
             WM_LBUTTONUP => 1,

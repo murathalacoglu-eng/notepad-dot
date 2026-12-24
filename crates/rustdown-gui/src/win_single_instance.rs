@@ -22,7 +22,7 @@
 //! - The primary accepts on a background thread, gives each connection its
 //!   own short-lived thread, and hands requests to the UI thread through a
 //!   channel plus `request_repaint` (restoring the window first if it is
-//!   minimized, since a minimized window may not run frames).
+//!   minimized or in the tray, since it may not run frames).
 
 // Only the Windows glue uses this outside tests; it is compiled everywhere
 // so the tests run on the Linux dev host.
@@ -51,8 +51,8 @@ const ACK_ERR: u8 = b'-';
 /// What a later launch asks the running window to do.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct OpenRequest {
-    /// Absolute paths to open (or focus, if already open).  Empty: open a
-    /// new empty tab.
+    /// Absolute paths to open (or focus, if already open).  An empty request
+    /// brings the current tab back to the foreground.
     pub(crate) paths: Vec<PathBuf>,
 }
 
@@ -321,7 +321,7 @@ struct UiHandle {
 impl UiHandle {
     fn wake(&self) {
         #[cfg(windows)]
-        crate::win_ffi::restore_if_minimized(self.hwnd);
+        crate::win_ffi::wake_window(self.hwnd);
         self.ctx.request_repaint();
     }
 }
