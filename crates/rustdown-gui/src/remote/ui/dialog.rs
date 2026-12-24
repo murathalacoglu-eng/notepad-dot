@@ -6,7 +6,7 @@ use eframe::egui::{
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Mark {
+pub(in crate::remote) enum Mark {
     Server,
     Key,
     Transfer,
@@ -107,7 +107,7 @@ fn tile(ui: &mut Ui, mark: Mark, size: f32) {
 
 /// Keep the close button and title outside the scroll area on short displays.
 /// A backdrop click must never silently discard a partially entered account.
-pub(super) fn sheet(
+pub(in crate::remote) fn sheet(
     ctx: &egui::Context,
     id: &str,
     title: &str,
@@ -175,11 +175,15 @@ pub(super) fn sheet(
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 1.;
                         ui.label(
-                            RichText::new(if id.starts_with("ssh_") {
-                                "SSH"
-                            } else {
-                                "FTP / SFTP / SSH"
-                            })
+                            RichText::new(
+                                if id == "text_accounts" || id.starts_with("workspace_") {
+                                    tr!("Connections", "Bağlantılar")
+                                } else if id.starts_with("ssh_") {
+                                    "SSH"
+                                } else {
+                                    "FTP / SFTP / SSH"
+                                },
+                            )
                             .size(11.)
                             .strong()
                             .color(ink(dark, mark)),
@@ -210,7 +214,7 @@ pub(super) fn sheet(
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)))
 }
 
-pub(super) fn card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+pub(in crate::remote) fn card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
     let dark = ui.visuals().dark_mode;
     Frame::new()
         .fill(shade(dark, [255, 255, 255], [39, 45, 56]))
@@ -302,7 +306,12 @@ pub(super) fn actions(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
         body,
     );
 }
-pub(super) fn primary(ui: &mut Ui, label: &str, enabled: bool, destructive: bool) -> bool {
+pub(in crate::remote) fn primary(
+    ui: &mut Ui,
+    label: &str,
+    enabled: bool,
+    destructive: bool,
+) -> bool {
     let color = if destructive {
         Color32::from_rgb(183, 43, 55)
     } else {

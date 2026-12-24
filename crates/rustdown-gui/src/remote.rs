@@ -1155,6 +1155,7 @@ impl RustdownApp {
                     .and_then(|path| vault::load_store(&path))
                     .map(|(accounts, book)| {
                         self.remote.work.book = book;
+                        self.remote.work.book.compact_history();
                         accounts
                     });
             #[cfg(not(windows))]

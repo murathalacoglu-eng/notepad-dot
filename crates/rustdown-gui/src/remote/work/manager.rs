@@ -17,7 +17,7 @@ fn field(ui: &mut Ui, label: &str, value: &mut String, password: bool) {
         TextEdit::singleline(value)
             .password(password)
             .desired_width(f32::INFINITY)
-            .margin(egui::vec2(8., 6.)),
+            .margin(egui::vec2(7., 4.)),
     );
 }
 fn browsers(ui: &mut Ui, selected: &mut OpenWith) {
@@ -73,7 +73,10 @@ impl RustdownApp {
             .button(tr!("Edit as text", "Metin olarak düzenle"))
             .clicked()
         {
-            work.edit_text(false);
+            self.remote
+                .open_text_scope(crate::remote::profiles_text::Scope::Desktop(k));
+            ui.close();
+            return;
         }
         if ui.button(tr!("Import", "İçe aktar")).clicked() {
             work.import_file();
@@ -100,7 +103,7 @@ impl RustdownApp {
         }
         for p in fav {
             if ui.button(format!("★  {}", p.name)).clicked() {
-                work.open(p, false);
+                work.open(p);
                 ui.close();
             }
         }
@@ -202,9 +205,13 @@ impl Workspace {
                 .cloned()
                 .collect();
             for p in matches {
-                if ui.button(format!("{} · {}", p.name, p.address())).clicked() {
+                if ui
+                    .button(tree::label(&p))
+                    .on_hover_text(p.address())
+                    .clicked()
+                {
                     self.panels[i].quick.clear();
-                    self.open(p, false);
+                    self.open(p);
                 }
             }
         }
@@ -217,13 +224,18 @@ impl Workspace {
         ui.separator();
         let query = self.panels[i].search.trim().to_lowercase();
         let selected = self.book.find(&self.panels[i].selected).cloned();
-        let height = (ui.available_height() - if selected.is_some() { 160. } else { 0. }).max(70.);
+        let height = (ui.available_height()
+            - selected.as_ref().map_or(0., |p| {
+                96. + if p.user.is_empty() { 0. } else { 21. }
+                    + if p.notes.is_empty() { 0. } else { 57. }
+            }))
+        .max(60.);
         egui::ScrollArea::vertical()
             .id_salt(("work_tree", i))
             .max_height(height)
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 2.;
+                ui.spacing_mut().item_spacing.y = 0.;
                 // Index once per panel. Drawing a large imported tree must not scan
                 // all saved profiles again for every visible row.
                 let by_id: HashMap<_, _> = self
@@ -249,6 +261,18 @@ impl Workspace {
                             }
                         });
                 }
+                let root = tree::row(
+                    ui,
+                    tree::Node::Root,
+                    0,
+                    tr!("Connections", "Bağlantılar"),
+                    false,
+                );
+                if root.clicked() {
+                    self.panels[i].selected.clear();
+                    self.panels[i].group.clear();
+                }
+                self.drop_at(k, "", &root);
                 let mut folders = BTreeSet::new();
                 let mut lists: std::collections::BTreeMap<String, Vec<String>> =
                     std::collections::BTreeMap::new();
@@ -283,24 +307,17 @@ impl Workspace {
                     let key = (k, g.clone());
                     let closed = query.is_empty() && self.book.collapsed.contains(&key);
                     let r = ui
-                        .horizontal(|ui| {
-                            ui.add_space(10. * level.min(10) as f32);
-                            ui.add(
-                                egui::Button::selectable(
-                                    self.panels[i].group == g && self.panels[i].selected.is_empty(),
-                                    RichText::new(format!(
-                                        "{}  📁  {}",
-                                        if closed { "▸" } else { "▾" },
-                                        group_name(&g)
-                                    ))
-                                    .strong(),
-                                )
-                                .sense(egui::Sense::click_and_drag())
-                                .truncate()
-                                .min_size(egui::vec2(ui.available_width(), 25.)),
+                        .push_id((&g, i), |ui| {
+                            tree::row(
+                                ui,
+                                tree::Node::Folder(closed),
+                                level,
+                                group_name(&g),
+                                self.panels[i].group == g && self.panels[i].selected.is_empty(),
                             )
                         })
-                        .inner;
+                        .inner
+                        .on_hover_text(&g);
                     if r.clicked() || r.secondary_clicked() {
                         self.panels[i].group.clone_from(&g);
                         self.panels[i].selected.clear();
@@ -341,15 +358,7 @@ impl Workspace {
                         self.row(ui, &id, level + 1, false, &by_id);
                     }
                 }
-                let root = ui.add(
-                    egui::Button::selectable(false, RichText::new(" / ").weak())
-                        .min_size(egui::vec2(ui.available_width(), 20.)),
-                );
-                if root.clicked() {
-                    self.panels[i].group.clear();
-                    self.panels[i].selected.clear();
-                }
-                self.drop_at(k, "", &root);
+                ui.separator();
                 let recent: Vec<_> = self
                     .book
                     .recent
@@ -365,23 +374,21 @@ impl Workspace {
                 if !recent.is_empty() {
                     let label = tr!("History", "Geçmiş");
                     let open = !self.panels[i].history || !query.is_empty();
-                    if ui
-                        .selectable_label(
-                            open,
-                            format!(
-                                "{}  {label}  ·  {}",
-                                if open { "▾" } else { "▸" },
-                                recent.len()
-                            ),
-                        )
-                        .clicked()
+                    if tree::row(
+                        ui,
+                        tree::Node::History(!open),
+                        0,
+                        &format!("{label}  ·  {}", recent.len()),
+                        false,
+                    )
+                    .clicked()
                     {
                         self.panels[i].history = open;
                     }
                     if open {
                         ui.push_id("history", |ui| {
                             for id in recent {
-                                self.row(ui, &id, 0, true, &by_id);
+                                self.row(ui, &id, 1, true, &by_id);
                             }
                         });
                     }
@@ -390,7 +397,7 @@ impl Workspace {
         if let Some(p) = selected {
             ui.separator();
             ui.horizontal(|ui| {
-                ui.strong(&p.name);
+                ui.add(egui::Label::new(RichText::new(&p.name).strong()).truncate());
                 if ui
                     .small_button("✎")
                     .on_hover_text(tr!("Edit", "Düzenle"))
@@ -404,15 +411,17 @@ impl Workspace {
             if !p.user.is_empty() {
                 ui.small(&p.user);
             }
-            egui::ScrollArea::vertical()
-                .id_salt(("note", i))
-                .max_height(52.)
-                .show(ui, |ui| {
-                    ui.label(&p.notes);
-                });
+            if !p.notes.is_empty() {
+                egui::ScrollArea::vertical()
+                    .id_salt(("note", i))
+                    .max_height(52.)
+                    .show(ui, |ui| {
+                        ui.label(&p.notes);
+                    });
+            }
             ui.horizontal(|ui| {
                 if primary(ui, tr!("Connect", "Bağlan")) {
-                    self.open(p.clone(), false);
+                    self.open(p.clone());
                 }
                 if p.kind == Kind::Browser
                     && ui.button("Chrome").clicked()
@@ -469,33 +478,21 @@ impl Workspace {
             return;
         };
         let i = p.kind.index();
-        let running = self
-            .sessions
-            .values()
-            .any(|s| s.profile.id == id && s.ready);
+        let running = self.sessions.values().any(|s| s.matches(p) && s.ready);
         let selected = self.panels[i].selected == id;
-        let text = if recent {
-            format!("{}  ·  {}", p.name, p.address())
-        } else {
-            p.name.clone()
-        };
-        let label = if running {
-            RichText::new(format!("●  {text}")).color(Color32::from_rgb(32, 165, 103))
-        } else {
-            RichText::new(format!("{}  {text}", if p.favorite { "★" } else { "▫" }))
-        };
+        let mut text = tree::label(p);
+        if p.favorite && !recent {
+            text.push_str("  ★");
+        }
         let r = ui
             .push_id(id, |ui| {
-                ui.horizontal(|ui| {
-                    ui.add_space(10. * depth.min(10) as f32);
-                    ui.add(
-                        egui::Button::selectable(selected, label)
-                            .sense(egui::Sense::click_and_drag())
-                            .min_size(egui::vec2(ui.available_width(), 24.))
-                            .truncate(),
-                    )
-                })
-                .inner
+                tree::row(
+                    ui,
+                    tree::Node::Host(p.kind, running),
+                    depth,
+                    &text,
+                    selected && !recent,
+                )
             })
             .inner
             .on_hover_text(p.address());
@@ -514,7 +511,7 @@ impl Workspace {
         if (r.double_clicked() && selected)
             || r.has_focus() && ui.input(|v| v.key_pressed(egui::Key::Enter))
         {
-            self.open(p.clone(), false);
+            self.open(p.clone());
         }
         if r.has_focus() && ui.input(|v| v.key_pressed(egui::Key::F2)) {
             self.dialog = Some(Dialog::Edit(p.clone()));
@@ -524,15 +521,7 @@ impl Workspace {
         }
         r.context_menu(|ui| {
             if ui.button(tr!("Connect", "Bağlan")).clicked() {
-                self.open(p.clone(), false);
-                ui.close();
-            }
-            if ui
-                .button(tr!("Open in new tab", "Yeni sekmede aç"))
-                .clicked()
-            {
-                p.open = OpenWith::Internal;
-                self.open(p.clone(), true);
+                self.open(p.clone());
                 ui.close();
             }
             if p.kind == Kind::Browser && ui.button("Chrome").clicked() {
@@ -584,50 +573,106 @@ impl Workspace {
         };
         let mut keep = true;
         let mut request = None;
-        let mut open = true;
-        egui::Window::new(tr!("Connections", "Bağlantılar"))
-            .id("workspace-dialog".into())
-            .open(&mut open)
-            .collapsible(false)
-            .default_width(414.)
-            .resizable(true)
-            .vscroll(true)
-            .show(ctx, |ui| {
-                ui.spacing_mut().item_spacing.y = 6.;
+        let title = match &d {
+            Dialog::Edit(p) | Dialog::Login(p) => p.kind.label(),
+            Dialog::Folder(..) | Dialog::RemoveFolder(..) => tr!("Group", "Grup"),
+            Dialog::Import(..) => tr!("Import", "İçe aktar"),
+            _ => tr!("Connections", "Bağlantılar"),
+        };
+        let closed = crate::remote::ui::dialog::sheet(
+            ctx,
+            "workspace_profile",
+            title,
+            crate::remote::ui::dialog::Mark::Server,
+            488.,
+            |ui| {
+                ui.spacing_mut().interact_size.y = 26.;
+                ui.spacing_mut().item_spacing = egui::vec2(8., 5.);
+                ui.spacing_mut().button_padding = egui::vec2(10., 4.);
                 match &mut d {
                     Dialog::Edit(p) => {
-                        ui.heading(p.kind.label());
-                        field(ui, tr!("Name", "Ad"), &mut p.name, false);
-                        field(ui, tr!("Group", "Grup"), &mut p.group, false);
-                        ui.horizontal(|ui| {
-                            let browser = p.kind == Kind::Browser;
-                            ui.vertical(|ui| {
-                                ui.set_width(
-                                    (ui.available_width() - if browser { 0. } else { 95. })
-                                        .max(90.),
-                                );
-                                field(
-                                    ui,
-                                    if browser {
-                                        "URL"
-                                    } else {
-                                        tr!("Host", "Sunucu")
-                                    },
-                                    &mut p.host,
-                                    false,
-                                );
+                        crate::remote::ui::dialog::card(ui, |ui| {
+                            ui.columns(2, |c| {
+                                field(&mut c[0], tr!("Name", "Ad"), &mut p.name, false);
+                                let ui = &mut c[1];
+                                ui.weak(tr!("Group", "Grup"));
+                                ui.horizontal(|ui| {
+                                    ui.add(
+                                        TextEdit::singleline(&mut p.group)
+                                            .desired_width((ui.available_width() - 50.).max(60.))
+                                            .margin(egui::vec2(7., 4.)),
+                                    );
+                                    ui.menu_button("▾", |ui| {
+                                        let mut groups = BTreeSet::new();
+                                        for (kind, group) in &self.book.folders {
+                                            if *kind == p.kind {
+                                                prefixes(&mut groups, group);
+                                            }
+                                        }
+                                        for entry in &self.book.items {
+                                            if entry.kind == p.kind {
+                                                prefixes(&mut groups, &entry.group);
+                                            }
+                                        }
+                                        if ui.button(tr!("Connections", "Bağlantılar")).clicked()
+                                        {
+                                            p.group.clear();
+                                            ui.close();
+                                        }
+                                        egui::ScrollArea::vertical().max_height(200.).show(
+                                            ui,
+                                            |ui| {
+                                                for group in groups {
+                                                    if ui
+                                                        .selectable_label(p.group == group, &group)
+                                                        .clicked()
+                                                    {
+                                                        p.group = group;
+                                                        ui.close();
+                                                    }
+                                                }
+                                            },
+                                        );
+                                    });
+                                });
                             });
-                            if !browser {
-                                ui.vertical(|ui| {
-                                    ui.weak(tr!("Port", "Port"));
-                                    ui.add(egui::DragValue::new(&mut p.port).range(1..=65535));
+                            if p.kind == Kind::Browser {
+                                field(ui, "URL", &mut p.host, false);
+                            } else {
+                                ui.horizontal(|ui| {
+                                    let w = (ui.available_width() - 86.).max(65.);
+                                    ui.vertical(|ui| {
+                                        ui.set_width(w);
+                                        field(ui, tr!("Host", "Sunucu"), &mut p.host, false);
+                                    });
+                                    ui.vertical(|ui| {
+                                        ui.weak(tr!("Port", "Port"));
+                                        ui.add_sized(
+                                            [72., 26.],
+                                            egui::DragValue::new(&mut p.port).range(1..=65535),
+                                        );
+                                    });
+                                });
+                            }
+                            if p.kind == Kind::Vnc {
+                                field(ui, tr!("Password", "Parola"), &mut p.password, true);
+                            } else {
+                                ui.columns(2, |c| {
+                                    field(
+                                        &mut c[0],
+                                        tr!("Username", "Kullanıcı adı"),
+                                        &mut p.user,
+                                        false,
+                                    );
+                                    field(
+                                        &mut c[1],
+                                        tr!("Password", "Parola"),
+                                        &mut p.password,
+                                        true,
+                                    );
                                 });
                             }
                         });
-                        if p.kind != Kind::Vnc {
-                            field(ui, tr!("Username", "Kullanıcı adı"), &mut p.user, false);
-                        }
-                        field(ui, tr!("Password", "Parola"), &mut p.password, true);
                         ui.horizontal_wrapped(|ui| {
                             ui.checkbox(
                                 &mut p.remember,
@@ -659,11 +704,14 @@ impl Workspace {
                         ui.weak(tr!("Notes", "Notlar"));
                         ui.add(
                             TextEdit::multiline(&mut p.notes)
-                                .desired_rows(3)
+                                .desired_rows(2)
                                 .desired_width(f32::INFINITY),
                         );
                         ui.separator();
                         ui.horizontal_wrapped(|ui| {
+                            if ui.button(tr!("Cancel", "İptal")).clicked() {
+                                keep = false;
+                            }
                             let save = ui.button(tr!("Save", "Kaydet")).clicked();
                             let connect = primary(ui, tr!("Save and connect", "Kaydet ve bağlan"));
                             if save || connect {
@@ -698,12 +746,12 @@ impl Workspace {
                                 self.save(p.clone());
                                 keep = false;
                                 if connect {
-                                    request = Some((p.clone(), false));
+                                    request = Some(p.clone());
                                 }
                             }
                         });
                     }
-                    Dialog::Login(p, extra) => {
+                    Dialog::Login(p) => {
                         ui.heading(&p.name);
                         ui.monospace(p.address());
                         if p.kind == Kind::Vnc {
@@ -734,7 +782,7 @@ impl Workspace {
                                 item.remember = false;
                                 self.dirty = true;
                             }
-                            self.launch = Some((p.clone(), *extra));
+                            self.launch = Some(p.clone());
                             keep = false;
                         }
                     }
@@ -807,26 +855,6 @@ impl Workspace {
                             keep = false;
                         }
                     }
-                    Dialog::Text(text, include) => {
-                        if ui
-                            .checkbox(include, tr!("Include passwords", "Parolaları dahil et"))
-                            .changed()
-                        {
-                            self.edit_text(*include);
-                            keep = false;
-                            return;
-                        }
-                        ui.add(
-                            TextEdit::multiline(text)
-                                .font(egui::TextStyle::Monospace)
-                                .desired_width(f32::INFINITY)
-                                .desired_rows(17),
-                        );
-                        if primary(ui, tr!("Import", "İçe aktar")) {
-                            self.import_text(text);
-                            keep = false;
-                        }
-                    }
                     Dialog::Close => {
                         ui.label(tr!(
                             "Disconnect all active sessions and exit?",
@@ -839,17 +867,16 @@ impl Workspace {
                         }
                     }
                 }
-                if ui.button(tr!("Cancel", "İptal")).clicked() {
+                if !matches!(d, Dialog::Edit(_)) && ui.button(tr!("Cancel", "İptal")).clicked() {
                     keep = false;
                 }
-            });
-        if keep && open && !ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            },
+        );
+        if keep && !closed {
             self.dialog = Some(d);
-        } else if let Dialog::Text(mut text, _) = d {
-            text.zeroize();
         }
-        if let Some((p, extra)) = request {
-            self.open(p, extra);
+        if let Some(p) = request {
+            self.open(p);
         }
         quit
     }

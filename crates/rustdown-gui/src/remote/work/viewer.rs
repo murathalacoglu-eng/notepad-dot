@@ -1,4 +1,6 @@
+mod frame;
 use super::{Profile, Result, egui, err};
+use std::sync::{Arc, Mutex};
 use std::{
     sync::mpsc,
     time::{Duration, Instant},
@@ -15,8 +17,10 @@ pub(super) struct Viewer {
     rx: mpsc::Receiver<Message>,
     tx: channel::Sender<X11Event>,
     texture: Option<egui::TextureHandle>,
+    frame: Arc<Mutex<frame::Frame>>,
     _stop: tokio::sync::oneshot::Sender<()>,
     scale: bool,
+    readonly: bool,
     buttons: u8,
     mods: [bool; 3],
     focus: bool,
@@ -34,6 +38,7 @@ async fn worker(
     p: Profile,
     tx: &mpsc::SyncSender<Message>,
     rx: &mut channel::Receiver<X11Event>,
+    frame: &Mutex<frame::Frame>,
     ctx: &egui::Context,
 ) -> Result<()> {
     let client = tokio::time::timeout(Duration::from_secs(20), async {
@@ -44,6 +49,8 @@ async fn worker(
         let password = p.password.clone();
         let client = VncConnector::new(stream)
             .set_auth_method(async move { Ok(password) })
+            .add_encoding(VncEncoding::CopyRect)
+            .add_encoding(VncEncoding::Tight)
             .add_encoding(VncEncoding::Zrle)
             .add_encoding(VncEncoding::Raw)
             .add_encoding(VncEncoding::DesktopSizePseudo)
@@ -72,25 +79,35 @@ async fn worker(
         ),
         ctx,
     )?;
-    let mut refresh = Instant::now();
+    let max_side = ctx.input(|i| i.max_texture_side);
+    let mut refresh = tokio::time::interval(Duration::from_millis(33));
+    refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut last_request = Instant::now();
+    let mut updated = false;
     loop {
-        for _ in 0..48 {
-            let Some(e) = client.poll_event().await.map_err(err)? else {
-                break;
-            };
-            if let VncEvent::Error(e) = e {
-                return Err(e);
+        tokio::select! {
+            input = rx.recv()=>match input {
+                Some(e)=>client.input(e).await.map_err(err)?,
+                None=>break,
+            },
+            _=refresh.tick()=>{
+                if updated || last_request.elapsed()>Duration::from_secs(2) {
+                    client.input(X11Event::Refresh).await.map_err(err)?;
+                    last_request=Instant::now();
+                    updated=false;
+                }
             }
-            send(tx, Message::Update(e), ctx)?;
-        }
-        if refresh.elapsed() >= Duration::from_millis(45) {
-            client.input(X11Event::Refresh).await.map_err(err)?;
-            refresh = Instant::now();
-        }
-        match tokio::time::timeout(Duration::from_millis(12), rx.recv()).await {
-            Ok(Some(input)) => client.input(input).await.map_err(err)?,
-            Ok(None) => break,
-            Err(_) => {}
+            event=client.recv_event()=>match event.map_err(err)? {
+                VncEvent::Error(e)=>return Err(e),
+                VncEvent::Text(t) if t.len()<=1024*1024=>{
+                    if tx.try_send(Message::Update(VncEvent::Text(t))).is_ok(){ctx.request_repaint();}
+                }
+                event=>{
+                    updated=true;
+                    let repaint=frame.lock().map_err(err)?.apply(event,max_side)?;
+                    if repaint {ctx.request_repaint();}
+                }
+            }
         }
     }
     client.close().await.map_err(err)
@@ -102,6 +119,8 @@ impl Viewer {
         let (stop, cancel) = tokio::sync::oneshot::channel();
         let ctx = ctx.clone();
         let profile = p.clone();
+        let frame = Arc::new(Mutex::new(frame::Frame::default()));
+        let incoming = Arc::clone(&frame);
         std::thread::Builder::new()
             .name("vnc-session".into())
             .spawn(move || {
@@ -113,7 +132,7 @@ impl Viewer {
                     rt.block_on(async {
                         // A dropped tab cancels DNS, authentication and reads as well as a live session.
                         tokio::select! {
-                            result=worker(profile,&output,&mut input,&ctx)=>result,
+                            result=worker(profile,&output,&mut input,&incoming,&ctx)=>result,
                             _=cancel=>Ok(()),
                         }
                     })
@@ -128,7 +147,9 @@ impl Viewer {
             tx,
             _stop: stop,
             texture: None,
+            frame,
             scale: true,
+            readonly: false,
             buttons: 0,
             mods: [false; 3],
             focus: false,
@@ -142,47 +163,12 @@ impl Viewer {
         for _ in 0..48 {
             match self.rx.try_recv() {
                 Ok(Message::Name(name)) => self.name = name,
-                Ok(Message::Update(VncEvent::SetResolution(size))) => {
-                    let size = [usize::from(size.width), usize::from(size.height)];
-                    if size.contains(&0)
-                        || size.iter().any(|v| *v > ctx.input(|i| i.max_texture_side))
-                        || size[0] * size[1] > 16_777_216
-                    {
-                        self.error = "VNC · resolution".into();
-                        return;
-                    }
-                    self.texture = Some(ctx.load_texture(
-                        "desktop",
-                        egui::ColorImage::filled(size, egui::Color32::BLACK),
-                        egui::TextureOptions::LINEAR,
-                    ));
-                    self.active = true;
-                }
-                Ok(Message::Update(VncEvent::RawImage(rect_info, mut bytes))) => {
-                    if let Some(texture) = self.texture.as_mut() {
-                        let [x, y, w, h] =
-                            [rect_info.x, rect_info.y, rect_info.width, rect_info.height]
-                                .map(usize::from);
-                        if w == 0
-                            || h == 0
-                            || x + w > texture.size()[0]
-                            || y + h > texture.size()[1]
-                            || bytes.len() != w * h * 4
-                        {
-                            continue;
-                        }
-                        for pixel in bytes.chunks_exact_mut(4) {
-                            pixel[3] = 255;
-                        }
-                        texture.set_partial(
-                            [x, y],
-                            egui::ColorImage::from_rgba_unmultiplied([w, h], &bytes),
-                            egui::TextureOptions::LINEAR,
-                        );
-                    }
-                }
                 Ok(Message::Update(VncEvent::Text(s)))
-                    if foreground && self.clipboard && self.focus && s.len() <= 1024 * 1024 =>
+                    if foreground
+                        && self.clipboard
+                        && !self.readonly
+                        && self.focus
+                        && s.len() <= 1024 * 1024 =>
                 {
                     ctx.copy_text(s);
                 }
@@ -196,6 +182,23 @@ impl Viewer {
                     break;
                 }
                 Err(mpsc::TryRecvError::Empty) => break,
+            }
+        }
+        if foreground {
+            let update = if let Ok(mut frame) = self.frame.try_lock() {
+                frame.take(ctx)
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(10));
+                None
+            };
+            if let Some((pos, image, new)) = update {
+                if !new && let Some(texture) = &mut self.texture {
+                    texture.set_partial(pos, image, egui::TextureOptions::LINEAR);
+                } else {
+                    self.texture =
+                        Some(ctx.load_texture("desktop", image, egui::TextureOptions::LINEAR));
+                }
+                self.active = true;
             }
         }
         if !foreground || !ctx.input(|i| i.focused) {
@@ -241,7 +244,48 @@ impl Viewer {
     pub const fn focused(&self) -> bool {
         self.focus
     }
+    pub fn controls(&mut self, ui: &mut egui::Ui) {
+        if ui
+            .button("⟳")
+            .on_hover_text(tr!("Refresh", "Yenile"))
+            .clicked()
+        {
+            self.input(X11Event::FullRefresh);
+        }
+        if ui
+            .selectable_label(!self.scale, "1:1")
+            .on_hover_text(tr!("Fit to window", "Pencereye sığdır"))
+            .clicked()
+        {
+            self.scale = !self.scale;
+        }
+        if ui
+            .add_enabled(!self.readonly, egui::Button::new("Ctrl+Alt+Del"))
+            .clicked()
+        {
+            self.attention();
+        }
+        ui.menu_button("⋯", |ui| {
+            if ui
+                .checkbox(&mut self.readonly, tr!("Read only", "Salt okunur"))
+                .changed()
+            {
+                self.release();
+            }
+            ui.checkbox(&mut self.clipboard, tr!("Share clipboard", "Panoyu paylaş"));
+        });
+    }
     pub fn show(&mut self, ui: &mut egui::Ui) {
+        if self.scale {
+            self.desktop(ui);
+        } else {
+            egui::ScrollArea::both()
+                .id_salt("vnc-native")
+                .scroll_source(egui::scroll_area::ScrollSource::SCROLL_BAR)
+                .show(ui, |ui| self.desktop(ui));
+        }
+    }
+    fn desktop(&mut self, ui: &mut egui::Ui) {
         let Some(texture) = &self.texture else {
             ui.spinner();
             return;
@@ -249,10 +293,11 @@ impl Viewer {
         let size = texture.size_vec2();
         let area = ui.available_rect_before_wrap();
         let ratio = (area.width() / size.x).min(area.height() / size.y);
-        let rect = egui::Rect::from_center_size(
-            area.center(),
-            size * if self.scale { ratio } else { ratio.min(1.) },
-        );
+        let rect = if self.scale {
+            egui::Rect::from_center_size(area.center(), size * ratio)
+        } else {
+            egui::Rect::from_min_size(area.min, size / ui.ctx().pixels_per_point())
+        };
         let rect_info = ui.allocate_rect(rect, egui::Sense::click_and_drag());
         ui.painter().image(
             texture.id(),
@@ -260,6 +305,10 @@ impl Viewer {
             egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
             egui::Color32::WHITE,
         );
+        if self.readonly || !ui.is_enabled() {
+            self.release();
+            return;
+        }
         if rect_info.hovered() && ui.input(|i| i.pointer.any_pressed()) {
             rect_info.request_focus();
             self.focus = true;
@@ -382,10 +431,17 @@ mod tests {
             let mut setup = [0; 24];
             socket.read_exact(&mut setup)?;
             let count = usize::from(u16::from_be_bytes([setup[22], setup[23]]));
-            socket.read_exact(&mut vec![0; count * 4])?;
+            let mut encodings = vec![0; count * 4];
+            socket.read_exact(&mut encodings)?;
+            assert!(encodings.chunks_exact(4).any(|v| v == [0, 0, 0, 7]));
             socket.read_exact(&mut [0; 10])?;
             socket.write_all(&[
                 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 15, 22, 34, 255,
+            ])?;
+            // Tight solid fill followed by a CopyRect from the first tile.
+            socket.write_all(&[
+                0, 0, 0, 2, 0, 1, 0, 0, 0, 10, 0, 2, 0, 0, 0, 7, 0x80, 80, 80, 80, 0, 12, 0, 0, 0,
+                1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0,
             ])?;
             socket.write_all(b"\x03\0\0\0\0\0\0\x04read")?;
             loop {
@@ -405,11 +461,9 @@ mod tests {
         });
         let v = Viewer::start(&p, &egui::Context::default())?;
         let mut name = false;
-        let mut frame = false;
         loop {
             match v.rx.recv_timeout(Duration::from_secs(7))? {
                 Message::Name(n) => name = n == "Lab-PC",
-                Message::Update(VncEvent::RawImage(_, data)) => frame = data == [15, 22, 34, 255],
                 Message::Update(VncEvent::Text(t)) => {
                     assert_eq!(t, "read");
                     break;
@@ -418,7 +472,17 @@ mod tests {
                 Message::Update(_) => {}
             }
         }
-        assert!(name && frame);
+        assert!(name);
+        assert_eq!(
+            v.frame.lock().map_err(err)?.pixels.first(),
+            Some(&egui::Color32::from_rgb(15, 22, 34))
+        );
+        {
+            let frame = v.frame.lock().map_err(err)?;
+            assert_eq!(frame.pixels[1], egui::Color32::from_gray(80));
+            assert_eq!(frame.pixels[12], frame.pixels[0]);
+            drop(frame);
+        }
         v.input(X11Event::CopyText("write".into()));
         server.join().map_err(|_| "fixture failed")??;
         Ok(())

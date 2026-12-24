@@ -151,7 +151,7 @@ pub(super) fn save_store(path: &Path, items: &[Account], book: &super::work::Boo
     let encrypted = crate::win_ffi::protect_profile(raw.as_bytes(), true).map_err(super::err)?;
     write(path, &encrypted)
 }
-#[cfg(windows)]
+#[cfg(all(windows, test))]
 pub(super) fn load_local(path: &Path) -> Result<Vec<Account>> {
     load_store(path).map(|pair| pair.0)
 }

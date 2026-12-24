@@ -118,7 +118,7 @@ impl SidebarPage {
             #[cfg(windows)]
             Self::Vnc => "VNC",
             #[cfg(windows)]
-            Self::Browser => tr!("Browser", "Tarayıcı"),
+            Self::Browser => tr!("BROWSER", "TARAYICI"),
         }
     }
 }

@@ -1,5 +1,5 @@
 use super::{Remote, actions, card, egui, primary};
-use crate::remote::profiles_text::Edit;
+use crate::remote::profiles_text::{Edit, Scope};
 
 const EXAMPLE: &str = r#"[[accounts]]
 name = "Example"
@@ -24,9 +24,15 @@ fn discard(ctx: &egui::Context, id: egui::Id) {
 }
 impl Remote {
     pub(super) fn open_text(&mut self) {
+        self.open_text_scope(Scope::All);
+    }
+    pub(in crate::remote) fn open_text_scope(&mut self, scope: Scope) {
         self.message.clear();
         self.manager = true;
-        match Edit::new(&self.accounts, false) {
+        match Edit::new(&[], false).and_then(|mut edit| {
+            edit.select(self, scope, false)?;
+            Ok(edit)
+        }) {
             Ok(edit) => self.text_edit = Some(edit),
             Err(e) => self.message = e,
         }
@@ -37,14 +43,46 @@ impl Remote {
         }
     }
     fn backup_bar(&mut self, ui: &mut egui::Ui, edit: &mut Edit) {
-        let count = edit.saved(&self.accounts).len();
+        let mut scope = edit.scope;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.;
+            ui.add_enabled_ui(!edit.dirty, |ui| {
+                ui.selectable_value(&mut scope, Scope::All, tr!("All", "Tümü"));
+                ui.selectable_value(&mut scope, Scope::Files, "FTP / SFTP");
+                ui.selectable_value(&mut scope, Scope::Ssh, "SSH");
+                #[cfg(windows)]
+                for k in [
+                    crate::remote::work::Kind::Rdp,
+                    crate::remote::work::Kind::Vnc,
+                    crate::remote::work::Kind::Browser,
+                ] {
+                    ui.selectable_value(&mut scope, Scope::Desktop(k), k.label());
+                }
+            });
+            if edit.dirty && ui.button(tr!("Undo", "Geri al")).clicked() {
+                let old = edit.widget;
+                if let Err(e) = edit.select(self, scope, edit.include) {
+                    self.message = e;
+                } else {
+                    discard(ui.ctx(), old);
+                }
+            }
+        });
+        if scope != edit.scope {
+            let old = edit.widget;
+            match edit.select(self, scope, edit.include) {
+                Ok(()) => {
+                    discard(ui.ctx(), old);
+                    self.message.clear();
+                }
+                Err(e) => self.message = e,
+            }
+        }
+        let count = edit.count;
         let external = edit.source_path().is_some();
         let mut switch = None;
         ui.horizontal_wrapped(|ui| {
-            ui.strong(format!(
-                "{} · {count}",
-                tr!("Saved accounts", "Kayıtlı hesaplar")
-            ));
+            ui.strong(format!("{} · {count}", tr!("Records", "Kayıtlar")));
             let now = ui.input(|i| i.time);
             let label = if now < edit.copied_until {
                 tr!("Backup copied", "Yedek kopyalandı")
@@ -52,7 +90,7 @@ impl Remote {
                 tr!("Copy backup", "Yedeği kopyala")
             };
             if primary(ui, label, count > 0, false) {
-                match edit.backup(&self.accounts) {
+                match edit.copy_saved(self) {
                     Ok(text) => {
                         ui.ctx().copy_text(text);
                         edit.copied_until = now + 2.;
@@ -81,7 +119,11 @@ impl Remote {
         });
         if let Some(result) = switch {
             match result {
-                Ok(next) => {
+                Ok(mut next) => {
+                    if let Err(e) = next.select(self, Scope::All, false) {
+                        self.message = e;
+                        return;
+                    }
                     discard(ui.ctx(), edit.widget);
                     *edit = next;
                     self.message.clear();
@@ -98,7 +140,7 @@ impl Remote {
             ui.add(egui::Label::new(egui::RichText::new(&path).small().weak()).truncate())
                 .on_hover_text(path);
         }
-        if !edit.saved(&self.accounts).is_empty() {
+        if count > 0 || edit.include {
             let mut include = edit.include;
             if ui
                 .add_enabled(
@@ -111,7 +153,7 @@ impl Remote {
                 .changed()
             {
                 let old = edit.widget;
-                match edit.set_include(&self.accounts, include) {
+                match edit.select(self, edit.scope, include) {
                     Ok(()) => discard(ui.ctx(), old),
                     Err(e) => self.message = e,
                 }
@@ -119,6 +161,9 @@ impl Remote {
         }
     }
     pub(super) fn text_page(&mut self, ui: &mut egui::Ui, open: &[String], mut edit: Edit) {
+        ui.spacing_mut().button_padding = egui::vec2(8., 4.);
+        ui.spacing_mut().item_spacing = egui::vec2(7., 6.);
+        ui.spacing_mut().interact_size.y = 26.;
         let mut keep = true;
         if let Some(changes) = &edit.preview {
             card(ui, |ui| {
@@ -127,30 +172,47 @@ impl Remote {
                     tr!("Preview changes", "Değişiklikleri önizle"),
                     changes.len()
                 ));
-                for a in changes {
-                    ui.horizontal_wrapped(|ui| {
-                        let old = self.accounts.iter().find(|old| old.name == a.name);
-                        ui.strong(if old.is_some() {
-                            tr!("Edit", "Düzen")
-                        } else {
-                            tr!("New connection", "Yeni bağlantı")
-                        });
-                        ui.label(format!(
-                            "{} · {} · {}:{}",
-                            a.name,
-                            a.protocol.label(),
-                            a.host,
-                            a.port
-                        ));
-                    });
-                    if a.protocol == super::Protocol::Ftp {
-                        super::warning(ui);
-                    }
+                if !changes.links.is_empty() {
+                    ui.strong(tr!(
+                        "Restored folder links start paused.",
+                        "Geri yüklenen klasör eşleşmeleri duraklatılmış başlar."
+                    ));
                 }
+                egui::ScrollArea::vertical()
+                    .id_salt("changes")
+                    .max_height((ui.ctx().content_rect().height() * 0.48).clamp(110., 400.))
+                    .show(ui, |ui| {
+                        for detail in &changes.details {
+                            ui.label(detail);
+                        }
+                        for a in &changes.accounts {
+                            ui.horizontal_wrapped(|ui| {
+                                let old = self.accounts.iter().find(|old| old.name == a.name);
+                                ui.strong(if old.is_some() {
+                                    tr!("Edit", "Düzen")
+                                } else {
+                                    tr!("New connection", "Yeni bağlantı")
+                                });
+                                if a.startup {
+                                    ui.strong(tr!("Connect at startup", "Başlangıçta bağlan"));
+                                }
+                                ui.label(format!(
+                                    "{} · {} · {}:{}",
+                                    a.name,
+                                    a.protocol.label(),
+                                    a.host,
+                                    a.port
+                                ));
+                            });
+                            if a.protocol == super::Protocol::Ftp {
+                                super::warning(ui);
+                            }
+                        }
+                    });
             });
             let mut back = false;
             actions(ui, |ui| {
-                if primary(ui, tr!("Save", "Kaydet"), !changes.is_empty(), false)
+                if primary(ui, tr!("Save", "Kaydet"), changes.len() > 0, false)
                     && self.save_text_changes(changes, open)
                 {
                     self.message = "✓".into();
@@ -176,19 +238,34 @@ impl Remote {
                         ui.ctx().copy_text(edit.text.as_str().to_owned());
                     }
                     if ui.button(tr!("Paste", "Yapıştır")).clicked() {
+                        // A pasted backup replaces the clean draft, never the persisted profiles.
+                        if !edit.dirty {
+                            let mut state = egui::TextEdit::load_state(ui.ctx(), edit.widget)
+                                .unwrap_or_default();
+                            state
+                                .cursor
+                                .set_char_range(Some(egui::text::CCursorRange::two(
+                                    egui::text::CCursor::new(0),
+                                    egui::text::CCursor::new(edit.text.chars().count()),
+                                )));
+                            state.store(ui.ctx(), edit.widget);
+                        }
                         ui.memory_mut(|m| m.request_focus(edit.widget));
                         ui.ctx()
                             .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
                     }
-                    if ui.button(tr!("Add example", "Örnek ekle")).clicked() {
+                    if matches!(edit.scope, Scope::All | Scope::Files)
+                        && ui.button(tr!("Add example", "Örnek ekle")).clicked()
+                    {
                         edit.text.push('\n');
                         edit.text.push_str(EXAMPLE);
                         edit.dirty = true;
                     }
-                    if ui
-                        .button("+ SSH")
-                        .on_hover_text(tr!("Add example", "Örnek ekle"))
-                        .clicked()
+                    if matches!(edit.scope, Scope::All | Scope::Ssh)
+                        && ui
+                            .button("+ SSH")
+                            .on_hover_text(tr!("Add example", "Örnek ekle"))
+                            .clicked()
                     {
                         edit.text.push('\n');
                         edit.text.push_str(SSH_EXAMPLE);
@@ -222,7 +299,7 @@ impl Remote {
                                 .id(edit.widget)
                                 .font(egui::TextStyle::Monospace)
                                 .desired_width(f32::INFINITY)
-                                .desired_rows(14)
+                                .desired_rows(12)
                                 .hint_text(tr!("No saved accounts", "Kayıtlı hesap yok")),
                         )
                         .changed()
@@ -240,8 +317,8 @@ impl Remote {
                         false,
                     )
                 {
-                    match self.text_changes(&edit.text) {
-                        Ok(rows) if rows.is_empty() => {
+                    match self.preview_text(&edit.text) {
+                        Ok(rows) if rows.len() == 0 => {
                             tr!("No changes", "Değişiklik yok").clone_into(&mut self.message);
                         }
                         Ok(rows) => {

@@ -1,4 +1,4 @@
-//! Native child controls. All COM references live on the winit UI apartment.
+//! Native child controls. `WebView2` runs on the UI apartment. Each RDP control owns a separate STA.
 use crate::remote::work::{Certificate, Profile};
 use eframe::egui;
 use std::{cell::RefCell, rc::Rc};
@@ -125,13 +125,13 @@ impl Drop for Child {
         }
     }
 }
-pub(crate) struct Rdp {
+struct RdpControl {
     client: IDispatch,
     child: Child,
     shown: Option<RECT>,
     _ole: Apartment,
 }
-impl Rdp {
+impl RdpControl {
     #[allow(unsafe_code)]
     pub(crate) fn new(parent: isize, p: &Profile, width: i32, height: i32) -> Result<Self> {
         let ole = Apartment::start()?;
@@ -206,6 +206,8 @@ impl Rdp {
             put(&adv, field, false)?;
         }
         put(&adv, "SmartSizing", true)?;
+        let _ = put(&adv, "OverallConnectionTimeout", 30_i32);
+        let _ = put(&adv, "SingleConnectionTimeout", 15_i32);
         put(&adv, "EnableAutoReconnect", true)?;
         put(&adv, "MaxReconnectAttempts", 3_i32)?;
         if !p.password.is_empty() {
@@ -256,13 +258,17 @@ impl Rdp {
         }
     }
 }
-impl Drop for Rdp {
+impl Drop for RdpControl {
     fn drop(&mut self) {
+        self.place(None, 1.);
         if self.state() > 0 {
             let _ = invoke(&self.client, "Disconnect", DISPATCH_METHOD, None);
         }
     }
 }
+mod rdp;
+pub(crate) use rdp::Rdp;
+
 #[derive(Default)]
 pub(crate) struct WebState {
     pub url: String,
@@ -606,7 +612,7 @@ mod tests {
         DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage, WS_OVERLAPPEDWINDOW,
     };
     #[allow(unsafe_code)]
-    fn parent() -> Result<Child> {
+    pub(super) fn parent() -> Result<Child> {
         // SAFETY: hidden, thread-owned window used only by the native smoke tests.
         unsafe {
             CreateWindowExW(
@@ -636,7 +642,7 @@ mod tests {
         p.password = "dummy".into();
         p.port = 3389;
         p.clipboard = true;
-        let c = Rdp::new(host.0.0 as isize, &p, 1024, 768)?;
+        let c = RdpControl::new(host.0.0 as isize, &p, 1024, 768)?;
         assert_eq!(c.state(), 0);
         Ok(())
     }

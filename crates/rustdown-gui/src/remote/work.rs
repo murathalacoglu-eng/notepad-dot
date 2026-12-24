@@ -1,8 +1,10 @@
 //! Remote desktops and web panels. Profiles live in the local DPAPI store.
 //! A document tab only holds a display label, never a credential or a URL.
 mod manager;
+pub(super) mod portable;
 mod sessions;
 mod transfer;
+mod tree;
 mod viewer;
 use super::{Result, RustdownApp, err, vault};
 use crate::explorer::SidebarPage;
@@ -28,11 +30,11 @@ impl Kind {
             _ => Self::Browser,
         }
     }
-    fn label(self) -> &'static str {
+    pub(super) fn label(self) -> &'static str {
         match self {
             Self::Rdp => "RDP",
             Self::Vnc => "VNC",
-            Self::Browser => tr!("Browser", "Tarayıcı"),
+            Self::Browser => tr!("BROWSER", "TARAYICI"),
         }
     }
     const fn port(self) -> u16 {
@@ -102,10 +104,11 @@ impl OpenWith {
             .map_err(err)
     }
 }
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 #[allow(clippy::struct_excessive_bools)]
 pub(crate) struct Profile {
+    #[serde(skip_serializing_if = "String::is_empty")]
     id: String,
     kind: Kind,
     name: String,
@@ -113,6 +116,7 @@ pub(crate) struct Profile {
     pub host: String,
     pub port: u16,
     pub user: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub password: String,
     notes: String,
     pub remember: bool,
@@ -284,6 +288,16 @@ impl Profile {
     fn same(&self, b: &Self) -> bool {
         self.kind == b.kind && self.host == b.host && self.port == b.port && self.user == b.user
     }
+    // Quick connections and imported bookmarks can have different IDs.
+    // A bare address focuses an existing tab without starting another login.
+    fn same_target(&self, other: &Self) -> bool {
+        self.kind == other.kind
+            && self.host == other.host
+            && (self.kind == Kind::Browser || self.port == other.port)
+            && (self.user.is_empty()
+                || other.user.is_empty()
+                || self.user.eq_ignore_ascii_case(&other.user))
+    }
     fn public_copy(&self) -> Self {
         let mut copy = self.clone();
         copy.password.zeroize();
@@ -309,6 +323,12 @@ pub(super) struct Book {
     recent: Vec<Profile>,
 }
 impl Book {
+    pub(super) fn compact_history(&mut self) {
+        let old = std::mem::take(&mut self.recent);
+        for item in old.into_iter().rev() {
+            self.record(&item);
+        }
+    }
     pub(super) fn stored(&self) -> Self {
         let mut copy = self.clone();
         for p in &mut copy.items {
@@ -321,7 +341,7 @@ impl Book {
     fn record(&mut self, p: &Profile) {
         let item = p.public_copy();
         self.recent
-            .retain(|other| other.id != item.id && !other.same(&item));
+            .retain(|other| other.id != item.id && !other.same_target(&item));
         self.recent.insert(0, item);
         let mut count = 0;
         self.recent.retain(|entry| {
@@ -380,12 +400,11 @@ struct Panel {
 }
 enum Dialog {
     Edit(Profile),
-    Login(Profile, bool),
+    Login(Profile),
     Remove(Profile, bool),
     Folder(Kind, String, String),
     RemoveFolder(Kind, String),
     Import(Vec<Profile>, usize),
-    Text(String, bool),
     Close,
 }
 #[derive(Default)]
@@ -394,7 +413,7 @@ pub(crate) struct Workspace {
     pub(super) book: Book,
     panels: [Panel; 3],
     dialog: Option<Dialog>,
-    launch: Option<(Profile, bool)>,
+    launch: Option<Profile>,
     sessions: HashMap<u64, sessions::Session>,
     dirty: bool,
     error: String,
@@ -416,7 +435,7 @@ impl Workspace {
             .cloned()
         {
             p.open = OpenWith::Internal;
-            self.open(p, false);
+            self.open(p);
             true
         } else {
             false
@@ -440,19 +459,23 @@ impl Workspace {
         self.book.upsert(p);
         self.dirty = true;
     }
-    fn open(&mut self, p: Profile, extra: bool) {
+    fn open(&mut self, p: Profile) {
         if p.kind == Kind::Browser && p.open != OpenWith::Internal {
             if let Err(e) = p.open.open(&p.host) {
                 self.error = e;
             }
-        } else if !extra && self.sessions.values().any(|session| session.matches(&p)) {
-            self.launch = Some((p, false));
+        } else if self
+            .sessions
+            .values()
+            .any(|session| session.matches(&p) && !session.failed())
+        {
+            self.launch = Some(p);
         } else if (p.kind == Kind::Vnc && !p.consent)
             || (p.kind == Kind::Rdp && p.password.is_empty())
         {
-            self.dialog = Some(Dialog::Login(p, extra));
+            self.dialog = Some(Dialog::Login(p));
         } else {
-            self.launch = Some((p, extra));
+            self.launch = Some(p);
         }
     }
     fn connect(&mut self, k: Kind, text: &str) -> Result<()> {
@@ -464,7 +487,7 @@ impl Workspace {
                 p.id.clone_from(&previous.id);
             }
         }
-        self.open(p, false);
+        self.open(p);
         Ok(())
     }
 }
@@ -482,7 +505,7 @@ mod tests {
         let id = item.id.clone();
         work.save(item);
         work.connect(Kind::Vnc, "192.0.2.8:5901")?;
-        let Some(Dialog::Login(p, false)) = work.dialog else {
+        let Some(Dialog::Login(p)) = work.dialog else {
             return Err(invalid());
         };
         assert!(p.password.is_empty() && id != p.id);
@@ -491,6 +514,61 @@ mod tests {
         assert_eq!(work.book.items[0].password, "fixture");
         Ok(())
     }
+    #[test]
+    fn connection_forms_show_save_without_scrolling() -> Result<()> {
+        let ctx = crate::test_harness::Harness::new().ctx;
+        let mut work = Workspace::default();
+        for k in [Kind::Rdp, Kind::Vnc, Kind::Browser] {
+            let mut p = Profile::quick(k, "server.example")?;
+            p.group = "Home/Office".into();
+            work.dialog = Some(Dialog::Edit(p));
+            for _ in 0..3 {
+                let _ = ctx.run(crate::diagnostics::diagnostics_raw_input(), |ctx| {
+                    work.dialogs(ctx);
+                });
+            }
+            let out = ctx.run(crate::diagnostics::diagnostics_raw_input(), |ctx| {
+                work.dialogs(ctx);
+            });
+            let rect =
+                crate::test_harness::find_text(&out, tr!("Save and connect", "Kaydet ve bağlan"))
+                    .ok_or("save action not visible")?;
+            let area = ctx.content_rect();
+            let sheet = ctx.memory(|m| m.area_rect(egui::Id::new("workspace_profile")));
+            assert!(
+                area.contains_rect(rect),
+                "{k:?}: save {rect:?}, viewport {area:?}, sheet {sheet:?}"
+            );
+            work.dialog = None;
+        }
+        Ok(())
+    }
+    #[test]
+    fn repeated_addresses_reuse_even_a_failed_tab() -> Result<()> {
+        let mut app = RustdownApp::default();
+        let ctx = egui::Context::default();
+        let mut rdp = Profile::quick(Kind::Rdp, "NAME@host.example:3389")?;
+        rdp.password = "test".into();
+        app.remote.work.open(rdp.clone());
+        let _ = ctx.run(egui::RawInput::default(), |ctx| app.workspace_frame(ctx));
+        let id = app.tab().id;
+        assert!(app.remote.work.sessions[&id].failed());
+        rdp.id = vault::unique();
+        rdp.user = "name".into();
+        app.remote.work.open(rdp);
+        let _ = ctx.run(egui::RawInput::default(), |ctx| app.workspace_frame(ctx));
+        assert_eq!(app.tab().id, id);
+        assert_eq!(app.remote.work.sessions.len(), 1);
+        let mut book = Book::default();
+        let p = Profile::quick(Kind::Browser, "https://HOST.example")?;
+        book.record(&p);
+        let mut q = Profile::quick(Kind::Browser, "https://host.example:443/")?;
+        q.user = "admin".into();
+        book.record(&q);
+        assert_eq!(book.recent.len(), 1);
+        Ok(())
+    }
+
     #[test]
     fn workspace_panels_and_connection_tabs_preserve_documents() -> Result<()> {
         let mut app = RustdownApp::default();
@@ -510,7 +588,7 @@ mod tests {
         app.tab_mut().doc.text = "local changes".to_owned().into();
         let initial = app.tab().id;
         let p = Profile::quick(Kind::Browser, "https://example.invalid")?;
-        app.remote.work.open(p, false);
+        app.remote.work.open(p);
         // Exercise tab activation without an HWND, network or real credentials.
         let _ = h
             .ctx

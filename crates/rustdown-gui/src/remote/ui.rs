@@ -3,7 +3,7 @@ use super::{
     vault,
 };
 use eframe::egui;
-mod dialog;
+pub(super) mod dialog;
 mod files;
 mod folder;
 mod save;

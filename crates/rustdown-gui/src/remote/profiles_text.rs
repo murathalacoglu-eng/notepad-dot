@@ -9,7 +9,11 @@ use zeroize::{Zeroize, Zeroizing};
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Document {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     accounts: Vec<Record>,
+    #[cfg(windows)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    workspace: Option<super::work::portable::Portable>,
 }
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
@@ -34,8 +38,57 @@ struct Record {
     remember: Option<bool>,
     codec: Option<String>,
     filename_codec: Option<String>,
+    startup: Option<bool>,
+    upload_policy: Option<super::server::Decision>,
+    download_policy: Option<super::server::Decision>,
+    local: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    favorites: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    links: Vec<Mapping>,
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Mapping {
+    local: PathBuf,
+    target: String,
+    #[serde(default)]
+    mirror_deletes: bool,
+}
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Scope {
+    #[default]
+    All,
+    Files,
+    Ssh,
+    #[cfg(windows)]
+    Desktop(super::work::Kind),
+}
+impl Scope {
+    fn accepts(self, account: &Account) -> bool {
+        match self {
+            Self::All => true,
+            Self::Files => account.protocol != Protocol::Ssh,
+            Self::Ssh => account.protocol == Protocol::Ssh,
+            #[cfg(windows)]
+            Self::Desktop(_) => false,
+        }
+    }
+}
+pub(super) struct Changes {
+    pub accounts: Vec<Account>,
+    pub details: Vec<String>,
+    pub links: Vec<super::links::Link>,
+    favorites: Vec<(String, Vec<String>)>,
+    #[cfg(windows)]
+    book: Option<super::work::Book>,
+}
+impl Changes {
+    pub const fn len(&self) -> usize {
+        self.accounts.len() + self.details.len()
+    }
+}
 fn invalid() -> String {
     tr!(
         "Check connection settings",
@@ -63,9 +116,16 @@ fn document(items: &[Account], include: bool) -> Document {
             password: (include && a.remember && a.key.is_empty()).then(|| a.secret.clone()),
             codec: (!a.codec.is_empty()).then(|| a.codec.clone()),
             filename_codec: (!a.filename_codec.is_empty()).then(|| a.filename_codec.clone()),
+            upload_policy: a.upload_policy,
+            download_policy: a.download_policy,
+            ..Record::default()
         })
         .collect::<Vec<_>>();
-    Document { accounts }
+    Document {
+        accounts,
+        #[cfg(windows)]
+        workspace: None,
+    }
 }
 fn render(items: &[Account], include: bool) -> Result<Zeroizing<String>> {
     if items.is_empty() {
@@ -112,6 +172,14 @@ impl Record {
         if let Some(codec) = self.filename_codec {
             a.filename_codec = codec;
         }
+        if let Some(local) = self.local {
+            a.local = local;
+        }
+        if let Some(startup) = self.startup {
+            a.startup = startup;
+        }
+        a.upload_policy = self.upload_policy.or(a.upload_policy);
+        a.download_policy = self.download_policy.or(a.download_policy);
         a.visible = self.visible.unwrap_or(a.visible);
         a.readonly = self.readonly.unwrap_or(a.readonly);
         if let Some(environment) = self.environment {
@@ -152,7 +220,11 @@ pub(super) struct Edit {
     pub widget: eframe::egui::Id,
     pub include: bool,
     pub dirty: bool,
-    pub preview: Option<Vec<Account>>,
+    pub preview: Option<Changes>,
+    pub scope: Scope,
+    pub count: usize,
+    #[cfg(windows)]
+    book: Option<super::work::Book>,
 }
 impl Edit {
     pub fn new(accounts: &[Account], include: bool) -> Result<Self> {
@@ -164,11 +236,24 @@ impl Edit {
             include,
             dirty: false,
             preview: None,
+            scope: Scope::All,
+            count: accounts.len(),
+            #[cfg(windows)]
+            book: None,
         })
     }
 
     pub fn from_file(path: PathBuf) -> Result<Self> {
-        let accounts = match vault::load_local(&path) {
+        #[cfg(windows)]
+        let mut book = None;
+        #[cfg(windows)]
+        let loaded = vault::load_store(&path).map(|(items, b)| {
+            book = Some(b);
+            items
+        });
+        #[cfg(not(windows))]
+        let loaded = vault::load_local(&path);
+        let accounts = match loaded {
             Ok(accounts) => accounts,
             Err(error) => match vault::import(&path, None) {
                 Ok(vault::Import::Accounts(accounts)) => accounts,
@@ -178,6 +263,10 @@ impl Edit {
         let source = Snapshot { path, accounts };
         let mut edit = Self::new(&source.accounts, false)?;
         edit.source = Some(source);
+        #[cfg(windows)]
+        {
+            edit.book = book;
+        }
         Ok(edit)
     }
 
@@ -189,6 +278,101 @@ impl Edit {
         self.source.as_ref().map_or(local, |s| &s.accounts)
     }
 
+    fn snapshot(
+        &self,
+        remote: &Remote,
+        scope: Scope,
+        include: bool,
+    ) -> Result<(usize, Zeroizing<String>)> {
+        let items = self.saved(&remote.accounts);
+        let mut doc = document(items, include);
+        if self.source.is_none() {
+            for (row, account) in doc.accounts.iter_mut().zip(items) {
+                row.startup = Some(account.startup);
+                row.local = (!account.local.is_empty()).then(|| account.local.clone());
+                row.favorites = remote
+                    .desktop
+                    .places
+                    .remote
+                    .get(&account.id)
+                    .cloned()
+                    .unwrap_or_default();
+                row.links = remote
+                    .desktop
+                    .places
+                    .links
+                    .iter()
+                    .filter(|l| l.account == account.id && l.allowed(account))
+                    .map(|l| Mapping {
+                        local: l.local.clone(),
+                        target: l.target.clone(),
+                        mirror_deletes: l.mirror_deletes,
+                    })
+                    .collect();
+            }
+        }
+        let mut i = 0;
+        doc.accounts.retain(|_| {
+            let keep = scope.accepts(&items[i]);
+            i += 1;
+            keep
+        });
+        #[cfg(windows)]
+        if matches!(scope, Scope::All | Scope::Desktop(_)) {
+            let src = if self.source.is_some() {
+                self.book.as_ref()
+            } else {
+                Some(&remote.work.book)
+            };
+            if let Some(book) = src {
+                let data = book.portable(
+                    if let Scope::Desktop(k) = scope {
+                        Some(k)
+                    } else {
+                        None
+                    },
+                    include,
+                );
+                if data.count() > 0 {
+                    doc.workspace = Some(data);
+                }
+            }
+        }
+        let count = doc.accounts.len();
+        #[cfg(windows)]
+        let count = count
+            + doc
+                .workspace
+                .as_ref()
+                .map_or(0, super::work::portable::Portable::count);
+        Ok((
+            count,
+            Zeroizing::new(toml::to_string_pretty(&doc).map_err(|_| invalid())?),
+        ))
+    }
+    pub fn select(&mut self, remote: &Remote, scope: Scope, include: bool) -> Result<()> {
+        let (count, text) = self.snapshot(remote, scope, include)?;
+        self.count = count;
+        self.scope = scope;
+        self.include = include;
+        self.text = text;
+        self.widget = eframe::egui::Id::new(vault::unique());
+        self.copied_until = f64::NEG_INFINITY;
+        self.dirty = false;
+        self.preview = None;
+        Ok(())
+    }
+    pub fn copy_saved(&self, remote: &Remote) -> Result<String> {
+        if self.dirty {
+            return Ok(self
+                .snapshot(remote, self.scope, self.include)?
+                .1
+                .as_str()
+                .to_owned());
+        }
+        Ok(self.text.as_str().to_owned())
+    }
+    #[cfg(test)]
     pub fn set_include(&mut self, local: &[Account], include: bool) -> Result<()> {
         self.text = render(self.saved(local), include)?;
         self.widget = eframe::egui::Id::new(vault::unique());
@@ -197,6 +381,7 @@ impl Edit {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn backup(&self, local: &[Account]) -> Result<String> {
         // Never use an unsaved, possibly incomplete draft as a backup.
         if self.dirty {
@@ -207,7 +392,11 @@ impl Edit {
 }
 
 impl Remote {
+    #[cfg(test)]
     pub(super) fn text_changes(&self, text: &str) -> Result<Vec<Account>> {
+        Ok(self.preview_text(text)?.accounts)
+    }
+    pub(super) fn preview_text(&self, text: &str) -> Result<Changes> {
         if text.len() > 4_194_304 {
             return Err(invalid());
         }
@@ -235,6 +424,17 @@ impl Remote {
                 format!("TOML · {line} · {}", invalid())
             })?
         };
+        let mut details = Vec::new();
+        #[cfg(windows)]
+        let book = if let Some(data) = doc.workspace {
+            let plan = data.plan(&self.work.book)?;
+            details = plan.rows;
+            Some(plan.next)
+        } else {
+            None
+        };
+        let mut links = Vec::new();
+        let mut favorites = Vec::new();
         let mut current = HashMap::new();
         let mut duplicates = HashSet::new();
         for a in &self.accounts {
@@ -244,7 +444,7 @@ impl Remote {
         }
         let mut names = HashSet::new();
         let mut changes = Vec::new();
-        for (index, row) in doc.accounts.into_iter().enumerate() {
+        for (index, mut row) in doc.accounts.into_iter().enumerate() {
             if duplicates.contains(row.name.as_str()) || !names.insert(row.name.clone()) {
                 return Err(format!(
                     "{} · #{}",
@@ -253,19 +453,79 @@ impl Remote {
                 ));
             }
             let old = current.get(row.name.as_str()).copied();
+            let paths = std::mem::take(&mut row.favorites);
+            let mappings = std::mem::take(&mut row.links);
             let account = row
                 .merge(old)
                 .map_err(|e| format!("#{} · {e}", index + 1))?;
+            let places = &self.desktop.places;
+            let mut added = Vec::new();
+            for path in paths {
+                if !super::valid_path(&path) {
+                    return Err(invalid());
+                }
+                if !places
+                    .remote
+                    .get(&account.id)
+                    .is_some_and(|v| v.contains(&path))
+                    && !added.contains(&path)
+                {
+                    added.push(path);
+                }
+            }
+            if !added.is_empty() {
+                details.push(format!("★ {} · {}", account.name, added.len()));
+                favorites.push((account.id.clone(), added));
+            }
+            for m in mappings {
+                let mut link = super::links::Offer::new(&m.local, &account, &m.target).link;
+                if !link.allowed(&account) {
+                    return Err(invalid());
+                }
+                let account_id = &account.id;
+                if places
+                    .links
+                    .iter()
+                    .chain(&links)
+                    .any(|l| &l.account == account_id && l.local == m.local && l.target == m.target)
+                {
+                    continue;
+                }
+                link.paused = true;
+                link.mirror_deletes = m.mirror_deletes;
+                details.push(format!(
+                    "⏸ {}  ·  {} → {}",
+                    account.name,
+                    m.local.display(),
+                    m.target
+                ));
+                links.push(link);
+            }
             if old != Some(&account) {
                 changes.push(account);
             }
         }
-        Ok(changes)
+        Ok(Changes {
+            accounts: changes,
+            details,
+            links,
+            favorites,
+            #[cfg(windows)]
+            book,
+        })
     }
-    pub(super) fn save_text_changes(&mut self, changes: &[Account], open: &[String]) -> bool {
+    pub(super) fn save_text_changes(&mut self, changes: &Changes, open: &[String]) -> bool {
+        self.commit_text_changes(changes, open, Self::save)
+    }
+    fn commit_text_changes(
+        &mut self,
+        changes: &Changes,
+        open: &[String],
+        persist: impl FnOnce(&mut Self) -> bool,
+    ) -> bool {
         let mut next = self.accounts.clone();
         let mut reset = Vec::new();
-        for new in changes {
+        for new in &changes.accounts {
             if let Some(old) = next.iter_mut().find(|a| a.name == new.name) {
                 if open.contains(&old.id) || self.busy(&old.id) {
                     self.message = tr!(
@@ -282,9 +542,33 @@ impl Remote {
             }
         }
         let before = std::mem::replace(&mut self.accounts, next);
-        if !self.save() {
+        #[cfg(windows)]
+        let old_book = changes
+            .book
+            .as_ref()
+            .map(|next| std::mem::replace(&mut self.work.book, next.clone()));
+        if !persist(self) {
+            #[cfg(windows)]
+            if let Some(old) = old_book {
+                self.work.book = old;
+            }
             self.accounts = before;
             return false;
+        }
+        if !changes.links.is_empty() || !changes.favorites.is_empty() {
+            self.desktop
+                .places
+                .links
+                .extend(changes.links.iter().cloned());
+            for (id, paths) in &changes.favorites {
+                self.desktop
+                    .places
+                    .remote
+                    .entry(id.clone())
+                    .or_default()
+                    .extend(paths.iter().cloned());
+            }
+            self.links.dirty = true;
         }
         for id in reset {
             self.views.remove(&id);
@@ -303,6 +587,108 @@ impl Remote {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    #[test]
+    fn one_clipboard_restores_all_protocols_groups_and_paused_links() -> Result<()> {
+        use crate::remote::work::Kind;
+        let dir = tempfile::tempdir().map_err(crate::remote::err)?;
+        let mut source = Remote::default();
+        let mut ftp = Account::new();
+        ftp.name = "Files".into();
+        ftp.host = "files.example".into();
+        ftp.user = "test".into();
+        ftp.secret = "files-secret".into();
+        ftp.startup = true;
+        let mut shell = ftp.clone();
+        shell.id = vault::unique();
+        shell.name = "Shell".into();
+        shell.protocol = Protocol::Ssh;
+        shell.startup = false;
+        source
+            .desktop
+            .places
+            .remote
+            .insert(ftp.id.clone(), vec!["/www".into()]);
+        let mut link = super::super::links::Offer::new(&dir.path().join("site"), &ftp, "/www").link;
+        link.mirror_deletes = true;
+        source.desktop.places.links.push(link);
+        source.accounts = vec![ftp, shell];
+        let mut text = String::from(
+            r#"
+[[workspace.folders]]
+kind="Vnc"
+path="Company/Empty"
+collapsed=true
+"#,
+        );
+        for kind in ["Vnc", "Rdp", "Browser"] {
+            use std::fmt::Write as _;
+            write!(
+                text,
+                r#"
+[[workspace.connections]]
+kind="{kind}"
+group="Company/Office"
+name="Lab"
+host="lab.example"
+password="workspace-secret"
+notes="İç ağ"
+favorite=true
+remember=true
+clipboard=true
+"#
+            )
+            .map_err(crate::remote::err)?;
+        }
+        let items = source.preview_text(&text)?;
+        assert!(source.commit_text_changes(&items, &[], |_| true));
+        let mut edit = Edit::new(&[], false)?;
+        edit.select(&source, Scope::All, false)?;
+        assert!(!edit.text.contains("secret"));
+        edit.select(&source, Scope::Desktop(Kind::Vnc), true)?;
+        assert!(
+            edit.text.contains("Company/Empty")
+                && !edit.text.contains("Rdp")
+                && !edit.text.contains("files-secret")
+        );
+        edit.select(&source, Scope::All, true)?;
+        let backup = edit.copy_saved(&source)?;
+        assert!(backup.contains("files-secret") && backup.contains("workspace-secret"));
+        let mut target = Remote::default();
+        assert!(
+            target
+                .preview_text(&backup.replace("lab.example", "bad host"))
+                .is_err()
+        );
+        let plan = target.preview_text(&backup)?;
+        assert!(!target.commit_text_changes(&plan, &[], |_| false));
+        assert!(
+            target.accounts.is_empty()
+                && target.work.book.portable(None, true).count() == 0
+                && target.desktop.places.links.is_empty()
+        );
+        let path = dir.path().join("new-pc.npvault");
+        assert!(target.commit_text_changes(&plan, &[], |r| {
+            vault::save_store(&path, &r.accounts, &r.work.book).is_ok()
+        }));
+        let (accounts, book) = vault::load_store(&path)?;
+        assert_eq!(accounts.len(), 2);
+        assert_eq!(accounts[0].secret, "files-secret");
+        assert!(accounts[0].startup);
+        assert!(target.desktop.places.links[0].paused);
+        assert!(target.desktop.places.links[0].mirror_deletes);
+        assert!(target.desktop.places.links[0].allowed(&accounts[0]));
+        assert_eq!(target.desktop.places.remote[&accounts[0].id], ["/www"]);
+        target.accounts = accounts;
+        target.work.book = book;
+        assert_eq!(target.preview_text(&backup)?.len(), 0);
+        edit.select(&target, Scope::All, true)?;
+        assert_eq!(backup, edit.copy_saved(&target)?);
+        edit.select(&target, Scope::All, false)?;
+        assert_eq!(target.preview_text(&edit.text)?.len(), 0);
+        Ok(())
+    }
+
     #[test]
     fn legacy_live_field_is_accepted_and_retired() -> Result<()> {
         let old = r#"[[accounts]]

@@ -4,7 +4,7 @@ use super::{
 };
 use crate::tab::Tab;
 use egui::{Context, Key, Ui};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 enum Engine {
     Boot,
     Rdp(Rdp),
@@ -19,7 +19,6 @@ pub(super) struct Session {
     address: String,
     last_url: String,
     zoom: f64,
-    started: Instant,
     recorded: bool,
     temporary_trust: Option<super::Certificate>,
     was_saved: bool,
@@ -33,7 +32,6 @@ impl Session {
             ready: false,
             engine: Engine::Boot,
             zoom: 1.,
-            started: Instant::now(),
             recorded: false,
             temporary_trust: None,
             was_saved,
@@ -41,15 +39,12 @@ impl Session {
     }
     fn start(&mut self, parent: isize, ctx: &Context, rect: egui::Rect) {
         let size = rect.size() * ctx.pixels_per_point();
-        self.started = Instant::now();
+        self.recorded = false;
         self.ready = false;
         self.engine = match self.profile.kind {
-            Kind::Rdp => Rdp::new(parent, &self.profile, size.x as i32, size.y as i32)
-                .and_then(|c| {
-                    c.connect()?;
-                    Ok(Engine::Rdp(c))
-                })
-                .map_err(err),
+            Kind::Rdp => {
+                Rdp::new(parent, &self.profile, size.x as i32, size.y as i32).map(Engine::Rdp)
+            }
             Kind::Browser => {
                 let mut web = self.profile.clone();
                 if let Some(cert) = &self.temporary_trust {
@@ -64,7 +59,10 @@ impl Session {
         .unwrap_or_else(Engine::Failed);
     }
     pub(super) fn matches(&self, p: &Profile) -> bool {
-        self.profile.id == p.id && self.profile.same(p) && !matches!(self.engine, Engine::Failed(_))
+        self.profile.same_target(p)
+    }
+    pub(super) const fn failed(&self) -> bool {
+        matches!(self.engine, Engine::Failed(_))
     }
     fn label(&self) -> String {
         format!("{}  ·  {}", self.profile.kind.label(), self.profile.name)
@@ -78,7 +76,11 @@ impl Session {
                 if !s.error.is_empty() {
                     failure = Some(s.error.clone());
                 }
-                if !s.url.is_empty() && self.last_url != s.url {
+                if s.ready
+                    && s.warning.is_none()
+                    && (s.url.starts_with("https://") || s.url.starts_with("http://"))
+                    && self.last_url != s.url
+                {
                     self.last_url.clone_from(&s.url);
                     self.address.clone_from(&s.url);
                 }
@@ -93,17 +95,9 @@ impl Session {
                     self.profile.name = s.title.chars().take(64).collect();
                 }
             }
-            Engine::Rdp(c) => match c.state() {
-                1 => self.ready = true,
-                2 => self.ready = false,
-                _ if self.started.elapsed() > Duration::from_secs(1) => {
-                    failure = Some(format!(
-                        "{} · RDP ({})",
-                        tr!("Disconnected", "Bağlantı kesildi"),
-                        c.reason()
-                    ));
-                }
-                _ => {}
+            Engine::Rdp(c) => match c.poll() {
+                Ok(ready) => self.ready = ready,
+                Err(e) => failure = Some(e),
             },
             Engine::Vnc(v) => {
                 v.poll(ctx, foreground);
@@ -153,8 +147,12 @@ impl Workspace {
         let mut capture = false;
         let mut connect = false;
         let mut save = false;
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.;
+        let wide = ui.available_width() >= 570.;
+        let compact = ui.available_width() < 380.;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 3.;
+            ui.spacing_mut().button_padding = egui::vec2(5., 3.);
+            ui.spacing_mut().interact_size = egui::vec2(25., 26.);
             let color = if s.ready {
                 egui::Color32::from_rgb(31, 166, 109)
             } else if matches!(s.engine, Engine::Failed(_)) {
@@ -162,33 +160,42 @@ impl Workspace {
             } else {
                 egui::Color32::from_rgb(217, 151, 22)
             };
-            ui.colored_label(color, "●").on_hover_text(&s.profile.name);
+            if s.ready || s.failed() {
+                ui.colored_label(color, "●").on_hover_text(&s.profile.name);
+            } else {
+                ui.add(egui::Spinner::new().size(15.))
+                    .on_hover_text(&s.profile.name);
+            }
             if let Engine::Web(w) = &s.engine {
-                if ui.button("←").on_hover_text(tr!("Back", "Geri")).clicked() {
-                    w.action(WebAction::Back);
-                }
-                if ui
-                    .button("→")
-                    .on_hover_text(tr!("Forward", "İleri"))
-                    .clicked()
-                {
-                    w.action(WebAction::Forward);
-                }
-                if ui
-                    .button("⟳")
-                    .on_hover_text(tr!("Refresh", "Yenile"))
-                    .clicked()
-                {
-                    w.action(WebAction::Reload);
-                }
-                if ui.button("⌂").on_hover_text(&s.profile.host).clicked() {
-                    let _ = w.navigate(&s.profile.host);
+                if !compact {
+                    if ui.button("←").on_hover_text(tr!("Back", "Geri")).clicked() {
+                        w.action(WebAction::Back);
+                    }
+                    if ui
+                        .button("→")
+                        .on_hover_text(tr!("Forward", "İleri"))
+                        .clicked()
+                    {
+                        w.action(WebAction::Forward);
+                    }
+                    if ui
+                        .button("⟳")
+                        .on_hover_text(tr!("Refresh", "Yenile"))
+                        .clicked()
+                    {
+                        w.action(WebAction::Reload);
+                    }
+                    if ui.button("⌂").on_hover_text(&s.profile.host).clicked() {
+                        let _ = w.navigate(&s.profile.host);
+                    }
                 }
                 if w.data().excepted {
                     ui.colored_label(ui.visuals().warn_fg_color, "⚠ TLS");
                 }
                 let mut output = egui::TextEdit::singleline(&mut s.address)
-                    .desired_width((ui.available_width() - 140.).max(40.))
+                    .desired_width(
+                        (ui.available_width() - if compact { 80. } else { 177. }).max(42.),
+                    )
                     .id_salt(("address", id))
                     .show(ui);
                 let r = output.response;
@@ -205,11 +212,20 @@ impl Workspace {
                     self.focus_address = false;
                 }
                 connect = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                save = ui
-                    .button("☆")
-                    .on_hover_text(tr!("Save", "Kaydet"))
-                    .clicked();
+                save = !compact
+                    && ui
+                        .button("☆")
+                        .on_hover_text(tr!("Save", "Kaydet"))
+                        .clicked();
                 ui.menu_button("⋯", |ui| {
+                    if compact && ui.button(tr!("Refresh", "Yenile")).clicked() {
+                        w.action(WebAction::Reload);
+                        ui.close();
+                    }
+                    if compact && ui.button(tr!("Save", "Kaydet")).clicked() {
+                        save = true;
+                        ui.close();
+                    }
                     for b in [OpenWith::Chrome, OpenWith::Default] {
                         if ui.button(b.title()).clicked() {
                             if let Err(e) = b.open(&s.address) {
@@ -230,41 +246,62 @@ impl Workspace {
                     }
                 });
             } else {
-                ui.add(
-                    egui::Label::new(egui::RichText::new(s.profile.address()).strong()).truncate(),
-                );
+                let viewer = matches!(s.engine, Engine::Vnc(_));
+                let reserved = if viewer && wide {
+                    435.
+                } else if compact {
+                    90.
+                } else {
+                    192.
+                };
+                let text = s.profile.address();
+                ui.add_sized(
+                    [(ui.available_width() - reserved).clamp(38., 245.), 26.],
+                    egui::Label::new(egui::RichText::new(&text).strong())
+                        .truncate()
+                        .halign(egui::Align::Min),
+                )
+                .on_hover_text(text);
                 if let Engine::Vnc(v) = &mut s.engine {
-                    if ui.button("Ctrl+Alt+Del").clicked() {
-                        v.attention();
+                    if wide {
+                        v.controls(ui);
+                    } else {
+                        ui.menu_button("VNC", |ui| {
+                            v.controls(ui);
+                        });
                     }
-                    if ui
-                        .button("FTP/SFTP")
-                        .on_hover_text(tr!("Transfers", "Aktarımlar"))
-                        .clicked()
+                    if wide
+                        && ui
+                            .button("FTP/SFTP")
+                            .on_hover_text(tr!("Transfers", "Aktarımlar"))
+                            .clicked()
                     {
                         self.show_transfer = true;
                     }
                 }
-                if ui
-                    .button("⟳")
-                    .on_hover_text(tr!("Reconnect", "Yeniden bağlan"))
-                    .clicked()
+                if !compact
+                    && ui
+                        .add_enabled(s.ready, egui::Button::new(if viewer { "↻" } else { "⟳" }))
+                        .on_hover_text(tr!("Reconnect", "Yeniden bağlan"))
+                        .clicked()
                 {
                     restart = true;
                 }
-                save = ui
-                    .button("☆")
-                    .on_hover_text(tr!("Save", "Kaydet"))
-                    .clicked();
+                save = !compact
+                    && ui
+                        .button("☆")
+                        .on_hover_text(tr!("Save", "Kaydet"))
+                        .clicked();
             }
-            if ui
-                .button("✎")
-                .on_hover_text(tr!("Notes", "Notlar"))
-                .clicked()
+            if !compact
+                && ui
+                    .button("✎")
+                    .on_hover_text(tr!("Notes", "Notlar"))
+                    .clicked()
             {
                 self.open_notes = !self.open_notes;
             }
-            if ui.button("⛶").on_hover_text("F11").clicked() {
+            if !compact && ui.button("⛶").on_hover_text("F11").clicked() {
                 capture = true;
             }
             close = ui
@@ -314,26 +351,45 @@ impl Workspace {
             None
         };
         if let Some(cert) = warning {
-            ui.heading(tr!(
-                "Certificate verification failed",
-                "Sertifika doğrulanamadı"
-            ));
-            ui.label(&cert.site);
-            ui.label(format!("TLS · {}", cert.status));
-            ui.monospace(format!("SHA-256  {}", cert.hash));
-            ui.label(tr!(
-                "Verify the fingerprint before continuing.",
-                "Devam etmeden önce sertifika parmak izini doğrulayın."
-            ));
-            if ui.button(tr!("Cancel", "İptal")).clicked() {
-                close = true;
-            }
-            let once = ui
-                .button(tr!("Continue for this session", "Bu oturum için devam et"))
-                .clicked();
-            let remember = ui
-                .button(tr!("Trust this certificate", "Bu sertifikaya güven"))
-                .clicked();
+            let mut once = false;
+            let mut remember = false;
+            ui.add_space(16.);
+            ui.vertical_centered(|ui| {
+                ui.set_max_width(550.);
+                crate::remote::ui::dialog::card(ui, |ui| {
+                    ui.label(
+                        egui::RichText::new(tr!(
+                            "Certificate verification failed",
+                            "Sertifika doğrulanamadı"
+                        ))
+                        .strong()
+                        .size(18.)
+                        .color(ui.visuals().warn_fg_color),
+                    );
+                    ui.strong(&cert.site);
+                    ui.weak(format!("TLS {}   ·   SHA-256", cert.status));
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(&cert.hash).monospace().small())
+                            .wrap(),
+                    );
+                    ui.label(tr!(
+                        "Verify the fingerprint before continuing.",
+                        "Devam etmeden önce sertifika parmak izini doğrulayın."
+                    ));
+                    ui.separator();
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button(tr!("Cancel", "İptal")).clicked() {
+                            close = true;
+                        }
+                        once = ui
+                            .button(tr!("Continue for this session", "Bu oturum için devam et"))
+                            .clicked();
+                        remember = ui
+                            .button(tr!("Trust this certificate", "Bu sertifikaya güven"))
+                            .clicked();
+                    });
+                });
+            });
             if once || remember {
                 s.engine = Engine::Boot;
                 if remember {
@@ -476,12 +532,28 @@ impl RustdownApp {
         work.shown.clear();
         work.sessions
             .retain(|id, _| self.tabs.iter().any(|t| t.id == *id));
-        if let Some((p, extra)) = work.launch.take() {
+        if let Some(p) = work.launch.take() {
             let existing = work
                 .sessions
                 .iter()
                 .find_map(|(id, s)| s.matches(&p).then_some(*id));
-            if !extra && let Some(index) = existing.and_then(|id| self.tab_index(id)) {
+            if let Some(index) = existing.and_then(|id| self.tab_index(id)) {
+                let saved = self
+                    .remote
+                    .work
+                    .book
+                    .items
+                    .iter()
+                    .any(|item| item.id == p.id);
+                if let Some(session) = self.remote.work.sessions.get_mut(&self.tabs[index].id)
+                    && session.failed()
+                {
+                    *session = Session::new(p, saved);
+                    self.tabs[index].connection = Some(session.label());
+                    if session.profile.kind == Kind::Browser {
+                        self.tabs[index].browser_id = Some(session.profile.id.clone());
+                    }
+                }
                 self.activate_tab(index);
             } else {
                 let saved = self

@@ -2,7 +2,7 @@
 
 ## İlk bağlantı
 
-Sağ kenardaki **RDP**, **VNC** veya **Tarayıcı** sekmesini açın. Sekmeyi başka bir kenara taşıdıysanız **Görünüm → Bağlantılar** menüsünden de erişebilirsiniz.
+Sağ kenardaki **RDP**, **VNC** veya **TARAYICI** sekmesini açın. Sekmeyi başka bir kenara taşıdıysanız **Görünüm → Bağlantılar** menüsünden de erişebilirsiniz.
 
 | İşlem | Nasıl yapılır |
 | --- | --- |
@@ -14,9 +14,9 @@ Sağ kenardaki **RDP**, **VNC** veya **Tarayıcı** sekmesini açın. Sekmeyi ba
 
 ## Bağlantıları düzenleme
 
-- Kayda bir kere tıklayınca adres ve notlar görünür. Çift tıklama bağlantıyı açar. Kayıt zaten açıksa o sekmeye geçersiniz. İkinci bir oturum için sağ tıklayıp **Yeni sekmede aç** seçeneğini kullanın.
+- Kayda bir kere tıklayınca adres ve notlar görünür. Çift tıklama bağlantıyı açar. Aynı hedef ve kullanıcı için açık sekmeye geçersiniz. Bağlantı henüz kuruluyorsa o sekmede bekleyebilir veya **×** ile iptal edebilirsiniz. Başarısız bir bağlantıyı yeniden denediğinizde aynı sekme kullanılır.
 - **F2** kaydı düzenler. **Delete** ile seçilen kaydı kaldırabilirsiniz. Geçmiş bölümünden silme işlemi kayıtlı hesabı korur.
-- Grup alanına `Firma/Ofis/Sunucular` yazın. Kaydı başka gruba sürükleyerek taşıyın. Ctrl tuşunu basılı tutarak sürüklerseniz kopyası oluşturulur. Bir grubu sildiğinizde içindeki hesaplar ana listeye taşınır.
+- Grup alanına `Firma/Ofis/Sunucular` yazın veya yanındaki okla mevcut gruplardan birini seçin. Kaydı başka gruba sürükleyerek taşıyın. Ctrl tuşunu basılı tutarak sürüklerseniz kopyası oluşturulur. Bir grubu sildiğinizde içindeki hesaplar ana listeye taşınır.
 - Arama kutusu ad, adres, kullanıcı, grup ve notları tarar. Her bağlantı türü için son 50 başarılı bağlantı saklanır. Geçmişten bir kaydı seçebilir veya bağlantı menüsünden geçmişi temizleyebilirsiniz.
 - Kayıtlı bağlantıya girmek için listeden o kaydı seçin. Aynı IP adresini elle yazarak hızlı bağlantı başlatmak kayıtlı hesabın parolasını kullanmaz.
 
@@ -26,12 +26,22 @@ RDP, VNC ve tarayıcı bağlantı kayıtları FTP hesaplarıyla aynı Windows ko
 
 **Görünüm → Bağlantılar → RDP → mRemoteNG · XML / CSV** yolundan dosyanızı seçin. RDP, VNC, HTTP ve HTTPS kayıtlarının gruplarını, adreslerini ve kullanıcı adlarını kontrol edip içe aktarın. Ekran, içe alınacak ve atlanacak kayıtların sayısını gösterir. mRemoteNG parolaları aktarılmaz. Tamamı şifrelenmiş bir dosya kullanıyorsanız önce mRemoteNG üzerinden okunabilir, parolasız bir dışa aktarım oluşturun.
 
-**Dışa aktar** bu üç panelin kayıtlarını parolasız TOML dosyasına yazar. Notlar ve adresler dosyaya dahil edilir. **Metin olarak düzenle** ile toplu ekleme yapabilirsiniz. **Parolaları dahil et** seçilirse parolalar ekranda ve kopyaladığınız metinde açıkça görünür.
+## Yeni bilgisayara tek metinle taşıma
+
+1. Eski bilgisayarda **FTP/SFTP → Metin olarak düzenle → Tümü** yolunu açın. Yalnızca belirli bir türü taşımak için onun sekmesini seçin.
+2. Parolaları taşımak istiyorsanız **Kayıtlı parolaları dahil et** kutusunu işaretleyin. **Yedeği kopyala** düğmesine basın. Bu düğme kayıtlı hesapları kopyalar. Kaydetmediğiniz düzenlemeleri kapsamaz.
+3. Yeni bilgisayarda aynı **Tümü** ekranında **Yapıştır** düğmesine basın. **Değişiklikleri önizle** seçeneğiyle hesapları ve klasörleri kontrol edip **Kaydet** düğmesine basın.
+4. FTP eşleşmeleri duraklatılmış başlar. Yerel klasör yollarını, sunucudaki hedefleri ve silme seçeneklerini kontrol ettikten sonra eşleştirmeyi sürdürün.
+
+Yedek FTP, FTPS, SFTP, SSH, RDP, VNC ve tarayıcı kayıtlarını, bağlantı ayarlarını, notları, favorileri, boş grupları ve daraltılmış klasörleri kapsar. Hedefteki diğer kayıtlar korunur. Aynı yedeği yeniden uygulamak aynı kayıtları çoğaltmaz.
+
+**Parolalı yedek açık metindir.** Yalnızca güvenli bir ortamda saklayın. Aktarım bitince panodaki ve pano geçmişindeki kopyaları temizleyin. SSH özel anahtarlarını ayrıca taşıyın. SSH sunucu kimliği ve TLS sertifikası için güven kararlarını yeni bilgisayarda tekrar doğrulayın. WebView2'nin sakladığı web formu parolaları, çerezler ve açık oturumlar bu metne dahil edilmez.
 
 ## Pano ve dosyalar
 
 - RDP için **Panoyu paylaş** seçeneğini açın. Uzak bilgisayarın ilkeleri ve istemci destekliyorsa metin ve dosyaları iki yönde kopyalayabilirsiniz. Yerel sürücüler otomatik paylaşılmaz.
 - VNC görüntüsüne tıklayarak klavyeyi uzak masaüstüne yönlendirin. **Ctrl+Alt+Del** düğmesi tuşları uzak makineye gönderir. Metin panosu için iki tarafta da paylaşım açık olmalıdır. Gömülü VNC üzerinden dosya kopyalama desteklenmez. **FTP/SFTP** düğmesi ayrı aktarım panelini açar. Doğru hesabı ve hedefi seçin.
+- VNC ekranında **1:1** ile gerçek boyuta geçin. Tekrar tıklayarak pencereye sığdırın. **Yenile** sunucudan tüm görüntüyü yeniden ister. **⋯ → Salt okunur** seçeneğiyle uzak bilgisayara fare ve klavye girdisi göndermeden ekranı izleyebilirsiniz. Dar sekmelerde araçlara **VNC** menüsünden erişebilirsiniz.
 - Bu VNC istemcisi şifrelenmemiş bağlantı kullanır. Güvendiğiniz ağda veya VPN üzerinden kullanın.
 
 ## Tarayıcı

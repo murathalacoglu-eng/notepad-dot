@@ -12,14 +12,14 @@ use std::sync::atomic::AtomicBool;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Link {
     id: String,
-    account: String,
+    pub(super) account: String,
     pub(super) name: String,
     endpoint: String,
     pub(super) local: PathBuf,
     pub(super) target: String,
     pub(super) paused: bool,
     #[serde(default)]
-    mirror_deletes: bool,
+    pub(super) mirror_deletes: bool,
 }
 fn endpoint(a: &Account) -> String {
     use sha2::{Digest as _, Sha256};
@@ -213,7 +213,7 @@ enum Hold {
 pub(super) struct State {
     watchers: HashMap<String, watch::Watch>,
     held: HashMap<String, Hold>,
-    dirty: bool,
+    pub(super) dirty: bool,
 }
 impl Remote {
     pub(super) fn retry_link(&mut self, batch: &Delivery) {

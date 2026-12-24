@@ -193,12 +193,6 @@ impl Workspace {
         }
         toml::to_string_pretty(&List { connections }).map_err(|_| invalid())
     }
-    pub(super) fn edit_text(&mut self, include: bool) {
-        match self.render(include) {
-            Ok(t) => self.dialog = Some(Dialog::Text(t, include)),
-            Err(e) => self.error = e,
-        }
-    }
     pub(super) fn import_text(&mut self, text: &str) {
         match parse(text, &self.book) {
             Ok((items, count)) => self.dialog = Some(Dialog::Import(items, count)),

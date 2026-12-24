@@ -31,7 +31,8 @@ impl RustdownApp {
             self.remote.message.clear();
         }
         if plain_row(ui, tr!("Edit as text", "Metin olarak düzenle"), Plain) {
-            self.remote.open_text();
+            self.remote
+                .open_text_scope(crate::remote::profiles_text::Scope::Ssh);
         }
         if let Some((id, dir)) = self
             .remote
