@@ -20,6 +20,8 @@ pub(super) struct Session {
     address: String,
     last_url: String,
     zoom: f64,
+    rdp_zoom: super::display::Zoom,
+    rdp_size: egui::Vec2,
     recorded: bool,
     temporary_trust: Option<super::Certificate>,
     was_saved: bool,
@@ -39,6 +41,8 @@ impl Session {
             ready: false,
             engine: Engine::Boot,
             zoom: 1.,
+            rdp_zoom: super::display::Zoom::default(),
+            rdp_size: egui::Vec2::ZERO,
             recorded: false,
             temporary_trust: None,
             was_saved: saved.is_some(),
@@ -51,7 +55,15 @@ impl Session {
         self.ready = false;
         self.engine = match self.profile.kind {
             Kind::Rdp => {
-                Rdp::new(parent, &self.profile, size.x as i32, size.y as i32).map(Engine::Rdp)
+                let [width, height] = self
+                    .profile
+                    .resolution
+                    .unwrap_or([size.x as u16, size.y as u16]);
+                let width = width.clamp(800, 4096);
+                let height = height.clamp(600, 2160);
+                self.rdp_size = egui::vec2(f32::from(width), f32::from(height));
+                Rdp::new(parent, &self.profile, i32::from(width), i32::from(height))
+                    .map(Engine::Rdp)
             }
             Kind::Browser => {
                 let mut web = self.profile.clone();
@@ -144,6 +156,20 @@ impl Session {
                 _ => false,
             }
     }
+    fn render_rdp(&mut self, ui: &mut Ui, id: u64, shown: &mut Vec<(u64, egui::Rect)>) {
+        if let Engine::Rdp(client) = &mut self.engine {
+            self.rdp_zoom.show(ui, self.rdp_size, |ui, canvas| {
+                let visible = canvas.intersect(ui.clip_rect());
+                if visible.is_positive() {
+                    client.canvas = Some(canvas);
+                    shown.push((id, visible));
+                }
+            });
+            if !self.ready {
+                ui.spinner();
+            }
+        }
+    }
     fn place(&mut self, area: Option<egui::Rect>, scale: f32) {
         match &mut self.engine {
             Engine::Web(w) => w.place(area, scale),
@@ -181,7 +207,8 @@ impl Workspace {
             let area = ui.available_rect_before_wrap();
             match &mut s.engine {
                 Engine::Vnc(v) => v.show(ui),
-                Engine::Rdp(_) | Engine::Web(_) => self.shown.push((id, area)),
+                Engine::Rdp(_) => s.render_rdp(ui, id, &mut self.shown),
+                Engine::Web(_) => self.shown.push((id, area)),
                 _ => {}
             }
             return false;
@@ -192,7 +219,7 @@ impl Workspace {
         let mut capture = false;
         let mut connect = false;
         let mut save = false;
-        let wide = ui.available_width() >= 570.;
+        let wide = ui.available_width() >= 670.;
         let compact = ui.available_width() < 380.;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 3.;
@@ -293,11 +320,11 @@ impl Workspace {
             } else {
                 let viewer = matches!(s.engine, Engine::Vnc(_));
                 let reserved = if viewer && wide {
-                    435.
+                    548.
                 } else if compact {
-                    90.
+                    145.
                 } else {
-                    192.
+                    263.
                 };
                 let text = s.profile.address();
                 ui.add_sized(
@@ -307,6 +334,9 @@ impl Workspace {
                         .halign(egui::Align::Min),
                 )
                 .on_hover_text(text);
+                if matches!(s.engine, Engine::Rdp(_)) {
+                    s.rdp_zoom.controls(ui, s.rdp_size);
+                }
                 if let Engine::Vnc(v) = &mut s.engine {
                     if wide {
                         v.controls(ui);
@@ -510,7 +540,8 @@ impl Workspace {
                     }
                 }
                 Engine::Vnc(v) => v.show(ui),
-                Engine::Rdp(_) | Engine::Web(_) => {
+                Engine::Rdp(_) => s.render_rdp(ui, id, &mut self.shown),
+                Engine::Web(_) => {
                     self.shown.push((id, rect));
                     if !s.ready {
                         ui.spinner();
@@ -704,12 +735,16 @@ impl RustdownApp {
         }
         let id = self.tab().id;
         let parent = self.windows.parent_window();
-        let block = self.dialog_open() || egui::Popup::is_any_open(ctx);
+        let modal = self.dialog_open();
+        let block = modal || egui::Popup::is_any_open(ctx);
         let work = &mut self.remote.work;
         if !work.sessions.is_empty() {
             ctx.request_repaint_after(Duration::from_millis(200));
         }
         let active_workspace = work.sessions.contains_key(&id);
+        // With CF_HDROP but no Unicode text, egui-winit may omit Paste entirely.
+        let down = active_workspace && ctx.input(|i| i.focused) && crate::win_ffi::ctrl_v_down();
+        let paste_pressed = !std::mem::replace(&mut work.paste_down, down) && down;
         for (tab, s) in &mut work.sessions {
             if s.poll(
                 ctx,
@@ -814,7 +849,7 @@ impl RustdownApp {
                 .shrink(if fullscreen { 0. } else { 2. });
                 ui.scope_builder(egui::UiBuilder::new().id_salt(t).max_rect(rect), |ui| {
                     ui.set_clip_rect(rect);
-                    if block {
+                    if modal {
                         ui.disable();
                     }
                     if !block
@@ -876,7 +911,8 @@ impl RustdownApp {
                             && let Engine::Vnc(v) = &session.engine
                             && v.focused()
                             && ctx.input(|i| {
-                                i.events.iter().any(|e| matches!(e, egui::Event::Paste(_)))
+                                paste_pressed
+                                    || i.events.iter().any(|e| matches!(e, egui::Event::Paste(_)))
                                     || i.modifiers.ctrl && i.key_pressed(Key::V)
                             })
                             && let Some((paths, _)) = crate::win_ffi::clipboard_paths()

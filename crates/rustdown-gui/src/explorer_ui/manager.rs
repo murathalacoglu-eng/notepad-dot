@@ -59,9 +59,23 @@ pub(super) fn selected(ctx: &Context, path: &Path, otherwise: bool) -> bool {
         }
     })
 }
+fn feedback(ctx: &Context, text: String) {
+    ctx.data_mut(|d| d.insert_temp(Id::new("file_copy_notice"), text));
+}
+pub(crate) fn take_notice(ctx: &Context) -> Option<String> {
+    ctx.data_mut(|d| d.remove_temp(Id::new("file_copy_notice")))
+}
 fn copy(ctx: &Context, list: &[PathBuf], cut: bool) {
     #[cfg(windows)]
-    if crate::win_ffi::set_clipboard_paths(list, cut).is_ok() {
+    if let Err(error) = crate::win_ffi::set_clipboard_paths(list, cut) {
+        feedback(
+            ctx,
+            format!("{} · {error}", tr!("Copy failed", "Kopyalanamadı")),
+        );
+        return;
+    }
+    #[cfg(windows)]
+    {
         let seq = crate::win_ffi::clipboard_sequence();
         with(ctx, |s| {
             s.seq = seq;
@@ -73,7 +87,6 @@ fn copy(ctx: &Context, list: &[PathBuf], cut: bool) {
     }
     #[cfg(not(windows))]
     {
-        let _ = cut;
         ctx.copy_text(
             list.iter()
                 .map(|p| p.display().to_string())
@@ -81,6 +94,12 @@ fn copy(ctx: &Context, list: &[PathBuf], cut: bool) {
                 .join("\n"),
         );
     }
+    let label = if cut {
+        tr!("Cut", "Kes")
+    } else {
+        tr!("Copied", "Kopyalandı")
+    };
+    feedback(ctx, format!("{label} · {}", list.len()));
 }
 pub(crate) fn clear_cut(ctx: &Context) {
     #[cfg(windows)]
@@ -370,15 +389,34 @@ fn directory(row: &Row) -> &Path {
         row.path.parent().unwrap_or(&row.path)
     }
 }
+pub(super) fn root_focus(response: &Response) {
+    if response.clicked() || response.secondary_clicked() {
+        response.request_focus();
+        response
+            .ctx
+            .data_mut(|d| d.insert_temp(Id::new("local_root_focus"), response.id));
+    }
+}
+fn root_focused(ctx: &Context) -> bool {
+    let root = ctx.data(|d| d.get_temp::<Id>(Id::new("local_root_focus")));
+    root.is_some_and(|id| ctx.memory(|m| m.has_focus(id)))
+}
 pub(crate) fn keys(
     ctx: &Context,
     tree: &ExplorerTree,
     search: &crate::folder_search::Search,
 ) -> Option<Cmd> {
-    let path = with(ctx, |s| s.focus.clone())?;
-    if !ctx.memory(|m| {
-        m.has_focus(id(&path)) || m.had_focus_last_frame(id(&path)) && m.focused().is_none()
-    }) || egui::Popup::is_any_open(ctx)
+    let root = root_focused(ctx);
+    let path = if root {
+        tree.root().to_owned()
+    } else {
+        with(ctx, |s| s.focus.clone())?
+    };
+    if !root
+        && !ctx.memory(|m| {
+            m.has_focus(id(&path)) || m.had_focus_last_frame(id(&path)) && m.focused().is_none()
+        })
+        || egui::Popup::is_any_open(ctx)
     {
         return None;
     }
@@ -427,6 +465,13 @@ pub(crate) fn keys(
         }
     }
     let k = key?;
+    if root {
+        return Some(if k == Key::V {
+            paste(tree.root()).map_or(Cmd::Handled, Cmd::Manage)
+        } else {
+            Cmd::Handled
+        });
+    }
     let rows = search.visible_rows().unwrap_or_else(|| tree.rows());
     let i = rows.iter().position(|r| r.path == path && r.is_entry())?;
     let dir = directory(&rows[i]).to_owned();

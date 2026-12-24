@@ -9,7 +9,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PeekMessageW, QS_ALLINPUT, TranslateMessage, WM_KEYDOWN, WM_KEYUP, WM_QUIT,
 };
 
-type Placement = (Option<egui::Rect>, f32);
+type Placement = (Option<egui::Rect>, f32, Option<egui::Rect>);
 type Status = Result<bool, String>;
 enum Event {
     Ready(bool),
@@ -21,6 +21,7 @@ pub(crate) struct Rdp {
     positions: mpsc::Sender<Placement>,
     events: mpsc::Receiver<Update>,
     shown: Option<Placement>,
+    pub(crate) canvas: Option<egui::Rect>,
     last_change: Instant,
     ready: bool,
     fullscreen: bool,
@@ -51,6 +52,7 @@ impl Rdp {
             positions,
             events,
             shown: None,
+            canvas: None,
             last_change: Instant::now(),
             ready: false,
             fullscreen: false,
@@ -84,7 +86,7 @@ impl Rdp {
         Ok(self.ready)
     }
     pub(crate) fn place(&mut self, area: Option<egui::Rect>, scale: f32) {
-        let update = (area, scale);
+        let update = (area, scale, area.and(self.canvas));
         if self.shown != Some(update) {
             self.shown = Some(update);
             let _ = self.positions.send(update);
@@ -121,7 +123,7 @@ fn run(
                 Err(mpsc::TryRecvError::Empty) => break,
             }
         }
-        client.place(position.0, position.1);
+        client.place(position.0, position.1, position.2);
         if started.is_none() && position.0.is_some() {
             started = Some(Instant::now());
             client.connect().map_err(|e| e.to_string())?;

@@ -128,7 +128,8 @@ impl Drop for Child {
 struct RdpControl {
     client: IDispatch,
     child: Child,
-    shown: Option<RECT>,
+    viewport: Child,
+    shown: Option<(RECT, RECT)>,
     _ole: Apartment,
 }
 impl RdpControl {
@@ -140,7 +141,7 @@ impl RdpControl {
         }
         // SAFETY: load only Windows ATL. Keep its window class registered for the process.
         // AtlAxGetControl supplies an owned IUnknown. The CLSID is fixed, never user input.
-        let (child, client) = unsafe {
+        let (viewport, child, client) = unsafe {
             static ATL: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
             let handle = *ATL.get_or_init(|| {
                 LoadLibraryExW(w!("atl.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32)
@@ -160,10 +161,12 @@ impl RdpControl {
             if init() == 0 {
                 return Err(fail());
             }
-            let child = Child(CreateWindowExW(
+            // Keep the ActiveX canvas clipped to its viewport at every zoom
+            // level. Both windows belong to this STA and the child drops first.
+            let viewport = Child(CreateWindowExW(
                 windows::Win32::UI::WindowsAndMessaging::WINDOW_EX_STYLE::default(),
-                w!("AtlAxWin"),
-                w!("{A0C63C30-F08D-4AB4-907C-34905D770C7D}"),
+                w!("STATIC"),
+                w!(""),
                 WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
                 0,
                 0,
@@ -174,13 +177,27 @@ impl RdpControl {
                 None,
                 None,
             )?);
+            let child = Child(CreateWindowExW(
+                windows::Win32::UI::WindowsAndMessaging::WINDOW_EX_STYLE::default(),
+                w!("AtlAxWin"),
+                w!("{A0C63C30-F08D-4AB4-907C-34905D770C7D}"),
+                WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+                0,
+                0,
+                width,
+                height,
+                Some(viewport.0),
+                None,
+                None,
+                None,
+            )?);
             let mut raw = std::ptr::null_mut();
             control(child.0, &raw mut raw).ok()?;
             if raw.is_null() {
                 return Err(fail());
             }
             let client = IUnknown::from_raw(raw).cast::<IDispatch>()?;
-            (child, client)
+            (viewport, child, client)
         };
         put(&client, "Server", p.host.as_str())?;
         if let Some((domain, user)) = p.user.split_once('\\') {
@@ -216,6 +233,7 @@ impl RdpControl {
         Ok(Self {
             client,
             child,
+            viewport,
             shown: None,
             _ole: ole,
         })
@@ -234,33 +252,48 @@ impl RdpControl {
             .unwrap_or(-1)
     }
     #[allow(unsafe_code)]
-    pub(crate) fn place(&mut self, area: Option<egui::Rect>, scale: f32) {
-        let rect = area.map(|r| bounds(r, scale));
+    pub(crate) fn place(
+        &mut self,
+        area: Option<egui::Rect>,
+        scale: f32,
+        canvas: Option<egui::Rect>,
+    ) {
+        let rect = area.map(|r| (bounds(r, scale), bounds(canvas.unwrap_or(r), scale)));
         if self.shown == rect {
             return;
         }
         self.shown = rect;
-        // SAFETY: resize/show our own live ATL child, never transfer activation on layout.
+        // SAFETY: both HWNDs were created on this STA and remain owned by this control.
         unsafe {
-            if let Some(r) = rect {
+            if let Some((clip, content)) = rect {
+                let flags = SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOZORDER;
                 let _ = SetWindowPos(
                     self.child.0,
                     None,
-                    r.left,
-                    r.top,
-                    r.right - r.left,
-                    r.bottom - r.top,
-                    SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOZORDER,
+                    content.left - clip.left,
+                    content.top - clip.top,
+                    content.right - content.left,
+                    content.bottom - content.top,
+                    flags,
+                );
+                let _ = SetWindowPos(
+                    self.viewport.0,
+                    None,
+                    clip.left,
+                    clip.top,
+                    clip.right - clip.left,
+                    clip.bottom - clip.top,
+                    flags,
                 );
             } else {
-                let _ = ShowWindow(self.child.0, SW_HIDE);
+                let _ = ShowWindow(self.viewport.0, SW_HIDE);
             }
         }
     }
 }
 impl Drop for RdpControl {
     fn drop(&mut self) {
-        self.place(None, 1.);
+        self.place(None, 1., None);
         if self.state() > 0 {
             let _ = invoke(&self.client, "Disconnect", DISPATCH_METHOD, None);
         }

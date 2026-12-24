@@ -723,7 +723,45 @@ impl Workspace {
                                 p.certificate = None;
                             }
                         } else {
-                            ui.checkbox(&mut p.clipboard, tr!("Share clipboard", "Panoyu paylaş"));
+                            ui.horizontal_wrapped(|ui| {
+                                ui.checkbox(
+                                    &mut p.clipboard,
+                                    tr!("Share clipboard", "Panoyu paylaş"),
+                                );
+                                if p.kind == Kind::Rdp {
+                                    let auto = tr!("Automatic", "Otomatik");
+                                    let label = |[w, h]: [u16; 2]| format!("{w} × {h}");
+                                    egui::ComboBox::from_id_salt("rdp_resolution")
+                                        .selected_text(
+                                            p.resolution.map_or_else(|| auto.to_owned(), label),
+                                        )
+                                        .show_ui(ui, |ui| {
+                                            ui.selectable_value(&mut p.resolution, None, auto);
+                                            for size in [
+                                                [1024, 768],
+                                                [1280, 720],
+                                                [1366, 768],
+                                                [1440, 900],
+                                                [1600, 900],
+                                                [1920, 1080],
+                                                [1920, 1200],
+                                                [2560, 1440],
+                                                [3840, 2160],
+                                            ] {
+                                                ui.selectable_value(
+                                                    &mut p.resolution,
+                                                    Some(size),
+                                                    label(size),
+                                                );
+                                            }
+                                        })
+                                        .response
+                                        .on_hover_text(tr!(
+                                            "Resolution on next connection",
+                                            "Sonraki bağlantıda ekran çözünürlüğü"
+                                        ));
+                                }
+                            });
                         }
                         ui.weak(tr!("Notes", "Notlar"));
                         ui.add(

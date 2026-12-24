@@ -464,6 +464,29 @@ fn editor_lays_out_again_when_the_zoom_changes() {
 /// 30 apart at the shared text column, after the lead column only in the
 /// root's menu (its "Show all files" check item).
 #[test]
+fn opening_a_file_keeps_keyboard_focus_on_the_selected_row() -> std::io::Result<()> {
+    let mut window = Window::new("copy-row");
+    let mut app = window.app(&UserPreferences::default());
+    app.show_explorer = true;
+    let output = window.frames(&mut app, Vec::new());
+    let path = window.folder.join("notes.md");
+    let row = text_rects(&output, "notes.md")
+        .first()
+        .copied()
+        .ok_or_else(|| std::io::Error::other("no file"))?;
+    let _ = window.click(&mut app, row.center());
+    let id = egui::Id::new(("explorer_row", true, &path));
+    assert!(
+        window.ctx.memory(|m| m.has_focus(id)),
+        "the preview must not steal Ctrl+C from the selected file"
+    );
+    assert_eq!(
+        crate::explorer_ui::manager::paths(&window.ctx, &path),
+        vec![path]
+    );
+    Ok(())
+}
+#[test]
 fn explorer_context_menus_use_the_menu_rows() {
     use crate::menu::{MENU_LEAD_WIDTH, MENU_ROW_HEIGHT, MENU_ROW_PADDING_X, popup_style};
 

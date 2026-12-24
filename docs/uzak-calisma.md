@@ -41,7 +41,17 @@ Yedek FTP, FTPS, SFTP, SSH, RDP, VNC ve tarayıcı kayıtlarını, bağlantı ay
 
 **Parolalı yedek açık metindir.** Yalnızca güvenli bir ortamda saklayın. Aktarım bitince panodaki ve pano geçmişindeki kopyaları temizleyin. SSH özel anahtarlarını ayrıca taşıyın. SSH sunucu kimliği ve TLS sertifikası için güven kararlarını yeni bilgisayarda tekrar doğrulayın. WebView2'nin sakladığı web formu parolaları, çerezler ve açık oturumlar bu metne dahil edilmez.
 
+## Ekran boyutu ve monitör seçimi
+
+- RDP veya VNC araç çubuğunda **Sığdır → Akıllı boyut** ile görüntü pencere boyutunu izler ve en boy oranını korur. **Gerçek boyut (1:1)** seçeneği uzak ekranın bir pikselini yerel ekranda bir piksel olarak gösterir. Kaydırıcıyla %25 ile %250 arasında büyütüp küçültebilirsiniz. Görüntü pencereyi aştığında kaydırma çubuklarını kullanın.
+- RDP hesabına sağ tıklayıp **Bağlantıyı düzenle** seçeneğini açın. **Panoyu paylaş** yanındaki listeden çözünürlük seçin. **Otomatik** seçimiyle yeni oturum açılırken kullanılabilir alan ölçülür. Değişiklik için açık oturumu kapatıp tekrar bağlanın.
+- VNC araç çubuğunda **Ekran** menüsünden bir monitör seçin. **Tüm ekranlar** birleşik görüntüye döner. Dar panellerde bu seçeneklere **VNC** menüsünden ulaşabilirsiniz.
+- Sunucu tek bir geniş görüntü gönderiyorsa **Ekran → Yan yana → 3** ile eşit genişlikte üç bölüm tanımlayın. Ardından **Ekran 1**, **Ekran 2** veya **Ekran 3** seçin. Dikey düzen için **Alt alta** seçeneğini kullanın. **Otomatik** sunucunun bildirdiği düzene döner. Sunucunun paylaşmadığı monitörler bu yolla görüntülenemez.
+
 ## Pano ve dosyalar
+
+- **KLASÖRLER** panelinde dosyaya veya klasöre tıklayın. Birden fazla öğe seçmek için Ctrl veya Shift tuşunu kullanın. **Ctrl+C** ile kopyalayın, hedef klasöre tıklayıp **Ctrl+V** ile yapıştırın. Ana klasöre yapıştırmak için panelin üstündeki klasör adına tıklayın.
+- RDP'de uzak klasöre tıklayıp **Ctrl+V** kullanın. VNC'de görüntüye tıklayıp **Ctrl+V** ile FTP/SFTP aktarım penceresini açın. Dosya aktarımına başlamadan önce sunucu ve klasörü kontrol edin.
 
 - RDP için **Panoyu paylaş** seçeneğini açın. Uzak bilgisayarın ilkeleri ve istemci destekliyorsa metin ve dosyaları iki yönde kopyalayabilirsiniz. Yerel sürücüler otomatik paylaşılmaz.
 - **KLASÖRLER** panelinden bir veya daha fazla dosyayı ya da klasörü RDP oturumuna sürükleyin. Bırakınca dosyalar Windows panosuna alınır. Uzak bilgisayarda istediğiniz klasörü açıp **Ctrl+V** ile yapıştırın.

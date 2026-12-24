@@ -6,6 +6,7 @@ use vnc::{Rect, VncEvent};
 #[derive(Default)]
 pub(super) struct Frame {
     size: [usize; 2],
+    pub(super) screens: Option<Vec<vnc::ScreenLayout>>,
     pub(super) pixels: Vec<egui::Color32>,
     dirty: Option<[usize; 4]>,
     initial: Option<(Instant, usize)>,
@@ -47,7 +48,19 @@ impl Frame {
     pub(super) fn apply(&mut self, event: VncEvent, limit: usize) -> Result<bool> {
         let pending = self.dirty.is_some();
         match event {
+            VncEvent::DesktopUpdate(update) => {
+                if let Some(layout) = update.layout {
+                    self.apply(
+                        VncEvent::SetResolution((layout.width, layout.height).into()),
+                        limit,
+                    )?;
+                    self.screens = Some(layout.screens);
+                    return Ok(true);
+                }
+                return Ok(false);
+            }
             VncEvent::SetResolution(size) => {
+                self.screens = Some(Vec::new());
                 let [w, h] = [size.width, size.height].map(usize::from);
                 if w == 0 || h == 0 || w > limit || h > limit || w * h > 16_777_216 {
                     return Err("VNC · resolution".into());

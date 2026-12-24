@@ -495,6 +495,20 @@ struct OpenedClipboard;
 
 impl OpenedClipboard {
     #[allow(unsafe_code)]
+    fn for_write() -> io::Result<Self> {
+        // SAFETY: use this UI thread's active window as owner. After
+        // EmptyClipboard, Windows requires a non-null owner to set data.
+        let owner = unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow() };
+        if owner.is_null() {
+            return Err(io::Error::other("No active clipboard owner"));
+        }
+        // SAFETY: the handle belongs to this thread. Drop closes the clipboard.
+        if unsafe { OpenClipboard(owner) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Self)
+    }
+    #[allow(unsafe_code)]
     fn open() -> Option<Self> {
         // SAFETY: a null owner window is allowed; it is closed on drop.
         (unsafe { OpenClipboard(ptr::null_mut()) } != 0).then_some(Self)
@@ -627,10 +641,8 @@ pub(crate) fn clipboard_sequence() -> u32 {
     unsafe { windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber() }
 }
 
-pub(crate) fn clipboard_paths() -> Option<(Vec<std::path::PathBuf>, bool)> {
+fn decode_file_list(data: &[u8]) -> Option<Vec<std::path::PathBuf>> {
     use std::os::windows::ffi::OsStringExt as _;
-    let _open = OpenedClipboard::open()?;
-    let data = clipboard_bytes(15)?;
     let offset = u32::from_le_bytes(data.get(..4)?.try_into().ok()?) as usize;
     if offset < 20 || data.get(16..20)? == [0; 4] {
         return None;
@@ -646,13 +658,17 @@ pub(crate) fn clipboard_paths() -> Option<(Vec<std::path::PathBuf>, bool)> {
         .map(|s| std::path::PathBuf::from(std::ffi::OsString::from_wide(s)))
         .filter(|p| p.is_absolute())
         .collect();
+    (!paths.is_empty()).then_some(paths)
+}
+pub(crate) fn clipboard_paths() -> Option<(Vec<std::path::PathBuf>, bool)> {
+    let _open = OpenedClipboard::open()?;
+    let paths = decode_file_list(&clipboard_bytes(15)?)?;
     let cut = clipboard_bytes(clipboard_format("Preferred DropEffect"))
         .is_some_and(|b| b.starts_with(&2u32.to_le_bytes()));
-    (!paths.is_empty()).then_some((paths, cut))
+    Some((paths, cut))
 }
 
-#[allow(unsafe_code)]
-pub(crate) fn set_clipboard_paths(paths: &[std::path::PathBuf], cut: bool) -> io::Result<()> {
+fn encode_file_list(paths: &[std::path::PathBuf]) -> Vec<u8> {
     use std::os::windows::ffi::OsStrExt as _;
     let mut data = vec![0; 20];
     data[0] = 20;
@@ -666,10 +682,30 @@ pub(crate) fn set_clipboard_paths(paths: &[std::path::PathBuf], cut: bool) -> io
         );
     }
     data.extend([0, 0]);
+    data
+}
+#[test]
+fn windows_file_list_roundtrips_multiple_unicode_paths() {
+    let paths = [
+        std::path::PathBuf::from(r"C:\Deneme\örn. iş.txt"),
+        std::path::PathBuf::from(r"\\server\Paylaşım\Klasör"),
+    ];
+    let encoded = encode_file_list(&paths);
+    assert_eq!(
+        decode_file_list(&encoded).as_deref(),
+        Some(paths.as_slice())
+    );
+    assert!(decode_file_list(&encoded[..17]).is_none());
+}
+
+#[allow(unsafe_code)]
+pub(crate) fn set_clipboard_paths(paths: &[std::path::PathBuf], cut: bool) -> io::Result<()> {
+    if paths.is_empty() || paths.iter().any(|p| !p.is_absolute()) {
+        return Err(io::Error::other("Invalid file selection"));
+    }
+    let data = encode_file_list(paths);
     let effect = clipboard_format("Preferred DropEffect");
-    let Some(_open) = OpenedClipboard::open() else {
-        return Err(io::Error::last_os_error());
-    };
+    let _open = OpenedClipboard::for_write()?;
     // SAFETY: we hold the clipboard open until both data blocks are published.
     if effect == 0 || unsafe { EmptyClipboard() } == 0 {
         return Err(io::Error::last_os_error());

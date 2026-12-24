@@ -1,5 +1,6 @@
 //! Remote desktops and web panels. Profiles live in the local DPAPI store.
 //! A document tab only holds a display label, never a credential or a URL.
+mod display;
 mod drop_files;
 mod manager;
 pub(super) mod portable;
@@ -122,6 +123,8 @@ pub(crate) struct Profile {
     notes: String,
     pub remember: bool,
     pub clipboard: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resolution: Option<[u16; 2]>,
     favorite: bool,
     open: OpenWith,
     pub certificate: Option<Certificate>,
@@ -207,6 +210,14 @@ impl Profile {
         self.user = self.user.trim().to_owned();
         self.name = self.name.trim().to_owned();
         self.host = self.host.trim().to_owned();
+        if self.kind != Kind::Rdp {
+            self.resolution = None;
+        }
+        if let Some([w, h]) = self.resolution
+            && (!(800..=4096).contains(&w) || !(600..=2160).contains(&h))
+        {
+            return Err(invalid());
+        }
         if self.host.is_empty()
             || self.port == 0
             || [
@@ -440,6 +451,7 @@ pub(crate) struct Workspace {
     focus_quick: bool,
     show_transfer: bool,
     paste_files: Option<u64>,
+    paste_down: bool,
     upload: Option<drop_files::Upload>,
     paste_hint: Option<std::time::Instant>,
     open_notes: bool,

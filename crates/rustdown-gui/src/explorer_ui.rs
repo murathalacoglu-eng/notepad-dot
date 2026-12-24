@@ -361,6 +361,7 @@ fn header(
                 .sense(Sense::click());
                 let response = ui.add(name).on_hover_text(display_path(root));
                 download_target(ui, response.rect, root, out);
+                manager::root_focus(&response);
                 folder_widget(&response, RefreshTarget::Local(root.to_path_buf()));
                 follow_folder(&response, root, out);
                 menu::context_menu(&response, |ui| {
@@ -383,6 +384,7 @@ fn header(
                 )
                 .on_hover_text(path);
             download_target(ui, response.rect, root, out);
+            manager::root_focus(&response);
             folder_widget(&response, RefreshTarget::Local(root.to_path_buf()));
             follow_folder(&response, root, out);
             menu::context_menu(&response, |ui| {

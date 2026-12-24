@@ -781,6 +781,9 @@ impl eframe::App for RustdownApp {
         self.show_image_paste_dialog(ctx);
         self.show_quick_open(ctx);
         self.show_focus_hint(ctx);
+        if let Some(message) = explorer_ui::manager::take_notice(ctx) {
+            self.notify(ctx, &message);
+        }
         self.show_toast(ctx);
         if !self.focus_mode && !session_only {
             title_bar::show_resize_edges(ctx);

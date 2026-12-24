@@ -1,4 +1,6 @@
 mod frame;
+mod screens;
+use super::display::Zoom;
 use super::{Profile, Result, egui, err};
 use std::sync::{Arc, Mutex};
 use std::{
@@ -20,7 +22,8 @@ pub(super) struct Viewer {
     texture: Option<egui::TextureHandle>,
     frame: Arc<Mutex<frame::Frame>>,
     _stop: tokio::sync::oneshot::Sender<()>,
-    scale: bool,
+    zoom: Zoom,
+    screens: screens::Screens,
     readonly: bool,
     buttons: u8,
     mods: [bool; 3],
@@ -60,6 +63,7 @@ async fn worker(
             .add_encoding(VncEncoding::Tight)
             .add_encoding(VncEncoding::Zrle)
             .add_encoding(VncEncoding::Raw)
+            .add_encoding(VncEncoding::ExtendedDesktopSizePseudo)
             .add_encoding(VncEncoding::DesktopSizePseudo)
             .allow_shared(true)
             .set_pixel_format(PixelFormat::rgba())
@@ -160,7 +164,8 @@ impl Viewer {
             _stop: stop,
             texture: None,
             frame,
-            scale: true,
+            zoom: Zoom::default(),
+            screens: screens::Screens::default(),
             readonly: false,
             buttons: 0,
             mods: [false; 3],
@@ -199,6 +204,9 @@ impl Viewer {
         }
         if foreground {
             let update = if let Ok(mut frame) = self.frame.try_lock() {
+                if let Some(layout) = frame.screens.take() {
+                    self.screens.update(layout);
+                }
                 frame.take(ctx)
             } else {
                 ctx.request_repaint_after(Duration::from_millis(10));
@@ -269,12 +277,15 @@ impl Viewer {
         {
             self.input(X11Event::FullRefresh);
         }
-        if ui
-            .selectable_label(!self.scale, "1:1")
-            .on_hover_text(tr!("Fit to window", "Pencereye sığdır"))
-            .clicked()
-        {
-            self.scale = !self.scale;
+        if let Some(texture) = &self.texture {
+            let size = texture.size_vec2();
+            let before = self.screens.crop(size);
+            self.screens.controls(ui, size);
+            let crop = self.screens.crop(size);
+            self.zoom.controls(ui, crop.size());
+            if before != crop {
+                self.release();
+            }
         }
         if ui
             .add_enabled(!self.readonly, egui::Button::new("Ctrl+Alt+Del"))
@@ -293,36 +304,33 @@ impl Viewer {
         });
     }
     pub fn show(&mut self, ui: &mut egui::Ui) {
-        if self.scale {
-            self.desktop(ui);
-        } else {
-            egui::ScrollArea::both()
-                .id_salt("vnc-native")
-                .scroll_source(egui::scroll_area::ScrollSource::SCROLL_BAR)
-                .show(ui, |ui| self.desktop(ui));
-        }
-    }
-    fn desktop(&mut self, ui: &mut egui::Ui) {
-        let Some(texture) = &self.texture else {
+        let Some(texture) = self.texture.as_ref() else {
             ui.spinner();
             return;
         };
+        let texture_id = texture.id();
         let size = texture.size_vec2();
-        let area = ui.available_rect_before_wrap();
-        let ratio = (area.width() / size.x).min(area.height() / size.y);
-        let rect = if self.scale {
-            egui::Rect::from_center_size(area.center(), size * ratio)
-        } else {
-            egui::Rect::from_min_size(area.min, size / ui.ctx().pixels_per_point())
-        };
-        let rect_info = ui.allocate_rect(rect, egui::Sense::click_and_drag());
-        ui.painter().image(
-            texture.id(),
-            rect,
-            egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
-            egui::Color32::WHITE,
+        let crop = self.screens.crop(size);
+        let uv = egui::Rect::from_min_max(
+            (crop.min.to_vec2() / size).to_pos2(),
+            (crop.max.to_vec2() / size).to_pos2(),
         );
-        if self.readonly || !ui.is_enabled() {
+        self.zoom.show(ui, crop.size(), |ui, rect| {
+            self.desktop(ui, rect, texture_id, uv, crop);
+        });
+    }
+    fn desktop(
+        &mut self,
+        ui: &mut egui::Ui,
+        rect: egui::Rect,
+        texture_id: egui::TextureId,
+        uv: egui::Rect,
+        crop: egui::Rect,
+    ) {
+        let rect_info = ui.allocate_rect(rect, egui::Sense::click_and_drag());
+        ui.painter()
+            .image(texture_id, rect, uv, egui::Color32::WHITE);
+        if self.readonly || !ui.is_enabled() || egui::Popup::is_any_open(ui.ctx()) {
             self.release();
             return;
         }
@@ -348,8 +356,7 @@ impl Viewer {
             if let Some(p) = pos
                 && (moved || self.buttons != buttons || delta != 0.)
             {
-                let x = ((p.x - rect.left()) * size.x / rect.width()).clamp(0., size.x - 1.) as u16;
-                let y = ((p.y - rect.top()) * size.y / rect.height()).clamp(0., size.y - 1.) as u16;
+                let (x, y) = screens::pointer(p, rect, crop);
                 self.buttons = buttons;
                 if delta != 0. {
                     self.input(X11Event::PointerEvent(
@@ -487,7 +494,19 @@ mod tests {
             let mut encodings = vec![0; count * 4];
             socket.read_exact(&mut encodings)?;
             assert!(encodings.chunks_exact(4).any(|v| v == [0, 0, 0, 7]));
+            assert!(
+                encodings
+                    .chunks_exact(4)
+                    .any(|v| v == (-308_i32).to_be_bytes())
+            );
             socket.read_exact(&mut [0; 10])?;
+            // A real ExtendedDesktopSize message with three side-by-side screens.
+            socket.write_all(&[
+                0, 0, 0, 1, 0, 0, 0, 0, 0, 32, 0, 32, 255, 255, 254, 204, 3, 0, 0, 0,
+            ])?;
+            for (id, x, width) in [(1, 0, 10), (2, 10, 10), (3, 20, 12)] {
+                socket.write_all(&[0, 0, 0, id, 0, x, 0, 0, 0, width, 0, 32, 0, 0, 0, 0])?;
+            }
             socket.write_all(&[
                 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 15, 22, 34, 255,
             ])?;
@@ -533,6 +552,9 @@ mod tests {
         );
         {
             let frame = v.frame.lock().map_err(err)?;
+            let layout = frame.screens.as_ref().ok_or("missing VNC layout")?;
+            assert_eq!(layout.len(), 3);
+            assert_eq!((layout[2].x, layout[2].width), (20, 12));
             assert_eq!(frame.pixels[1], egui::Color32::from_gray(80));
             assert_eq!(frame.pixels[12], frame.pixels[0]);
             drop(frame);
