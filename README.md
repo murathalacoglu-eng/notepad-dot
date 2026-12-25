@@ -6,29 +6,40 @@
 
 **[Download for Windows · Windows için indir](https://github.com/murathalacoglu-eng/notepad-dot/releases/latest)**　 [Türkçe](#türkçe)　 [Keyboard shortcuts](#keyboard-shortcuts)　 [Report a bug](https://github.com/murathalacoglu-eng/notepad-dot/issues)
 
-Edit PHP, JavaScript, Python, SQL and Markdown in one native Windows app. Search a 1 GB log in sections, change a configuration file over SFTP, then open an SSH terminal for the same account. Use **F1** to look up a shortcut or read the quick guide in your language.
+Edit PHP, JavaScript, Python, SQL and Markdown in one native Windows app. Manage MySQL, MariaDB, PostgreSQL and SQLite in the DB panel. Search a 1 GB log in sections, change a configuration file over SFTP, then open an SSH terminal for the same account. Use **F1** to look up a shortcut or read the quick guide in your language.
 
-**Türkçe** · Kod yazın, büyük günlük dosyalarında arama yapın ve sunucunuzdaki dosyaları düzenleyin. Kurulum gerektirmeyen sürüm için aşağıdaki ZIP paketini seçin.
+**Türkçe** · Kod yazın, DB panelinde veritabanlarınızı yönetin, büyük günlük dosyalarında arama yapın ve sunucunuzdaki dosyaları düzenleyin. Kurulum gerektirmeyen sürüm için aşağıdaki ZIP paketini seçin.
 
 **Windows 10 / 11 x64** · **12 languages** · **Portable ZIP or installer** · **MIT**
 
-| Download 2.0.0 | Choose this if you want to… |
+| Download 2.1.0 | Choose this if you want to… |
 | --- | --- |
-| **[Windows installer · Kurulum EXE](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v2.0.0/NotepadDot-2.0.0-setup.exe)** | Add a Start menu entry, register file types or enable Markdown preview in File Explorer. |
-| **[Portable edition · Taşınabilir ZIP](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v2.0.0/NotepadDot-2.0.0-portable.zip)** | Extract the ZIP and run `NotepadDot.exe`. Settings stay in the adjacent `data` folder. |
+| **[Windows installer · Kurulum EXE](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v2.1.0/NotepadDot-2.1.0-setup.exe)** | Add a Start menu entry, register file types or enable Markdown preview in File Explorer. |
+| **[Portable edition · Taşınabilir ZIP](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v2.1.0/NotepadDot-2.1.0-portable.zip)** | Extract the ZIP and run `NotepadDot.exe`. Settings stay in the adjacent `data` folder. |
 
 **Verify your download · İndirmeyi doğrulayın** — [GitHub Artifact Attestations](https://github.com/murathalacoglu-eng/notepad-dot/attestations) link the packages to the release workflow and source revision. Windows Authenticode signatures are not included. Run the matching [GitHub CLI](https://cli.github.com/) command in your download folder.
 
 ```powershell
-gh attestation verify .\NotepadDot-2.0.0-setup.exe --repo murathalacoglu-eng/notepad-dot --source-ref refs/tags/v2.0.0 --signer-workflow murathalacoglu-eng/notepad-dot/.github/workflows/release.yml
-gh attestation verify .\NotepadDot-2.0.0-portable.zip --repo murathalacoglu-eng/notepad-dot --source-ref refs/tags/v2.0.0 --signer-workflow murathalacoglu-eng/notepad-dot/.github/workflows/release.yml
+gh attestation verify .\NotepadDot-2.1.0-setup.exe --repo murathalacoglu-eng/notepad-dot --source-ref refs/tags/v2.1.0 --signer-workflow murathalacoglu-eng/notepad-dot/.github/workflows/release.yml
+gh attestation verify .\NotepadDot-2.1.0-portable.zip --repo murathalacoglu-eng/notepad-dot --source-ref refs/tags/v2.1.0 --signer-workflow murathalacoglu-eng/notepad-dot/.github/workflows/release.yml
 ```
 
-İndirdiğiniz dosyaya uygun komutu PowerShell’de çalıştırın. GitHub kaydı dosyanın hangi kaynak koddan ve iş akışından üretildiğini doğrular. Windows yayıncı imzası (Authenticode) bulunmadığı için Windows yayıncı uyarısı gösterebilir. [Sürüm sayfasında](https://github.com/murathalacoglu-eng/notepad-dot/releases/tag/v2.0.0) SHA-256 dosyaları da bulunur.
+İndirdiğiniz dosyaya uygun komutu PowerShell’de çalıştırın. GitHub kaydı dosyanın hangi kaynak koddan ve iş akışından üretildiğini doğrular. Windows yayıncı imzası (Authenticode) bulunmadığı için Windows yayıncı uyarısı gösterebilir. [Sürüm sayfasında](https://github.com/murathalacoglu-eng/notepad-dot/releases/tag/v2.1.0) SHA-256 dosyaları da bulunur.
 
-**[What’s new in 2.0.0 · Yenilikler](docs/releases/2.0.0.md)** · [Code](#code-editor) · [Large files](#large-file-editor-for-windows) · [File transfers](#ftp-ftps-and-sftp-editor-for-windows) · [SSH](#ssh-terminal--ssh-terminali) · [Markdown](#markdown-logs-and-everyday-text) · [Build](#build-from-source)
+**[What’s new in 2.1.0 · Yenilikler](docs/releases/2.1.0.md)** · [Code](#code-editor) · [Large files](#large-file-editor-for-windows) · [File transfers](#ftp-ftps-and-sftp-editor-for-windows) · [SSH](#ssh-terminal--ssh-terminali) · [Markdown](#markdown-logs-and-everyday-text) · [Build](#build-from-source)
 
-## New in 2.0.0 · Yenilikler
+## New in 2.1.0 · Yenilikler
+
+**Database workspace** · Open the **DB** panel on the right to create a local SQLite file or connect to MySQL, MariaDB or PostgreSQL. Group connections, inspect tables, compare structures and review generated SQL before applying data edits. Use Ctrl+Enter for a statement or selection, Ctrl+Shift+Enter for a script and Ctrl+Space for suggestions.
+
+**Türkçe** · Sağdaki **DB** panelinden bir SQLite dosyası açın veya MySQL, MariaDB ya da PostgreSQL sunucunuza bağlanın. Tabloya çift tıklayın, F2 ile hücreyi düzenleyin ve Ctrl+S ile değişiklikleri gözden geçirin. SQL sekmesinde Ctrl+Enter ile seçili sorguyu, Ctrl+Shift+Enter ile betiği çalıştırın.
+
+- **RDP** · Drag the full-screen toolbar or press Ctrl+Alt+Enter to return to the window. Tam ekran çubuğunu taşıyın veya Ctrl+Alt+Enter ile pencereye dönün.
+- **Performance** · Large catalogs render only the visible table rows. Ctrl+P reuses search matches as you type. DB tablolarında kaydırma ve filtreleme, kod düzenleme ve Hızlı Erişim'de arama iyileştirildi.
+
+[Veritabanı kullanım kılavuzu](docs/veritabani-kullanim.md) · [Database quick start](https://murathalacoglu-eng.github.io/notepad-dot/en/guide/#database) · [2.1.0 release notes](docs/releases/2.1.0.md)
+
+### 2.0.0
 
 - **Quick Access** opens from the status bar next to Transfers. Drop shortcuts, apps, files and folders into groups. Sort by name, target type or extension. Switch to List to compare full paths.
 - **Organize in batches.** Choose Select, Ctrl-click individual entries or Shift-click a range. Drag the selection onto a group or choose **Group from selection**. Delete removes launcher entries only. Ctrl+Z and Ctrl+Y undo and redo up to 20 changes during the session.
