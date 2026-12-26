@@ -1,6 +1,5 @@
 //! Remote desktops and web panels. Profiles live in the local DPAPI store.
 //! A document tab only holds a display label, never a credential or a URL.
-mod credentials;
 mod display;
 mod drop_files;
 mod manager;
@@ -108,6 +107,43 @@ impl OpenWith {
             .map_err(err)
     }
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[repr(u8)]
+pub(crate) enum RdpColorDepth {
+    Bpp8 = 8,
+    Bpp15 = 15,
+    #[default]
+    Bpp16 = 16,
+    Bpp24 = 24,
+    Bpp32 = 32,
+}
+
+impl RdpColorDepth {
+    pub(crate) const ALL: [Self; 5] = [
+        Self::Bpp8,
+        Self::Bpp15,
+        Self::Bpp16,
+        Self::Bpp24,
+        Self::Bpp32,
+    ];
+
+    // Serde's skip_serializing_if predicate receives a borrowed field.
+    #[allow(clippy::trivially_copy_pass_by_ref)]
+    const fn is_default(&self) -> bool {
+        matches!(self, Self::Bpp16)
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Bpp8 => tr!("256 Colours (8-bit)", "256 renk (8 bit)"),
+            Self::Bpp15 => tr!("32768 Colours (15-bit)", "32.768 renk (15 bit)"),
+            Self::Bpp16 => tr!("65536 Colours (16-bit)", "65.536 renk (16 bit)"),
+            Self::Bpp24 => tr!("True Colour (24-bit)", "Gerçek renk (24 bit)"),
+            Self::Bpp32 => tr!("Highest Quality (32-bit)", "En yüksek kalite (32 bit)"),
+        }
+    }
+}
+
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 #[allow(clippy::struct_excessive_bools)]
@@ -127,6 +163,8 @@ pub(crate) struct Profile {
     pub clipboard: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     resolution: Option<[u16; 2]>,
+    #[serde(skip_serializing_if = "RdpColorDepth::is_default")]
+    pub color_depth: RdpColorDepth,
     favorite: bool,
     open: OpenWith,
     pub certificate: Option<Certificate>,
@@ -214,6 +252,7 @@ impl Profile {
         self.host = self.host.trim().to_owned();
         if self.kind != Kind::Rdp {
             self.resolution = None;
+            self.color_depth = RdpColorDepth::default();
         }
         if let Some([w, h]) = self.resolution
             && (!(800..=4096).contains(&w) || !(600..=2160).contains(&h))
@@ -303,6 +342,14 @@ impl Profile {
             return url.into();
         }
         self.address()
+    }
+    fn copy_fields(&self) -> super::credentials::Fields<'_> {
+        use super::credentials::Fields;
+        if self.kind == Kind::Browser {
+            Fields::url(&self.id, self.copy_address(), &self.user, &self.password)
+        } else {
+            Fields::server(&self.id, &self.host, self.port, &self.user, &self.password)
+        }
     }
     pub(crate) fn browser_key(&self) -> String {
         use sha2::{Digest as _, Sha256};
@@ -533,7 +580,7 @@ impl Workspace {
             self.launch = Some(p);
         }
     }
-    fn connect(&mut self, k: Kind, text: &str) -> Result<()> {
+    pub(crate) fn connect(&mut self, k: Kind, text: &str) -> Result<()> {
         let mut p = Profile::quick(k, text)?;
         // Quick connections must not choose a customer's saved credentials by IP.
         if let Some(previous) = self.book.recent.iter().find(|item| item.same(&p)) {
@@ -550,6 +597,28 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rdp_depth_defaults_for_old_and_quick_profiles_and_roundtrips() -> Result<()> {
+        let old: Profile =
+            serde_json::from_str(r#"{"kind":"Rdp","host":"lab.example","port":3389}"#)
+                .map_err(err)?;
+        assert_eq!(old.color_depth as u8, 16);
+        assert!(
+            !serde_json::to_string(&old)
+                .map_err(err)?
+                .contains("color_depth")
+        );
+        let mut p = Profile::quick(Kind::Rdp, "lab.example")?;
+        assert_eq!(p.color_depth as u8, 16);
+        for depth in RdpColorDepth::ALL {
+            p.color_depth = depth;
+            let json = serde_json::to_string(&p).map_err(err)?;
+            let saved: Profile = serde_json::from_str(&json).map_err(err)?;
+            assert_eq!(saved.color_depth, depth);
+        }
+        Ok(())
+    }
+
     #[test]
     fn vnc_double_click_only_prompts_without_a_saved_password() -> Result<()> {
         let mut work = Workspace::default();
@@ -615,6 +684,8 @@ mod tests {
                 crate::test_harness::find_text(&out, tr!("Save and connect", "Kaydet ve bağlan"))
                     .ok_or("save action not visible")?;
             let area = ctx.content_rect();
+            let depth = crate::test_harness::find_text(&out, RdpColorDepth::Bpp16.label());
+            assert_eq!(depth.is_some_and(|r| area.contains_rect(r)), k == Kind::Rdp);
             let sheet = ctx.memory(|m| m.area_rect(egui::Id::new("workspace_profile")));
             assert!(
                 area.contains_rect(rect),

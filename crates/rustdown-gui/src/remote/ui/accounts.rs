@@ -95,7 +95,7 @@ impl Remote {
     }
 }
 
-/// Never put a password, key or session state on the clipboard or in a new profile.
+/// Duplicating a profile never copies credentials or session state.
 #[derive(Clone, Copy)]
 pub(super) enum AccountAction {
     Edit,
@@ -111,6 +111,9 @@ pub(super) fn account_menu(ui: &mut egui::Ui, a: &Account) -> Option<AccountActi
     if Symbol::Duplicate.row(ui, tr!("Duplicate", "Çoğalt")) {
         return Some(AccountAction::Duplicate);
     }
+    #[cfg(windows)]
+    a.copy_fields().menu(ui);
+    #[cfg(not(windows))]
     if Symbol::Path.row(ui, tr!("Copy address", "Adresi kopyala")) {
         let host = a.host.trim_matches(['[', ']']);
         let text = if host.contains(':') {

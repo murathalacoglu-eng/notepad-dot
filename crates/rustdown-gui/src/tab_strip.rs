@@ -96,6 +96,10 @@ struct TabVisual {
     galley: Arc<Galley>,
     #[cfg(windows)]
     connection: Option<crate::remote::work::Kind>,
+    #[cfg(windows)]
+    network: bool,
+    #[cfg(windows)]
+    database: Option<crate::remote::database::glyph::Glyph>,
     icon_width: f32,
     active: bool,
     dirty: bool,
@@ -270,8 +274,19 @@ fn tab_button(
     #[cfg(windows)]
     let heading = app.remote.work.tab_heading(tab.id);
     #[cfg(windows)]
-    let (text, icon_width) =
-        heading.map_or_else(|| (tab_label(tab), 0.), |(_, name)| (name.to_owned(), 23.));
+    let (text, icon_width) = heading.map_or_else(
+        || {
+            (
+                tab_label(tab),
+                if app.network.active(tab.id) || app.database_glyph(tab.id).is_some() {
+                    23.
+                } else {
+                    0.
+                },
+            )
+        },
+        |(_, name)| (name.to_owned(), 23.),
+    );
     #[cfg(not(windows))]
     let (text, icon_width) = (tab_label(tab), 0.);
     let label = egui::RichText::new(text).font(font);
@@ -418,6 +433,10 @@ fn tab_button(
         galley,
         #[cfg(windows)]
         connection: heading.map(|(kind, _)| kind),
+        #[cfg(windows)]
+        network: app.network.active(tab.id),
+        #[cfg(windows)]
+        database: app.database_glyph(tab.id),
         icon_width,
         active,
         dirty: tab.doc.dirty,
@@ -570,7 +589,13 @@ fn paint_tab(ui: &egui::Ui, tab: &TabVisual) {
     }
     let visuals = ui.visuals();
     let painter = ui.painter();
-    if tab.active {
+    #[cfg(windows)]
+    let selected_object = tab.active && tab.database.is_some();
+    #[cfg(not(windows))]
+    let selected_object = false;
+    if selected_object {
+        painter.rect_filled(rect, 0., egui::Color32::from_rgb(0, 111, 184));
+    } else if tab.active {
         let fill = ui_style::toolbar_background(visuals);
         let corner = CornerRadius {
             nw: TAB_CORNER,
@@ -602,18 +627,39 @@ fn paint_tab(ui: &egui::Ui, tab: &TabVisual) {
         let outline = active_tab_outline(rect, 0.5 / painter.pixels_per_point());
         let stroke = Stroke::new(1.0, ui_style::tab_outline(visuals));
         painter.add(egui::Shape::line(outline, stroke));
+        let inset = (rect.width() * 0.12).min(14.);
+        painter.hline(
+            (rect.left() + inset)..=(rect.right() - inset),
+            rect.top() + 1.,
+            Stroke::new(2., ui_style::accent_fill(visuals)),
+        );
     } else if tab.hovered {
         let hover = Rect::from_min_max(rect.min + vec2(0.0, 2.0), rect.max - vec2(0.0, 4.0));
         painter.rect_filled(hover, 6.0, ui_style::subtle_fill(visuals, false));
     }
 
-    let text_color = if tab.active || tab.hovered {
+    let text_color = if selected_object {
+        egui::Color32::WHITE
+    } else if tab.active || tab.hovered {
         visuals.text_color()
     } else {
         visuals.weak_text_color()
     };
     #[cfg(windows)]
-    if let Some(kind) = tab.connection {
+    if tab.network {
+        crate::network::wifi(
+            ui,
+            pos2(rect.left() + TITLE_INSET + 8., rect.center().y + TITLE_DROP),
+            16.,
+            ui_style::accent_fill(visuals),
+        );
+    } else if let Some(icon) = tab.database {
+        icon.draw(
+            painter,
+            pos2(rect.left() + TITLE_INSET + 8., rect.center().y + TITLE_DROP),
+            text_color,
+        );
+    } else if let Some(kind) = tab.connection {
         kind.paint(
             painter,
             pos2(rect.left() + TITLE_INSET + 8., rect.center().y + TITLE_DROP),
@@ -627,7 +673,11 @@ fn paint_tab(ui: &egui::Ui, tab: &TabVisual) {
     match close_slot(tab.active, tab.dirty, tab.hovered) {
         CloseSlot::Cross => {
             if tab.close_hovered {
-                let fill = ui_style::subtle_fill(visuals, tab.close_pressed);
+                let fill = if selected_object {
+                    egui::Color32::from_white_alpha(46)
+                } else {
+                    ui_style::subtle_fill(visuals, tab.close_pressed)
+                };
                 painter.rect_filled(tab.close_paint, 4.0, fill);
             }
             let size = icons::TAB_BUTTON_SIZE;

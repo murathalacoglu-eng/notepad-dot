@@ -11,6 +11,7 @@ use std::{
 };
 
 use eframe::egui::{self, Color32, CornerRadius, Stroke};
+pub(crate) mod fluent;
 
 // Bundled primary fonts (Source Pro family, OFL-licensed).
 // See THIRD-PARTY-NOTICES.md for license details.
@@ -672,15 +673,15 @@ pub fn neon_visuals() -> egui::Visuals {
 /// Windows-blue selection.
 #[must_use]
 pub fn notepad_light_visuals() -> egui::Visuals {
-    let text = Color32::from_rgb(0x1B, 0x1B, 0x1B);
+    let text = fluent::INK;
     let mut v = egui::Visuals::light();
-    v.panel_fill = Color32::from_gray(0xF3);
-    v.window_fill = Color32::from_gray(0xF9);
-    v.window_stroke = Stroke::new(1.0, Color32::from_gray(0xD5));
+    v.panel_fill = fluent::CANVAS;
+    v.window_fill = Color32::WHITE;
+    v.window_stroke = Stroke::new(1.0, fluent::EDGE);
     v.extreme_bg_color = Color32::WHITE;
-    v.faint_bg_color = Color32::from_gray(0xF0);
+    v.faint_bg_color = fluent::CANVAS;
     v.code_bg_color = Color32::from_gray(0xEB);
-    v.weak_text_color = Some(Color32::from_gray(0x5F));
+    v.weak_text_color = Some(fluent::MUTED);
     v.warn_fg_color = Color32::from_rgb(0x9D, 0x5D, 0x00);
     v.error_fg_color = Color32::from_rgb(0xC4, 0x2B, 0x1C);
     Accent::DEFAULT.apply(&mut v);
@@ -694,20 +695,7 @@ pub fn notepad_light_visuals() -> egui::Visuals {
     w.noninteractive.fg_stroke.color = text;
     w.noninteractive.bg_fill = v.panel_fill;
     w.noninteractive.weak_bg_fill = v.panel_fill;
-    w.noninteractive.bg_stroke.color = Color32::from_gray(0xD0);
-    w.inactive.fg_stroke.color = text;
-    w.inactive.weak_bg_fill = Color32::from_gray(0xFB);
-    w.inactive.bg_stroke = Stroke::new(1.0, Color32::from_gray(0xE0));
-    w.hovered.fg_stroke.color = Color32::BLACK;
-    w.hovered.weak_bg_fill = Color32::from_gray(0xE8);
-    w.hovered.bg_fill = Color32::from_gray(0xE8);
-    w.hovered.bg_stroke = Stroke::new(1.0, Color32::from_gray(0xD0));
-    w.active.fg_stroke.color = Color32::BLACK;
-    w.active.weak_bg_fill = Color32::from_gray(0xDC);
-    w.active.bg_fill = Color32::from_gray(0xDC);
-    w.active.bg_stroke = Stroke::new(1.0, Color32::from_gray(0xB8));
-    w.open.weak_bg_fill = Color32::from_gray(0xE4);
-    w.open.bg_fill = Color32::from_gray(0xE4);
+    fluent::controls(&mut v);
     v
 }
 
@@ -794,7 +782,7 @@ pub const fn chrome_separator(visuals: &egui::Visuals) -> Color32 {
     if visuals.dark_mode {
         Color32::from_gray(0x1C)
     } else {
-        Color32::from_gray(0xE9)
+        fluent::EDGE
     }
 }
 

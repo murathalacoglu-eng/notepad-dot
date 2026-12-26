@@ -108,7 +108,7 @@ pub(crate) fn panel_contents(
                 pin_button(ui, state.pinned, out);
             },
         );
-        no_folder(ui, &font, out);
+        no_folder(ui, out);
         return;
     };
     header(ui, tree, show_all, state.pinned, &font, out);
@@ -294,22 +294,15 @@ pub(crate) fn name_results(
         });
 }
 
-fn no_folder(ui: &mut egui::Ui, font: &FontId, out: &mut Vec<ExplorerCommand>) {
-    ui.add_space(16.0);
-    ui.vertical_centered(|ui| {
-        ui.label(
-            RichText::new(tr!("No folder open", "Açık klasör yok"))
-                .font(font.clone())
-                .color(ui.visuals().weak_text_color()),
-        );
-        ui.add_space(8.0);
-        if ui
-            .button(RichText::new(tr!("Open folder…", "Klasör aç…")).font(font.clone()))
-            .clicked()
-        {
-            out.push(ExplorerCommand::OpenFolderDialog);
-        }
-    });
+fn no_folder(ui: &mut egui::Ui, out: &mut Vec<ExplorerCommand>) {
+    if crate::ui_style::fluent::empty_state(
+        ui,
+        menu::Symbol::Folder,
+        tr!("No folder open", "Açık klasör yok"),
+        Some(tr!("Open folder…", "Klasör aç…")),
+    ) {
+        out.push(ExplorerCommand::OpenFolderDialog);
+    }
 }
 
 pub(crate) fn pin_button(ui: &mut egui::Ui, pinned: bool, out: &mut Vec<ExplorerCommand>) {
@@ -933,6 +926,21 @@ fn paint_file(painter: &Painter, c: Pos2, markdown: bool, color: Color32) {
     }
 }
 
+fn sidebar_limit(sizes: &mut [f32], available: f32) -> f32 {
+    sizes.sort_by(f32::total_cmp);
+    let mut remaining = available;
+    let mut limit = 166.;
+    for (i, size) in sizes.iter().enumerate() {
+        let share = (remaining / (sizes.len() - i) as f32).floor();
+        if *size > share {
+            limit = share.max(26.);
+            break;
+        }
+        remaining -= *size;
+    }
+    limit
+}
+
 /// Compact, clockwise labels keep the strips one icon wide.
 pub(crate) fn sidebar_tabs(
     ui: &mut egui::Ui,
@@ -947,26 +955,42 @@ pub(crate) fn sidebar_tabs(
     let mut source = None;
     let mut font = tree_font(ui);
     font.size = font.size.clamp(12., 14.);
-    let height = (ui.available_height() / (count as f32) - 5.).clamp(76., 166.);
+    // Share only the remaining space after short labels (DB, SSH, etc.)
+    // have taken what they need. Fall back to icons on very short windows.
+    let available = (count.saturating_sub(1) as f32)
+        .mul_add(-5., ui.available_height())
+        .max(0.);
+    let entries: Vec<_> = tabs
+        .map(|tab| {
+            let (page, title) = match tab {
+                SidebarTab::Page(p) => (Some(p), p.rail_title()),
+                SidebarTab::Ftp => (None, "FTP/SFTP"),
+            };
+            let width = ui
+                .painter()
+                .layout_no_wrap(title.to_owned(), font.clone(), Color32::WHITE)
+                .size()
+                .x;
+            (tab, page, title, (width + 38.).clamp(64., 166.))
+        })
+        .collect();
+    let mut sizes: Vec<_> = entries.iter().map(|e| e.3).collect();
+    let limit = sidebar_limit(&mut sizes, available);
     ui.spacing_mut().item_spacing.y = 5.;
-    for (index, tab) in tabs.enumerate() {
-        let (page, title) = match tab {
-            SidebarTab::Page(p) => (Some(p), p.rail_title()),
-            SidebarTab::Ftp => (None, "FTP/SFTP"),
-        };
+    for (index, (tab, page, title, natural)) in entries.into_iter().enumerate() {
+        let height = natural.min(limit);
         let selected = active.contains(&Some(tab));
-        let color = if selected {
+        let color = if selected && !ui.visuals().dark_mode {
+            crate::ui_style::fluent::BLUE
+        } else if selected {
             ui.visuals().strong_text_color()
         } else {
             ui.visuals().text_color()
         };
         let mut job = LayoutJob::simple_singleline(title.to_owned(), font.clone(), color);
-        job.wrap = TextWrapping::truncate_at_width((height - 42.0).max(1.0));
+        job.wrap = TextWrapping::truncate_at_width((height - 37.0).max(1.0));
         let text = ui.painter().layout_job(job);
-        let tab_size = vec2(
-            ui.available_width(),
-            (text.size().x + 42.0).clamp(76., height),
-        );
+        let tab_size = vec2(ui.available_width(), height);
         let (_, rect) = ui.allocate_space(tab_size);
         rows[index] = rect;
         let response = ui.interact(
@@ -988,12 +1012,14 @@ pub(crate) fn sidebar_tabs(
         let accent = crate::ui_style::accent_fill(visuals);
         let surface = rect.shrink2(vec2(3., 0.));
         let hover = response.hovered() || response.has_focus();
-        let fill = if selected {
+        let fill = if selected && !visuals.dark_mode {
+            crate::ui_style::fluent::SELECTED
+        } else if selected {
             visuals.selection.bg_fill.gamma_multiply(0.28)
         } else if hover {
             visuals.widgets.hovered.weak_bg_fill
         } else {
-            visuals.widgets.inactive.weak_bg_fill.gamma_multiply(0.48)
+            Color32::TRANSPARENT
         };
         painter.rect_filled(surface, 8., fill);
         if source == Some(index) {
@@ -1013,7 +1039,11 @@ pub(crate) fn sidebar_tabs(
                 accent,
             );
         }
-        let center = Pos2::new(rect.center().x, rect.top() + 16.);
+        let center = if height < 60. {
+            rect.center()
+        } else {
+            Pos2::new(rect.center().x, rect.top() + 16.)
+        };
         match page {
             None => {
                 for d in [-3.5, 3.5] {
@@ -1044,7 +1074,7 @@ pub(crate) fn sidebar_tabs(
                 painter.line_segment([center, center + vec2(3.0, 1.8)], stroke);
             }
         }
-        if rect.height() > 34.0 {
+        if height >= 60. {
             let origin = Pos2::new(center.x + text.size().y / 2.0, rect.top() + 29.0);
             painter.add(
                 egui::epaint::TextShape::new(origin, text, color)
@@ -1149,18 +1179,27 @@ pub(crate) fn file_list_panel(
         files
     };
     if files.is_empty() || (drafts && state.drafts.error.is_some()) {
-        ui.add_space(16.0);
-        ui.vertical_centered(|ui| {
-            if !drafts {
-                ui.weak(tr!("No recent files", "Son dosya yok"));
-            } else if let Some(err) = &state.drafts.error {
-                ui.weak(crate::explorer_fs::listing_error_message(err));
-            } else if !state.drafts.loaded {
-                ui.weak(tr!("Loading…", "Yükleniyor…"));
+        let error;
+        let hint = if !drafts {
+            tr!("No recent files", "Son dosya yok")
+        } else if let Some(err) = &state.drafts.error {
+            error = crate::explorer_fs::listing_error_message(err);
+            &error
+        } else if !state.drafts.loaded {
+            tr!("Loading…", "Yükleniyor…")
+        } else {
+            tr!("No drafts", "Taslak yok")
+        };
+        crate::ui_style::fluent::empty_state(
+            ui,
+            if drafts {
+                menu::Symbol::Edit
             } else {
-                ui.weak(tr!("No drafts", "Taslak yok"));
-            }
-        });
+                menu::Symbol::Open
+            },
+            hint,
+            None,
+        );
         return;
     }
     #[cfg(windows)]
@@ -1485,4 +1524,19 @@ pub(crate) fn name_input(ui: &mut egui::Ui, name: &mut String, focus: bool) -> b
         output.state.store(ui.ctx(), output.response.id);
     }
     output.response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
+}
+
+#[cfg(test)]
+mod sidebar_layout_tests {
+    use super::sidebar_limit;
+    #[test]
+    fn short_titles_leave_room_for_the_browser_and_ftp() {
+        let mut natural = [103., 66., 67., 67., 104., 64.];
+        let limit = sidebar_limit(&mut natural, 490.);
+        assert!(limit >= 104.);
+        let limit = sidebar_limit(&mut natural, 402.);
+        let occupied: f32 = natural.iter().map(|h| h.min(limit)).sum();
+        assert!(occupied <= 402. && limit > 66.);
+        assert!(sidebar_limit(&mut natural, 220.) < 60.);
+    }
 }

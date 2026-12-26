@@ -312,7 +312,7 @@ pub(crate) fn bindings() -> Vec<(egui::KeyboardShortcut, AppCommand)> {
     use egui::Modifiers as M;
     vec![
         (
-            egui::KeyboardShortcut::new(M::COMMAND, Key::Space),
+            egui::KeyboardShortcut::new(M::COMMAND | M::SHIFT, Key::Space),
             AppCommand::Tool(Tool::Complete),
         ),
         (

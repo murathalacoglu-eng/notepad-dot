@@ -163,6 +163,47 @@ impl Remote {
             ..Account::new()
         });
     }
+    pub(crate) fn new_network_ssh(&mut self, target: &str, org: &str) -> crate::remote::Result<()> {
+        let invalid = || {
+            tr!(
+                "Check the SSH hostname and port",
+                "SSH adresini ve portunu kontrol edin"
+            )
+            .to_owned()
+        };
+        let (host, port) = if let Ok(addr) = target.parse::<std::net::SocketAddr>() {
+            (addr.ip().to_string(), addr.port())
+        } else if let Ok(ip) = target.parse::<std::net::IpAddr>() {
+            (ip.to_string(), 22)
+        } else {
+            let (host, port) = target.split_once(':').unwrap_or((target, "22"));
+            if host.is_empty()
+                || host.len() > 253
+                || !host
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_'))
+            {
+                return Err(invalid());
+            }
+            (host.to_owned(), port.parse::<u16>().map_err(|_| invalid())?)
+        };
+        if port == 0 {
+            return Err(invalid());
+        }
+        self.new_ssh();
+        if let Some(account) = &mut self.draft {
+            account.host = host;
+            account.port = port;
+            account.name = if org.is_empty() {
+                target.to_owned()
+            } else {
+                format!("{org} · {target}")
+            };
+            account.remember = false;
+        }
+        Ok(())
+    }
+
     fn ssh_edit(&mut self, id: &str) {
         self.message.clear();
         self.draft = self.get(id).cloned();

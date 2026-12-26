@@ -64,19 +64,30 @@ impl RustdownApp {
         let Some(id) = self.remote.ssh.active else {
             return;
         };
-        let mut panel = egui::TopBottomPanel::bottom("ssh_console")
-            .resizable(true)
-            .default_height(265.)
-            .min_height(138.);
-        if self.remote.ssh.large {
-            panel = panel
-                .exact_height((ctx.available_rect().height() - 4.).max(100.))
-                .resizable(false);
+        let available = ctx.available_rect().height();
+        if ctx.input(|i| i.viewport().minimized == Some(true)) || available < 100. {
+            return;
         }
+        // egui persists the clamped size even when only the window shrank.
+        // Keep the user's normal split separate from a maximized console.
+        let normal = egui::Id::new("ssh_console");
+        let large = self.remote.ssh.large;
+        let clipped = egui::containers::panel::PanelState::load(ctx, normal)
+            .filter(|s| !large && s.rect.height() > available);
+        let panel = if large {
+            egui::TopBottomPanel::bottom("ssh_console_max")
+                .exact_height((available - 4.).max(100.))
+                .resizable(false)
+        } else {
+            egui::TopBottomPanel::bottom(normal)
+                .resizable(true)
+                .default_height(265.)
+                .min_height(138.)
+        };
         let mut cmd = false;
         let mut files = false;
         let mut edit = None;
-        panel.show(ctx, |ui| {
+        let output = panel.show(ctx, |ui| {
             let w = &mut self.remote.ssh;
             ui.horizontal(|ui| {
                 cmd = ui
@@ -229,6 +240,11 @@ impl RustdownApp {
                 ctx.request_repaint();
             }
         });
+        if let Some(state) = clipped
+            && output.response.rect.height() >= available - 1.
+        {
+            ctx.data_mut(|data| data.insert_persisted(normal, state));
+        }
         if let Some(key) = edit {
             self.remote.ssh_edit(&key);
         }
@@ -269,6 +285,49 @@ impl Remote {
         let mut edit = None;
         let mut found = false;
         let w = &mut self.ssh;
+        let matches = |a: &crate::remote::Account, address: &str| {
+            filter.is_empty()
+                || a.name.to_lowercase().contains(&filter)
+                || address.to_lowercase().contains(&filter)
+        };
+        if let Some(a) = self
+            .accounts
+            .iter()
+            .find(|a| a.visible && a.shell_enabled() && w.selected.as_ref() == Some(&a.id))
+            && matches(a, &format!("{}@{}:{}", a.user, a.host, a.port))
+        {
+            let connected = w.tabs.iter().any(|s| s.account == a.id && s.ready());
+            a.copy_fields().footer(
+                ui,
+                &a.name,
+                Some(&mut |ui| {
+                    if ui
+                        .button(if connected {
+                            tr!("Open", "Aç")
+                        } else {
+                            tr!("Connect", "Bağlan")
+                        })
+                        .clicked()
+                    {
+                        w.open(&a.id, None, false);
+                    }
+                    if ui
+                        .button("+")
+                        .on_hover_text(tr!("New session", "Yeni oturum"))
+                        .clicked()
+                    {
+                        w.open(&a.id, None, true);
+                    }
+                    if ui
+                        .button("✎")
+                        .on_hover_text(tr!("Edit connection", "Bağlantıyı düzenle"))
+                        .clicked()
+                    {
+                        edit = Some(a.id.clone());
+                    }
+                }),
+            );
+        }
         egui::ScrollArea::vertical()
             .id_salt("ssh_accounts")
             .show(ui, |ui| {
@@ -278,10 +337,7 @@ impl Remote {
                     .filter(|a| a.visible && a.shell_enabled())
                 {
                     let address = format!("{}@{}:{}", a.user, a.host, a.port);
-                    if !filter.is_empty()
-                        && !a.name.to_lowercase().contains(&filter)
-                        && !address.to_lowercase().contains(&filter)
-                    {
+                    if !matches(a, &address) {
                         continue;
                     }
                     found = true;
@@ -373,36 +429,6 @@ impl Remote {
                         }
                     });
                     r.on_hover_text(format!("{}\n{address}", a.name));
-                    if clicked {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.add_space(17.);
-                            if ui
-                                .button(if count > 0 {
-                                    tr!("Open", "Aç")
-                                } else {
-                                    tr!("Connect", "Bağlan")
-                                })
-                                .clicked()
-                            {
-                                w.open(&a.id, None, false);
-                            }
-                            if ui
-                                .button("+")
-                                .on_hover_text(tr!("New session", "Yeni oturum"))
-                                .clicked()
-                            {
-                                w.open(&a.id, None, true);
-                            }
-                            if ui
-                                .button("•••")
-                                .on_hover_text(tr!("Edit connection", "Bağlantıyı düzenle"))
-                                .clicked()
-                            {
-                                edit = Some(a.id.clone());
-                            }
-                        });
-                        ui.add_space(4.);
-                    }
                 }
             });
         if let Some((id, action)) = account_action {
@@ -412,13 +438,22 @@ impl Remote {
             self.ssh_edit(&key);
         }
         if !found {
-            ui.vertical_centered(|ui| {
-                ui.add_space(12.);
-                ui.weak(tr!("No results", "Sonuç yok"));
-                if ui.button(tr!("New connection", "Yeni bağlantı")).clicked() {
-                    self.new_ssh();
-                }
-            });
+            let (symbol, hint) = if filter.is_empty() {
+                (
+                    crate::menu::Symbol::Terminal,
+                    tr!("No connections yet", "Henüz bağlantı yok"),
+                )
+            } else {
+                (crate::menu::Symbol::Search, tr!("No results", "Sonuç yok"))
+            };
+            if crate::ui_style::fluent::empty_state(
+                ui,
+                symbol,
+                hint,
+                Some(tr!("New connection", "Yeni bağlantı")),
+            ) {
+                self.new_ssh();
+            }
         }
     }
 }

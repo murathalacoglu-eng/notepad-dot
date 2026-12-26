@@ -95,6 +95,7 @@ rfd = { version = "0.17", default-features = false, features = ["gtk3"] }
 embed-resource = "3"
 
 [target.'cfg(windows)'.dependencies]
+socket2 = "0.6"
 rusqlite = { version = "0.41.1", features = ["bundled", "backup", "hooks", "column_decltype", "limits"] }
 mysql = { version = "28.0.4", default-features = false, features = ["minimal-rust", "native-tls"] }
 tokio-postgres = "0.7"

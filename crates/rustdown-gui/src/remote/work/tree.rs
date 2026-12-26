@@ -60,6 +60,16 @@ pub(in crate::remote) fn row(
     label: &str,
     selected: bool,
 ) -> Response {
+    row_detail(ui, node, depth, label, selected, None)
+}
+pub(in crate::remote) fn row_detail(
+    ui: &mut Ui,
+    node: Node,
+    depth: usize,
+    label: &str,
+    selected: bool,
+    detail: Option<&str>,
+) -> Response {
     let width = ui.available_width().max(36.);
     let (rect, response) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::click_and_drag());
     if !ui.is_rect_visible(rect) {
@@ -76,7 +86,7 @@ pub(in crate::remote) fn row(
         paint.rect_filled(
             rect,
             4.,
-            accent.gamma_multiply(if selected { 0.19 } else { 0.09 }),
+            crate::ui_style::fluent::row_fill(ui.visuals(), selected, response.hovered(), false),
         );
         if selected {
             paint.rect_filled(
@@ -232,6 +242,20 @@ pub(in crate::remote) fn row(
         }
     }
     let start = x + offset;
+    let paint = if let Some(value) = detail {
+        let r = paint.text(
+            rect.right_center() - vec2(4., 0.),
+            egui::Align2::RIGHT_CENTER,
+            value,
+            FontId::proportional(11.5),
+            ui.visuals().weak_text_color(),
+        );
+        let mut clip = rect;
+        clip.max.x = r.left() - 4.;
+        paint.with_clip_rect(clip)
+    } else {
+        paint
+    };
     let text = paint.layout_no_wrap(
         label.into(),
         FontId::proportional(12.8),

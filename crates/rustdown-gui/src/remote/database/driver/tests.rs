@@ -18,6 +18,23 @@ fn verify(p: &Profile) -> Result<()> {
         return Err(invalid());
     };
     println!("{:?} {version}", p.engine);
+    if p.engine.mysql() {
+        let bin = db.one("SELECT CAST('abc' AS BINARY), 1024, 'Öğrenci'")?;
+        assert!(bin.binary);
+        assert_eq!(bin.val(0, 0), "BLOB · 3 B");
+        assert_eq!(bin.val(0, 1), "1024");
+        assert_eq!(bin.val(0, 2), "Öğrenci");
+        db.one("CREATE TEMPORARY TABLE legacy_qa (body VARCHAR(80)) ENGINE=InnoDB DEFAULT CHARSET=latin5")?;
+        db.one("INSERT INTO legacy_qa VALUES ('Iıİi Şş Ğğ Üü Çç Öö')")?;
+        assert_eq!(
+            db.one("SELECT body FROM legacy_qa")?.val(0, 0),
+            "Iıİi Şş Ğğ Üü Çç Öö"
+        );
+        assert!(db.one("INSERT INTO legacy_qa VALUES ('😃')").is_err());
+    }
+    if p.engine.mysql() {
+        verify_myisam(p, &mut db, &stop)?;
+    }
     let demo = format!("draft_{}", std::process::id());
     db.one(&designer::test_table(p, &demo)?)?;
     db.one(&format!(
@@ -65,6 +82,82 @@ fn verify(p: &Profile) -> Result<()> {
         .find(|o| o.name == name)
         .ok_or("table")?;
     assert!(catalog::search(&mut db, "title")?.contains(&o));
+    if p.engine.mysql() {
+        db.one(&format!("ALTER TABLE {name} ADD COLUMN original VARCHAR(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_turkish_ci NOT NULL DEFAULT 'Kırmızı' COMMENT 'Görüş, ölçü'"))?;
+        let table = catalog::describe(&mut db, &o)?;
+        let field = table.columns.last().ok_or_else(invalid)?;
+        assert_eq!(
+            (&*field.comment, &*field.length, &*field.charset),
+            ("Görüş, ölçü", "32", "utf8mb4")
+        );
+        assert!(!table.columns[0].precision.is_empty());
+        assert!(table.storage.iter().any(|(key, _)| key == "ROW_FORMAT"));
+        db.one(&format!("CREATE INDEX np_prefix ON {name}(title(8),part)"))?;
+        let indexed = catalog::describe(&mut db, &o)?;
+        let prefix = indexed.index_details.get("np_prefix").ok_or_else(invalid)?;
+        assert_eq!(prefix.columns, ["title", "part"]);
+        assert_eq!(prefix.keys[0], ("8".to_owned(), "ASC".to_owned()));
+        db.one(&format!("DROP INDEX np_prefix ON {name}"))?;
+        let q = designer::change_column(&table, &name, "original", "renamed", true)
+            .ok_or_else(invalid)?;
+        db.one(&q)?;
+        let table = catalog::describe(&mut db, &o)?;
+        db.one(
+            &designer::change_column(&table, &name, "renamed", "VARCHAR(80)", false)
+                .ok_or_else(invalid)?,
+        )?;
+        let g=db.one(&format!("SELECT COLLATION_NAME,IS_NULLABLE,COLUMN_COMMENT,CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='{name}' AND COLUMN_NAME='renamed'"))?;
+        assert_eq!(
+            (g.val(0, 0), g.val(0, 1), g.val(0, 2), g.val(0, 3)),
+            ("utf8mb4_turkish_ci", "NO", "Görüş, ölçü", "80")
+        );
+        assert_eq!(
+            db.one(&format!("SELECT renamed FROM {name} LIMIT 1"))?
+                .val(0, 0),
+            "Kırmızı"
+        );
+        for nullable in [true, false] {
+            let meta = catalog::describe(&mut db, &o)?;
+            let col = meta
+                .columns
+                .iter()
+                .find(|c| c.name == "renamed")
+                .ok_or_else(invalid)?;
+            let statement =
+                designer::toggle_sql(&meta, &name, col, p.engine, 5).ok_or_else(invalid)?;
+            db.one(&statement)?;
+            let after = catalog::describe(&mut db, &o)?;
+            assert!(after.columns.iter().any(|c| c.name == "renamed"
+                && c.nullable == nullable
+                && c.collation == "utf8mb4_turkish_ci"));
+        }
+        db.one(&format!("ALTER TABLE {name} DROP COLUMN renamed"))?;
+    }
+    let options = designer::Options::read(&mut db, Some(&o))?;
+    designer::verify_index(p, &o, options, &mut db)?;
+    if p.engine != Engine::SQLite {
+        let Reply::Rows(lists) =
+            db.run(p, Job::Run(tabs::security::queries(p.engine), 50000), &stop)?
+        else {
+            return Err(invalid());
+        };
+        assert_eq!(lists.len(), 3);
+        if std::env::var_os("NP_VIS_GRANTS").is_some() {
+            tabs::security::verify_grants(&mut db, p, &o)?;
+        }
+        assert!(
+            lists[0]
+                .rows
+                .iter()
+                .any(|r| r[0].as_deref() == Some("np_test"))
+        );
+        assert!(
+            lists[1]
+                .rows
+                .iter()
+                .any(|r| r[1].as_deref() == Some(name.as_str()))
+        );
+    }
     let t = catalog::describe(&mut db, &o)?;
     assert!(t.editable(), "{t:?}");
     assert_eq!(t.columns.iter().filter(|c| c.key).count(), 2);
@@ -103,7 +196,23 @@ fn verify(p: &Profile) -> Result<()> {
         .into_iter()
         .find(|o| o.name == copy)
         .ok_or_else(invalid)?;
-    assert!(!catalog::describe(&mut db, &temp)?.editable());
+    let mut plain = Browser::default();
+    plain.init(catalog::describe(&mut db, &temp)?, None);
+    plain.data = Arc::new(db.one(&plain.select(p.engine, &temp, false))?);
+    assert!(plain.editable());
+    plain.set(0, 2, Some("Çankaya".into()));
+    db.apply(&plain.plan(p.engine, &temp)?, &stop)?;
+    db.one(&format!("INSERT INTO {copy} SELECT * FROM {copy}"))?;
+    plain.data = Arc::new(db.one(&plain.select(p.engine, &temp, false))?);
+    plain.set(0, 2, Some("duplicate".into()));
+    assert!(db.apply(&plain.plan(p.engine, &temp)?, &stop).is_err());
+    assert_eq!(
+        db.one(&format!(
+            "SELECT COUNT(*) FROM {copy} WHERE title='duplicate'"
+        ))?
+        .val(0, 0),
+        "0"
+    );
     db.one(&format!("DROP TABLE {copy}"))?;
     db.one(&format!("CREATE VIEW v_{name} AS SELECT title FROM {name}"))?;
     let view = catalog::list(&mut db, parent.as_ref())?
@@ -133,6 +242,7 @@ fn large_sqlite_page_cancel_backup_export() -> Result<()> {
     let o = catalog::list(&mut db, None)?.pop().ok_or_else(invalid)?;
     let mut b = Browser::default();
     b.init(catalog::describe(&mut db, &o)?, None);
+    b.limit = 200;
     let now = Instant::now();
     b.data = Arc::new(db.query(&b.select(p.engine, &o, false), 200)?.remove(0));
     println!("1M · first 200 {:?}", now.elapsed());
@@ -256,4 +366,85 @@ fn isolated_servers() -> Result<()> {
     } else {
         Err(errors.join("\n"))
     }
+}
+
+fn verify_myisam(p: &Profile, db: &mut Db, stop: &Stop) -> Result<()> {
+    let name = format!("locations_{}", std::process::id());
+    db.one(&format!("CREATE TABLE {name} (id VARCHAR(5), district TEXT, price VARCHAR(10), shipping INT) ENGINE=MyISAM DEFAULT CHARSET=latin1"))?;
+    db.one(&format!("INSERT INTO {name} VALUES ('6','Çankaya','0',1),('6','Keçiören','0',1),('6','Bala','0',NULL),('6','Bala','0',NULL)"))?;
+    let parent = catalog::list(db, None)?
+        .into_iter()
+        .find(|o| o.name == p.database)
+        .ok_or_else(invalid)?;
+    let obj = catalog::list(db, Some(&parent))?
+        .into_iter()
+        .find(|o| o.name == name)
+        .ok_or_else(invalid)?;
+    let mut sheet = Browser::default();
+    sheet.init(catalog::describe(db, &obj)?, None);
+    assert!(sheet.table.myisam());
+    sheet.data = Arc::new(db.one(&sheet.select(p.engine, &obj, false))?);
+    sheet.set(0, 3, Some("2".into()));
+    let commands = sheet.plan(p.engine, &obj)?;
+    db.apply(&commands, stop)?;
+    assert!(db.apply(&commands, stop).is_err());
+    assert_eq!(
+        db.one(&format!(
+            "SELECT COUNT(*) FROM {name} WHERE shipping=2 AND district='Çankaya'"
+        ))?
+        .val(0, 0),
+        "1"
+    );
+    sheet.set(1, 3, Some("3".into()));
+    assert!(sheet.plan(p.engine, &obj).is_err());
+    sheet.clear();
+    sheet.set(2, 3, Some("4".into()));
+    assert!(db.apply(&sheet.plan(p.engine, &obj)?, stop).is_err());
+    assert_eq!(
+        db.one(&format!(
+            "SELECT COUNT(*) FROM {name} WHERE shipping IS NULL"
+        ))?
+        .val(0, 0),
+        "2"
+    );
+    sheet.clear();
+    sheet.toggle_deleted(2);
+    assert!(db.apply(&sheet.plan(p.engine, &obj)?, stop).is_err());
+    sheet.clear();
+    sheet.toggle_deleted(1);
+    db.apply(&sheet.plan(p.engine, &obj)?, stop)?;
+    assert_eq!(
+        db.one(&format!("SELECT COUNT(*) FROM {name}"))?.val(0, 0),
+        "3"
+    );
+    db.one(&format!("DROP TABLE {name}"))?;
+    Ok(())
+}
+
+#[test]
+fn calculated_values_refresh_only_the_changed_record() -> Result<()> {
+    let dir = tempfile::tempdir().map_err(err)?;
+    let p = fixture(dir.path())?;
+    let stop = Arc::new(Stop::default());
+    let mut db = Db::connect(&p, None, &stop)?;
+    db.one("CREATE TABLE amounts(id INTEGER PRIMARY KEY, price INTEGER, total INTEGER GENERATED ALWAYS AS(price * 2) STORED)")?;
+    db.one("INSERT INTO amounts(id,price) VALUES(1,5),(2,7)")?;
+    let obj = catalog::list(&mut db, None)?
+        .into_iter()
+        .find(|o| o.name == "amounts")
+        .ok_or_else(invalid)?;
+    let mut b = Browser::default();
+    b.init(catalog::describe(&mut db, &obj)?, None);
+    b.data = Arc::new(db.one("SELECT * FROM amounts ORDER BY id")?);
+    b.set(0, 1, Some("10".into()));
+    b.saving = Some((0, 1));
+    let job = b.save_job(b.plan(p.engine, &obj)?, p.engine, &obj);
+    let Reply::Rows(after) = db.run(&p, job, &stop)? else {
+        return Err(invalid());
+    };
+    b.reconcile_cell(&after);
+    assert_eq!(b.data.val(0, 2), "20");
+    assert_eq!(b.data.val(1, 2), "14");
+    assert!(!b.pending());
+    Ok(())
 }

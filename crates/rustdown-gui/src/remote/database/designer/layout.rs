@@ -141,14 +141,28 @@ impl Design {
         let my = self.p.engine.mysql();
         let pg = self.p.engine == Engine::PostgreSQL;
         let task = self.task;
+        let table = self.o.as_ref().is_some_and(|o| o.kind == Kind::Table);
         let d = &mut self.input;
-        if ops.len() > 1 {
+        if ops.len() > 1 && !self.embedded {
+            let old = d.mode;
             choices(ui, &mut d.mode, ops);
+            if d.mode != old {
+                d.name.clear();
+                d.other.clear();
+                d.selected.clear();
+                d.body.clear();
+                if task == Task::Database && d.mode != 0 {
+                    d.name.clone_from(&self.p.database);
+                }
+                if task == Task::Users {
+                    d.permission.clear();
+                }
+            }
         }
         let op = ops.get(d.mode).copied().unwrap_or_default();
         let name = match task {
             Task::Monitor | Task::Check => false,
-            Task::Key => my || pg,
+            Task::Key => (my || pg) && !(my && op == "PRIMARY KEY"),
             Task::Manage => matches!(op, "RENAME" | "COPY" | "COPY + DATA" | "SET SCHEMA"),
             Task::Users => !matches!(op, "LIST" | "CREATE ROLE"),
             Task::Convert => (my || pg) && d.mode <= 1,
@@ -171,7 +185,7 @@ impl Design {
             (Task::Schema, "ENUM") => Some(tr!("Values", "Değerler")),
             (Task::Index, "INDEX" | "UNIQUE")
             | (Task::Key, "PRIMARY KEY" | "UNIQUE" | "REFERENCES") => {
-                Some(tr!("Columns (a, b)", "Sütunlar (a, b)"))
+                Some(tr!("Choose columns in order", "Sırayla sütun seçin"))
             }
             _ => None,
         };
@@ -204,10 +218,58 @@ impl Design {
                         (Task::Users, _) => tr!("Username", "Kullanıcı"),
                         _ => tr!("Name", "Ad"),
                     };
-                    field(ui, label, &mut d.name);
+                    if task == Task::Index && op == "DROP" {
+                        ui.label(label);
+                        selectors::combo(
+                            ui,
+                            "drop-index",
+                            &mut d.name,
+                            self.opts.table.index_names.iter().map(String::as_str),
+                            false,
+                        );
+                        ui.end_row();
+                    } else if matches!(task, Task::Column | Task::Convert) && op != "ADD" {
+                        ui.label(label);
+                        selectors::combo(
+                            ui,
+                            "alter-column",
+                            &mut d.name,
+                            self.opts.table.columns.iter().map(|c| c.name.as_str()),
+                            false,
+                        );
+                        ui.end_row();
+                    } else if self.embedded && task == Task::Database && op == "ALTER" {
+                        ui.label(label);
+                        ui.strong(&d.name);
+                        ui.end_row();
+                    } else {
+                        field(ui, label, &mut d.name);
+                    }
                 }
                 if let Some(label) = extra {
-                    if matches!(
+                    if matches!(task, Task::Key | Task::Index) {
+                        ui.label(label);
+                        selectors::multi(
+                            ui,
+                            &mut d.selected,
+                            self.opts.table.columns.iter().map(|c| &c.name),
+                        );
+                        ui.end_row();
+                        if d.name.is_empty() && !d.selected.is_empty() && name {
+                            let prefix = if task == Task::Index {
+                                "idx"
+                            } else if op == "PRIMARY KEY" {
+                                "pk"
+                            } else {
+                                "key"
+                            };
+                            d.name = format!(
+                                "{prefix}_{}_{}",
+                                self.o.as_ref().map_or("", |o| o.name.as_str()),
+                                d.selected.join("_")
+                            );
+                        }
+                    } else if matches!(
                         (task, op),
                         (Task::Column, "ADD") | (Task::Convert, "TYPE" | "MODIFY")
                     ) {
@@ -240,8 +302,22 @@ impl Design {
                         field(ui, tr!("Role", "Rol"), &mut d.role);
                     }
                     if matches!(op, "GRANT" | "REVOKE") {
-                        field(ui, tr!("Permissions", "Yetkiler"), &mut d.permission);
-                        field(ui, tr!("Scope", "Kapsam"), &mut d.scope);
+                        ui.label(tr!("Permissions", "Yetkiler"));
+                        selectors::multi(ui, &mut d.selected, selectors::grants(my, table).iter());
+                        ui.end_row();
+                        d.permission = d.selected.join(", ");
+                        if table {
+                            d.scope = self
+                                .o
+                                .as_ref()
+                                .map(|o| o.path(self.p.engine))
+                                .unwrap_or_default();
+                            ui.label(tr!("Table", "Tablo"));
+                            ui.monospace(&d.scope);
+                            ui.end_row();
+                        } else {
+                            field(ui, tr!("Scope", "Kapsam"), &mut d.scope);
+                        }
                     }
                 }
             });
@@ -250,34 +326,74 @@ impl Design {
                 || task == Task::Database && op != "DROP"
                 || task == Task::Convert && matches!(op, "DEFAULT" | "CONVERT" | "ENGINE"))
         {
-            let mut settings = |ui: &mut Ui| {
-                egui::Grid::new(("storage", task))
-                    .num_columns(2)
-                    .show(ui, |ui| {
-                        if op != "ENGINE" {
-                            field(ui, "CHARACTER SET", &mut d.charset);
-                            field(ui, "COLLATE", &mut d.collation);
+            egui::Grid::new(("storage", task))
+                .num_columns(2)
+                .show(ui, |ui| {
+                    if task == Task::Table || op == "ENGINE" {
+                        ui.label(tr!("Storage engine", "Depolama motoru"));
+                        if !self.opts.engines.is_empty() && !self.opts.engines.contains(&d.storage)
+                        {
+                            d.storage.clone_from(&self.opts.engines[0]);
                         }
-                        if task == Task::Table || op == "ENGINE" {
-                            field(ui, "ENGINE", &mut d.storage);
+                        selectors::combo(
+                            ui,
+                            "engine",
+                            &mut d.storage,
+                            self.opts.engines.iter().map(String::as_str),
+                            false,
+                        );
+                        ui.end_row();
+                    }
+                    if op != "ENGINE" {
+                        ui.label(tr!("Character set", "Karakter kümesi"));
+                        if !self.opts.collations.is_empty()
+                            && !self.opts.collations.contains_key(&d.charset)
+                        {
+                            d.charset.clear();
                         }
-                    });
-            };
-            if task == Task::Table {
-                ui.collapsing(tr!("Encoding and storage", "Kodlama ve depolama"), settings);
-            } else {
-                settings(ui);
-            }
+                        selectors::combo(
+                            ui,
+                            "charset",
+                            &mut d.charset,
+                            self.opts.collations.keys().map(String::as_str),
+                            false,
+                        );
+                        ui.end_row();
+                        ui.label(tr!("Collation", "Karşılaştırma"));
+                        if self.opts.collations.is_empty() {
+                            ui.weak(&d.collation);
+                        } else {
+                            self.opts
+                                .collation(ui, "collation", &d.charset, &mut d.collation);
+                        }
+                        ui.end_row();
+                    }
+                });
             options = format!(
                 "{}{}",
                 suffix("CHARACTER SET", &d.charset),
                 suffix("COLLATE", &d.collation)
             );
         }
-        self.missing = if name && d.name.trim().is_empty() {
+        self.missing = if my
+            && ((task == Task::Table || op == "ENGINE") && !self.opts.engines.contains(&d.storage)
+                || (task == Task::Table
+                    || task == Task::Database && op != "DROP"
+                    || matches!(op, "CONVERT" | "DEFAULT"))
+                    && !self.opts.collations.contains_key(&d.charset))
+        {
+            Some(tr!(
+                "Select server options",
+                "Sunucu seçeneklerini belirleyin"
+            ))
+        } else if name && d.name.trim().is_empty() {
             Some(tr!("Enter a name", "Ad girin"))
         } else if extra.is_some()
-            && d.other.trim().is_empty()
+            && (if matches!(task, Task::Key | Task::Index) {
+                d.selected.is_empty()
+            } else {
+                d.other.trim().is_empty()
+            })
             && !matches!((task, op), (Task::Database, "CREATE") | (Task::Code, _))
         {
             extra

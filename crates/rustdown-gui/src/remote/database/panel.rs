@@ -112,6 +112,11 @@ impl Tree {
                 } else {
                     self.filtered.remove(&key);
                     self.match_query = None;
+                    if let Some(old) = self.selected.as_ref()
+                        && self.cache.get(&key).is_some_and(|prev| prev.contains(old))
+                    {
+                        self.selected = items.iter().find(|o| o.same_object(old)).cloned();
+                    }
                     self.cache.insert(key, Arc::new(items));
                 }
                 Ok(())
@@ -124,6 +129,13 @@ impl Tree {
             }
             _ => Err(invalid()),
         })
+    }
+    pub(super) fn siblings(&self, current: &Object) -> Vec<&Object> {
+        self.cache
+            .values()
+            .flat_map(|v| v.iter())
+            .filter(|o| o.kind.readable() && o.db == current.db && o.schema == current.schema)
+            .collect()
     }
     pub fn names(&self, p: &Profile) -> impl Iterator<Item = String> + '_ {
         let db = p.database.clone();
@@ -162,13 +174,22 @@ struct Drag(String);
 pub struct TableDrag(pub String, pub String);
 enum Action {
     Select,
+    Security(Option<Object>),
     Refresh,
     Search,
     Expand(Option<Object>, bool),
     Open(Object),
     New(Option<Object>),
     Design(Option<Object>),
-    Quick(Option<Object>, designer::Task),
+    Quick(Option<Object>, designer::Task, &'static str),
+    Add,
+    Find,
+    Check(Object),
+    Script(Object, &'static str),
+    Details(Option<Object>),
+    Properties(Option<Object>),
+    Reload(Option<Object>),
+    Launch(Option<Object>, tabs::Launch),
     SelectObject(Object),
     Edit,
     Remove,
@@ -256,6 +277,13 @@ impl Workspace {
                 }
             }
             Action::Refresh => {
+                if let Some(selected) = self.trees.get(&p.id).and_then(|t| t.selected.as_ref())
+                    && selected.kind.readable()
+                {
+                    for page in self.pages.values_mut() {
+                        page.refresh_matching(&p, selected);
+                    }
+                }
                 let obj = self.trees.get(&p.id).and_then(|t| {
                     let o = t.selected.as_ref()?;
                     if o.kind.container() {
@@ -290,7 +318,7 @@ impl Workspace {
                 self.trees.entry(p.id.clone()).or_default().selected = Some(o.clone());
                 let entry = self.credentials(&o.target(&p));
                 self.open = Some(if o.kind.readable() {
-                    Open::Table(entry, o, None)
+                    Open::Launch(entry, Some(o), tabs::Launch::View(0))
                 } else {
                     Open::Sql(entry, catalog::definition(p.engine, &o))
                 });
@@ -301,9 +329,113 @@ impl Workspace {
                     o,
                 ))));
             }
-            Action::Quick(o, task) => {
-                let draft = Design::new(self.credentials(&target(o.as_ref())), o).task(task);
-                self.dialog = Some(Dialog::Design(Box::new(draft)));
+            Action::Security(obj) => {
+                self.open = Some(Open::Security(self.credentials(&target(obj.as_ref())), obj));
+            }
+            Action::Add => self.add_menu(),
+            Action::Find => self.find_object = true,
+            Action::Properties(obj) => {
+                self.trees.entry(p.id).or_default().selected = obj;
+                self.hide_props = false;
+            }
+            Action::Reload(obj) => {
+                self.trees.entry(p.id.clone()).or_default().selected = obj;
+                self.act(ctx, book, accounts, p, Action::Refresh);
+            }
+            Action::Details(obj) => {
+                let entry = self.credentials(&target(obj.as_ref()));
+                let q=match obj.as_ref(){
+ Some(o) if o.kind.readable()=>{self.open=Some(Open::Launch(entry,Some(o.clone()),tabs::Launch::View(5)));return;}
+ Some(o) if o.kind.container()&&p.engine.mysql()=>format!("SELECT TABLE_NAME,ENGINE,TABLE_ROWS,DATA_LENGTH,INDEX_LENGTH,TABLE_COLLATION,TABLE_COMMENT FROM information_schema.TABLES WHERE TABLE_SCHEMA={} ORDER BY TABLE_NAME",sql::literal(p.engine,&o.name)),
+ Some(o) if !o.kind.container()=>catalog::definition(p.engine,o),
+ _ if p.engine.mysql()=>"SELECT VERSION(),CURRENT_USER(),DATABASE(),@@character_set_connection,@@collation_connection".into(),
+ _ if p.engine==Engine::SQLite=>"SELECT sqlite_version(); PRAGMA encoding; PRAGMA database_list;".into(),
+ _=>"SELECT version(),current_user,current_database(),current_schema()".into(),
+ };
+                self.open = Some(Open::Review(entry, q));
+            }
+            Action::Script(obj, kind) => {
+                let path = obj.path(p.engine);
+                let q = match kind {
+                    "FLUSH" => format!("FLUSH TABLES {path};"),
+                    "SELECT" => format!("SELECT * FROM {path} LIMIT 200;"),
+                    "COUNT" => format!("SELECT COUNT(*) FROM {path};"),
+                    "ANALYZE" if p.engine.mysql() => format!("ANALYZE TABLE {path};"),
+                    "ANALYZE" => format!("ANALYZE {path};"),
+                    "CHECK DATABASE" => format!(
+                        "SELECT CONCAT('CHECK TABLE ', CHAR(96), REPLACE(TABLE_SCHEMA, CHAR(96), REPEAT(CHAR(96),2)),CHAR(96),'.',CHAR(96), REPLACE(TABLE_NAME,CHAR(96),REPEAT(CHAR(96),2)),CHAR(96),';') AS maintenance_sql FROM information_schema.TABLES WHERE TABLE_TYPE='BASE TABLE' AND TABLE_SCHEMA={}",
+                        sql::literal(p.engine, &obj.name)
+                    ),
+                    _ if obj.kind == Kind::Database && p.engine.mysql() => {
+                        format!("SHOW CREATE DATABASE {};", p.engine.ident(&obj.name))
+                    }
+                    _ => catalog::definition(p.engine, &obj),
+                };
+                let dest = self.credentials(&obj.target(&p));
+                self.open = Some(
+                    if matches!(
+                        kind,
+                        "FLUSH" | "ANALYZE" | "COUNT" | "CHECK DATABASE" | "DDL"
+                    ) {
+                        Open::Review(dest, q)
+                    } else {
+                        Open::Sql(dest, q)
+                    },
+                );
+            }
+            Action::Check(obj) => {
+                let path = obj.path(p.engine);
+                let q = match p.engine {
+                    Engine::SQLite => {
+                        format!("PRAGMA integrity_check({});", p.engine.ident(&obj.name))
+                    }
+                    Engine::PostgreSQL => format!(
+                        "SELECT pg_size_pretty(pg_total_relation_size({}::regclass));",
+                        sql::literal(p.engine, &path)
+                    ),
+                    _ => format!("CHECK TABLE {path};"),
+                };
+                self.open = Some(Open::Review(self.credentials(&obj.target(&p)), q));
+            }
+            Action::Launch(obj, mode) => {
+                self.trees
+                    .entry(p.id.clone())
+                    .or_default()
+                    .selected
+                    .clone_from(&obj);
+                self.open = Some(Open::Launch(
+                    self.credentials(&target(obj.as_ref())),
+                    obj.filter(|o| o.kind.readable()),
+                    mode,
+                ));
+            }
+            Action::Quick(o, task, op) => {
+                use designer::Task as T;
+                if let Some(table) = o.as_ref().filter(|obj| obj.kind == Kind::Table) {
+                    let view = match task {
+                        T::Column => Some(1),
+                        T::Index => Some(4),
+                        T::Key if p.engine != Engine::SQLite => Some(2),
+                        T::Convert if op != "CHECK" => Some(5),
+                        _ => None,
+                    };
+                    if let Some(view) = view {
+                        self.open = Some(Open::Launch(
+                            self.credentials(&table.target(&p)),
+                            o,
+                            tabs::Launch::Edit(view, task, op),
+                        ));
+                        return;
+                    }
+                }
+                let draft =
+                    Design::new(self.credentials(&target(o.as_ref())), o).operation(task, op);
+                if task == designer::Task::Table || task == designer::Task::Database && op != "DROP"
+                {
+                    self.open = Some(Open::Draft(Box::new(draft)));
+                } else {
+                    self.dialog = Some(Dialog::Design(Box::new(draft)));
+                }
             }
             Action::Edit => self.edit(&p),
             Action::Copy => {
@@ -326,101 +458,471 @@ impl Workspace {
         }
     }
 }
+impl Profile {
+    fn copy_fields(&self) -> crate::remote::credentials::Fields<'_> {
+        use crate::remote::credentials::Fields;
+        if self.engine == Engine::SQLite {
+            Fields::file(&self.id, &self.database)
+        } else {
+            Fields::server(&self.id, &self.host, self.port, &self.user, &self.password)
+        }
+    }
+}
+
 fn context(ui: &mut Ui, p: &Profile, o: Option<&Object>, action: &mut Option<Action>) {
-    use designer::Task;
-    let mut item = |ui: &mut Ui, name: &str, a: Action| {
-        if ui.button(name).clicked() {
+    use crate::menu::{self, Symbol as S};
+    use designer::Task as T;
+    use tabs::Launch as L;
+    menu::popup_style(ui.style_mut());
+    ui.set_min_width(222.);
+    let mut item = |ui: &mut Ui, icon: S, name: &str, a: Action| {
+        if icon.row(ui, name) {
             *action = Some(a);
             ui.close();
         }
     };
-    item(
-        ui,
-        tr!("＋ New SQL", "＋ Yeni SQL"),
-        Action::New(o.cloned()),
-    );
-    item(
-        ui,
-        tr!("▦ Design & manage", "▦ Tasarım ve yönetim"),
-        Action::Design(o.cloned()),
-    );
-    if let Some(obj) = o
-        && !obj.kind.container()
-    {
-        item(
-            ui,
-            if obj.kind.readable() {
-                tr!("Open data", "Veriyi aç")
-            } else {
-                tr!("Definition query", "Tanım sorgusu")
-            },
-            Action::Open(obj.clone()),
-        );
-    } else {
-        item(
-            ui,
-            tr!("↻ Refresh   F5", "↻ Yenile   F5"),
-            Action::Expand(o.cloned(), true),
-        );
-    }
-    if !p.readonly {
-        ui.separator();
-        if o.is_none() && p.engine != Engine::SQLite {
-            item(
-                ui,
-                tr!("＋ New database", "＋ Yeni veritabanı"),
-                Action::Quick(None, Task::Database),
-            );
-        }
-        if o.is_some_and(|o| o.kind == Kind::Table) {
-            item(
-                ui,
-                tr!("＋ Add column", "＋ Sütun ekle"),
-                Action::Quick(o.cloned(), Task::Column),
-            );
-            item(
-                ui,
-                tr!("＋ Add index", "＋ İndeks ekle"),
-                Action::Quick(o.cloned(), Task::Index),
-            );
-        } else if o.is_none_or(|o| o.kind.container())
-            && (o.is_some() || !p.engine.mysql() || !p.database.is_empty())
-        {
-            item(
-                ui,
-                tr!("＋ New table", "＋ Yeni tablo"),
-                Action::Quick(o.cloned(), Task::Table),
-            );
-            item(
-                ui,
-                tr!("＋ New view", "＋ Yeni görünüm"),
-                Action::Quick(o.cloned(), Task::View),
-            );
-        }
-    }
-    if let Some(obj) = o
-        && ui.button(tr!("Copy name", "Adı kopyala")).clicked()
-    {
-        ui.ctx().copy_text(obj.name.clone());
-        ui.close();
-    }
+    let quick = |task, op| Action::Quick(o.cloned(), task, op);
+    let launch = |mode| Action::Launch(o.cloned(), mode);
+    let writable = !p.readonly;
+    let db = o.is_some_and(|obj| obj.kind == Kind::Database);
+    let table = o.is_some_and(|obj| obj.kind == Kind::Table);
+    let can_create = writable && (o.is_some() || !p.engine.mysql() || !p.database.is_empty());
     if o.is_none() {
-        ui.separator();
-        item(ui, tr!("✎ Edit", "✎ Düzenle"), Action::Edit);
-        item(ui, tr!("★ Favorite", "★ Favori"), Action::Favorite);
-        item(ui, tr!("Duplicate", "Çoğalt"), Action::Copy);
-        ui.separator();
         item(
             ui,
+            S::Add,
+            tr!("New connection", "Yeni bağlantı"),
+            Action::Add,
+        );
+        item(
+            ui,
+            S::Edit,
+            tr!("Edit connection", "Bağlantıyı düzenle"),
+            Action::Edit,
+        );
+        item(
+            ui,
+            S::Disconnect,
             tr!("Close tree connection", "Ağaç bağlantısını kapat"),
             Action::Close,
         );
         item(
             ui,
-            tr!("Remove from list", "Listeden kaldır"),
+            S::Duplicate,
+            tr!("Create similar connection", "Benzer bağlantı oluştur"),
+            Action::Copy,
+        );
+        item(ui, S::Favorite, tr!("Favorite", "Favori"), Action::Favorite);
+        p.copy_fields().menu(ui);
+        ui.separator();
+    }
+    if let Some(obj) = o.filter(|v| !v.kind.container()) {
+        if table && writable {
+            item(
+                ui,
+                S::Add,
+                tr!("New table", "Yeni tablo"),
+                quick(T::Table, ""),
+            );
+        }
+        if obj.kind.readable() {
+            item(
+                ui,
+                S::Edit,
+                tr!("Edit table", "Tabloyu düzenle"),
+                launch(L::View(1)),
+            );
+            item(
+                ui,
+                S::Open,
+                tr!("Retrieve data", "Verileri getir"),
+                launch(L::View(0)),
+            );
+            item(
+                ui,
+                S::Terminal,
+                tr!("Show definition", "SQL tanımını göster"),
+                launch(L::View(3)),
+            );
+        } else {
+            item(
+                ui,
+                S::Terminal,
+                tr!("Definition query", "Tanım sorgusu"),
+                Action::Open(obj.clone()),
+            );
+        }
+        if table && writable {
+            menu::submenu(ui, tr!("Table design", "Tablo tasarımı"), |ui| {
+                for (label, t, op) in [
+                    (tr!("Add column", "Sütun ekle"), T::Column, "ADD"),
+                    (
+                        tr!("Rename column", "Sütunu yeniden adlandır"),
+                        T::Column,
+                        "RENAME",
+                    ),
+                    (tr!("Add index", "İndeks ekle"), T::Index, "INDEX"),
+                    (tr!("Unique index", "Benzersiz indeks"), T::Index, "UNIQUE"),
+                    (tr!("Remove index", "İndeks kaldır"), T::Index, "DROP"),
+                    (
+                        tr!("Keys and constraints", "Anahtar ve kısıtlar"),
+                        T::Key,
+                        "PRIMARY KEY",
+                    ),
+                    (tr!("Conversion", "Dönüşüm"), T::Convert, "CHECK"),
+                ] {
+                    item(ui, S::Edit, label, quick(t, op));
+                }
+                if p.engine.mysql() {
+                    item(
+                        ui,
+                        S::Edit,
+                        tr!("Change engine", "Motoru değiştir"),
+                        quick(T::Convert, "ENGINE"),
+                    );
+                    item(
+                        ui,
+                        S::Edit,
+                        tr!(
+                            "Character set and collation",
+                            "Karakter kümesi ve karşılaştırma"
+                        ),
+                        quick(T::Convert, "DEFAULT"),
+                    );
+                }
+            });
+        }
+        if obj.kind.readable() {
+            ui.separator();
+            item(
+                ui,
+                S::Download,
+                tr!("Export data…", "Verileri dışa aktar…"),
+                launch(L::Export),
+            );
+            if table && writable {
+                item(
+                    ui,
+                    S::Upload,
+                    tr!("Import data…", "Verileri içe aktar…"),
+                    launch(L::Import),
+                );
+            }
+        }
+        if obj.kind.readable() {
+            menu::submenu(ui, tr!("Send to", "Gönder"), |ui| {
+                item(
+                    ui,
+                    S::Terminal,
+                    tr!("SQL editor · SELECT", "SQL editörü · SELECT"),
+                    Action::Script(obj.clone(), "SELECT"),
+                );
+                item(
+                    ui,
+                    S::Info,
+                    tr!("Count rows", "Kayıt sayısı"),
+                    Action::Script(obj.clone(), "COUNT"),
+                );
+                item(ui, S::Download, tr!("File…", "Dosya…"), launch(L::Export));
+            });
+        }
+        if table {
+            menu::submenu(ui, tr!("Maintenance", "Bakım"), |ui| {
+                if writable {
+                    item(
+                        ui,
+                        S::Refresh,
+                        tr!("Analyze…", "Analiz et…"),
+                        Action::Script(obj.clone(), "ANALYZE"),
+                    );
+                    if p.engine.mysql() {
+                        item(
+                            ui,
+                            S::Refresh,
+                            "Flush…",
+                            Action::Script(obj.clone(), "FLUSH"),
+                        );
+                    }
+                }
+                item(
+                    ui,
+                    S::Info,
+                    tr!("Table maintenance", "Tablo bakımı"),
+                    Action::Check(obj.clone()),
+                );
+            });
+            if writable {
+                item(
+                    ui,
+                    S::Duplicate,
+                    tr!("Duplicate table…", "Tabloyu çoğalt…"),
+                    quick(T::Manage, "COPY"),
+                );
+                item(
+                    ui,
+                    S::Rename,
+                    tr!("Rename table…", "Tabloyu yeniden adlandır…"),
+                    quick(T::Manage, "RENAME"),
+                );
+            }
+        }
+    } else {
+        if o.is_some() {
+            item(
+                ui,
+                S::Terminal,
+                tr!("New SQL", "Yeni SQL"),
+                Action::New(o.cloned()),
+            );
+        }
+        if can_create {
+            menu::submenu(ui, tr!("New object", "Yeni nesne"), |ui| {
+                item(
+                    ui,
+                    S::Add,
+                    tr!("New table", "Yeni tablo"),
+                    quick(T::Table, ""),
+                );
+                item(
+                    ui,
+                    S::Add,
+                    tr!("New view", "Yeni görünüm"),
+                    quick(T::View, "CREATE"),
+                );
+                item(
+                    ui,
+                    S::Add,
+                    tr!("Trigger", "Tetikleyici"),
+                    quick(T::Code, "TRIGGER"),
+                );
+                if p.engine != Engine::SQLite {
+                    item(
+                        ui,
+                        S::Add,
+                        tr!("Function", "Fonksiyon"),
+                        quick(T::Code, "FUNCTION"),
+                    );
+                    item(
+                        ui,
+                        S::Add,
+                        tr!("Procedure", "Prosedür"),
+                        quick(T::Code, "PROCEDURE"),
+                    );
+                }
+                if p.engine == Engine::PostgreSQL {
+                    item(
+                        ui,
+                        S::Add,
+                        tr!("Schema", "Şema"),
+                        quick(T::Schema, "CREATE"),
+                    );
+                }
+            });
+        }
+        if writable && p.engine != Engine::SQLite {
+            item(
+                ui,
+                S::Add,
+                tr!("New database", "Yeni veritabanı"),
+                quick(T::Database, "CREATE"),
+            );
+            if db {
+                item(
+                    ui,
+                    S::Edit,
+                    tr!("Edit database", "Veritabanını düzenle"),
+                    quick(
+                        T::Database,
+                        if p.engine.mysql() { "ALTER" } else { "OWNER" },
+                    ),
+                );
+            }
+        }
+        if o.is_none() {
+            item(
+                ui,
+                S::Terminal,
+                tr!("New SQL", "Yeni SQL"),
+                Action::New(None),
+            );
+        }
+        ui.separator();
+        if p.engine == Engine::SQLite {
+            item(
+                ui,
+                S::Info,
+                tr!("Check integrity", "Bütünlük denetimi"),
+                quick(T::Check, ""),
+            );
+        } else {
+            item(
+                ui,
+                S::Info,
+                tr!("Server tools", "Sunucu araçları"),
+                quick(T::Monitor, ""),
+            );
+        }
+        if !p.database.is_empty() || db {
+            menu::submenu(
+                ui,
+                tr!("Backup and restore", "Yedekle ve geri yükle"),
+                |ui| {
+                    item(
+                        ui,
+                        S::Download,
+                        tr!("Backup…", "Yedekle…"),
+                        launch(L::Backup),
+                    );
+                    if writable && p.engine != Engine::SQLite {
+                        item(
+                            ui,
+                            S::Upload,
+                            tr!("Restore…", "Geri yükle…"),
+                            launch(L::Restore),
+                        );
+                    }
+                },
+            );
+        }
+        if let Some(obj) = o.filter(|v| v.kind == Kind::Database && p.engine.mysql()) {
+            item(
+                ui,
+                S::Terminal,
+                tr!("Create script", "Oluşturma betiği"),
+                Action::Script(obj.clone(), "DDL"),
+            );
+            item(
+                ui,
+                S::Info,
+                tr!("Table maintenance scripts", "Tablo bakım betikleri"),
+                Action::Script(obj.clone(), "CHECK DATABASE"),
+            );
+        }
+        item(ui, S::Search, tr!("Find object", "Nesne bul"), Action::Find);
+    }
+    ui.separator();
+    if o.is_some_and(|obj| !obj.kind.container()) {
+        item(
+            ui,
+            S::Terminal,
+            tr!("New SQL", "Yeni SQL"),
+            Action::New(o.cloned()),
+        );
+    }
+    item(
+        ui,
+        S::Edit,
+        tr!("Design and scripts", "Tasarım ve SQL betikleri"),
+        Action::Design(o.cloned()),
+    );
+    if p.engine != Engine::SQLite {
+        item(
+            ui,
+            S::Connect,
+            tr!("Accounts and privileges", "Hesap ve yetkiler"),
+            Action::Security(o.cloned()),
+        );
+    }
+    item(
+        ui,
+        S::Info,
+        tr!("Show details", "Ayrıntıları göster"),
+        Action::Details(o.cloned()),
+    );
+    if let Some(obj) = o
+        && S::Copy.row(ui, tr!("Copy name", "Adı kopyala"))
+    {
+        ui.ctx().copy_text(obj.name.clone());
+        ui.close();
+    }
+    ui.separator();
+    if writable && table {
+        item(
+            ui,
+            S::Delete,
+            tr!("Empty table…", "Tabloyu boşalt…"),
+            quick(
+                T::Manage,
+                if p.engine == Engine::SQLite {
+                    "DELETE"
+                } else {
+                    "TRUNCATE"
+                },
+            ),
+        );
+    }
+    if writable && (table || db) {
+        item(
+            ui,
+            S::Delete,
+            if db {
+                tr!("Drop database…", "Veritabanını sil…")
+            } else {
+                tr!("Drop table…", "Tabloyu sil…")
+            },
+            quick(T::Manage, "DROP"),
+        );
+    }
+    if o.is_none() {
+        item(
+            ui,
+            S::Delete,
+            tr!("Remove profile…", "Profili kaldır…"),
             Action::Remove,
         );
     }
+    item(
+        ui,
+        S::Info,
+        tr!("Properties", "Özellikler"),
+        Action::Properties(o.cloned()),
+    );
+    if S::Refresh.key(ui, tr!("Refresh", "Yenile"), "F5", true) {
+        *action = Some(Action::Reload(o.cloned()));
+        ui.close();
+    }
+}
+fn size(bytes: u64) -> String {
+    let mut n = bytes as f64;
+    for unit in ["B", "KB", "MB", "GB"] {
+        if n < 1024. {
+            return format!("{n:.1} {unit}");
+        }
+        n /= 1024.;
+    }
+    format!("{n:.1} TB")
+}
+fn properties(ui: &mut Ui, p: &Profile, tree: Option<&Tree>) {
+    let obj = tree.and_then(|t| t.selected.as_ref());
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.;
+        let mut prop = |key: &str, v: &str| {
+            if !v.is_empty() {
+                super::grid::schema::pair(ui, key, v);
+            }
+        };
+        prop(
+            tr!("Object name", "Nesne adı"),
+            obj.map_or(&p.name, |o| &o.name),
+        );
+        if let Some(o) = obj {
+            prop(tr!("Type", "Tür"), o.kind.sql());
+            if !o.kind.container() {
+                prop("DB", &o.db);
+            }
+            if o.kind == Kind::Table && p.engine.mysql() {
+                prop("Engine", &o.extra);
+            }
+            prop("Charset", &o.info.charset);
+            prop("Collation", &o.info.collation);
+            if let Some(bytes) = o.info.bytes {
+                prop(tr!("Size ≈", "Boyut ≈"), &size(bytes));
+            }
+        } else {
+            prop("DB", &p.database);
+            prop(tr!("Environment", "Ortam"), p.environment.title());
+        }
+    });
 }
 // Rows outside the scroll window still reserve space and widget IDs so
 // changing the scroll offset doesn't move selection or drag targets.
@@ -453,7 +955,7 @@ fn objects(
                     .small_button(tr!("＋ New table", "＋ Yeni tablo"))
                     .clicked()
             {
-                *action = Some(Action::Design(None));
+                *action = Some(Action::Quick(None, designer::Task::Table, ""));
             }
         });
     }
@@ -475,7 +977,15 @@ fn objects(
         if !container {
             let group = format!("{key}/{}", kind.sql());
             let closed = tree.expanded.contains(&group);
-            if row(ui, Node::Folder(closed), depth, kind.label(), false).clicked() {
+            if row(
+                ui,
+                Node::Folder(closed),
+                depth,
+                &format!("{} ({})", kind.label(), cursor - first),
+                false,
+            )
+            .clicked()
+            {
                 if closed {
                     tree.expanded.remove(&group);
                 } else {
@@ -502,13 +1012,19 @@ fn objects(
                 Kind::Table => Node::Table,
                 _ => Node::Root,
             };
-            let selected = tree.selected.as_ref() == Some(obj);
-            let b = row(
+            let selected = tree.selected.as_ref().is_some_and(|o| o.same_object(obj));
+            let detail = obj
+                .info
+                .bytes
+                .filter(|_| ui.available_width() > 200.)
+                .map(size);
+            let b = super::super::work::tree::row_detail(
                 ui,
                 node,
                 depth + usize::from(!container),
                 &obj.name,
                 selected,
+                detail.as_deref(),
             )
             .on_hover_ui(|ui| {
                 ui.label(format!(
@@ -518,6 +1034,9 @@ fn objects(
                     obj.extra
                 ));
             });
+            if b.secondary_clicked() {
+                *action = Some(Action::SelectObject(obj.clone()));
+            }
             if b.clicked() {
                 *action = Some(if container {
                     Action::Expand(Some(obj.clone()), false)
@@ -600,7 +1119,10 @@ impl Remote {
     pub(crate) fn database_panel(&mut self, ui: &mut Ui) {
         let book = &mut self.work.book.databases;
         let db = &mut self.db;
-        db.tree_hover = ui.rect_contains_pointer(ui.max_rect());
+        db.tree_visible = true;
+        if ui.rect_contains_pointer(ui.max_rect()) && ui.input(|i| i.pointer.any_pressed()) {
+            db.tree_focus = true;
+        }
         let mut intent = None;
         if !book.entries.is_empty() {
             ui.horizontal(|ui| {
@@ -614,6 +1136,9 @@ impl Remote {
                         ))
                         .desired_width(width),
                 );
+                if std::mem::take(&mut db.find_object) {
+                    search.request_focus();
+                }
                 let escape = search.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape));
                 if !db.search.is_empty()
                     && (escape
@@ -629,38 +1154,43 @@ impl Remote {
         }
         let search = folded(db.search.trim());
         let chosen = book.get(&db.selected).cloned();
-        // Selecting a row must not move it between the first and second
-        // clicks of a double-click. Keep both toolbar rows stable.
-        if !book.entries.is_empty() {
-            ui.scope(|ui| {
-                ui.set_min_height(26.);
-                if let Some(p) = &chosen {
-                    let o = db.trees.get(&p.id).and_then(|tree| tree.selected.as_ref());
-                    let target = o.map(|obj| obj.target(p));
-                    target_bar(ui, target.as_ref().unwrap_or(p), o);
-                } else {
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(tr!(
-                                "Double-click to connect",
-                                "Bağlanmak için çift tıklayın"
-                            ))
-                            .weak(),
-                        )
-                        .truncate(),
-                    );
-                }
-            });
+        if let Some(p) = &chosen {
+            p.copy_fields().footer(ui, &p.name, None);
         }
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.;
+        // One fixed-height row even when selecting another connection.
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 3.;
+            ui.spacing_mut().interact_size.y = 23.;
+            ui.spacing_mut().button_padding = egui::vec2(5., 2.);
             if !book.entries.is_empty() {
-                let sql = strong(ui, "＋ SQL", chosen.is_some());
+                let accent = ui.visuals().hyperlink_color;
+                let sql = ui
+                    .add_enabled(
+                        chosen.is_some(),
+                        egui::Button::new(RichText::new("＋ SQL").size(12.).strong().color(accent))
+                            .corner_radius(4.)
+                            .fill(accent.gamma_multiply(0.09))
+                            .stroke(egui::Stroke::NONE)
+                            .min_size(egui::vec2(50., 23.)),
+                    )
+                    .on_hover_text(tr!("New SQL query", "Yeni SQL sorgusu"))
+                    .clicked();
                 let manage = ui
-                    .add_enabled(chosen.is_some(), egui::Button::new(tr!("Manage", "Yönet")))
+                    .add_enabled(
+                        chosen.is_some(),
+                        egui::Button::new(RichText::new(tr!("Manage", "Yönet")).size(12.))
+                            .corner_radius(4.)
+                            .min_size(egui::vec2(45., 23.)),
+                    )
+                    .on_hover_text(tr!("Manage selected object", "Seçili nesneyi yönet"))
                     .clicked();
                 let refresh = ui
-                    .add_enabled(chosen.is_some(), egui::Button::new("↻"))
+                    .add_enabled(
+                        chosen.is_some(),
+                        egui::Button::new("↻")
+                            .frame(false)
+                            .min_size(egui::Vec2::splat(23.)),
+                    )
                     .on_hover_text(tr!("Refresh  F5", "Yenile  F5"))
                     .clicked()
                     | std::mem::take(&mut db.refresh);
@@ -675,11 +1205,20 @@ impl Remote {
                     }
                 }
             }
-            if ui.button(tr!("＋ Group", "＋ Grup")).clicked() {
+            if book.recent.is_empty()
+                && ui
+                    .button(RichText::new(tr!("＋ Group", "＋ Grup")).size(12.))
+                    .clicked()
+            {
                 db.dialog = Some(Dialog::Group(String::new(), String::new()));
             }
             if !book.recent.is_empty() {
-                ui.menu_button("◷", |ui| {
+                egui::containers::menu::MenuButton::from_button(
+                    egui::Button::new("◷")
+                        .frame(false)
+                        .min_size(egui::Vec2::splat(23.)),
+                )
+                .ui(ui, |ui| {
                     ui.strong(tr!("Recent connections", "Son bağlantılar"));
                     ui.separator();
                     for id in &book.recent {
@@ -690,6 +1229,34 @@ impl Remote {
                             ui.close();
                         }
                     }
+                })
+                .0
+                .on_hover_text(tr!("Recent connections", "Son bağlantılar"));
+            }
+            if let Some(p) = &chosen {
+                let live = p.environment == Environment::Live;
+                let color = if live {
+                    ui.visuals().error_fg_color
+                } else {
+                    ui.visuals().hyperlink_color
+                };
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let label = if ui.available_width() > 55. {
+                        p.environment.title()
+                    } else {
+                        "●"
+                    };
+                    let area = ui.add(
+                        egui::Label::new(RichText::new(label).size(11.5).strong().color(color))
+                            .truncate(),
+                    );
+                    area.on_hover_text(format!(
+                        "{} · {}\n{:?} · {}",
+                        p.environment.title(),
+                        p.name,
+                        p.engine,
+                        p.endpoint()
+                    ));
                 });
             }
         });
@@ -750,7 +1317,16 @@ impl Remote {
         paths.extend(book.paths());
         let mut moved = None;
         let mut found = false;
+        let reserve = if db.selected.is_empty() {
+            0.
+        } else if db.hide_props {
+            32.
+        } else {
+            (ui.available_height() * 0.34).min(278.)
+        };
         egui::ScrollArea::vertical()
+            .max_height((ui.available_height() - reserve).max(75.))
+            .auto_shrink([false, false])
             .id_salt(("database_tree", !search.is_empty()))
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 1.;
@@ -847,7 +1423,7 @@ impl Remote {
                             },
                             level,
                             &title,
-                            db.selected == p.id,
+                            db.selected == p.id && (!open || tree.selected.is_none()),
                         )
                         .on_hover_text(format!(
                             "{} / {}\n{}\n{}",
@@ -900,6 +1476,38 @@ impl Remote {
                     }
                 }
             });
+        if let Some(p) = book.get(&db.selected) {
+            ui.separator();
+            if ui
+                .add_sized(
+                    [ui.available_width(), 23.],
+                    egui::Button::new(
+                        RichText::new(format!(
+                            "{} {}    ·    {}",
+                            if db.hide_props { "▸" } else { "▾" },
+                            tr!("Properties", "Özellikler"),
+                            db.trees
+                                .get(&p.id)
+                                .and_then(|t| t.selected.as_ref())
+                                .map_or(&p.name, |o| &o.name)
+                        ))
+                        .size(13.)
+                        .strong(),
+                    )
+                    .truncate()
+                    .frame(false)
+                    .corner_radius(4.),
+                )
+                .clicked()
+            {
+                db.hide_props = !db.hide_props;
+            }
+            if !db.hide_props {
+                egui::ScrollArea::vertical()
+                    .id_salt("db_props_scroll")
+                    .show(ui, |ui| properties(ui, p, db.trees.get(&p.id)));
+            }
+        }
         if !found && !search.is_empty() {
             ui.weak(tr!(
                 "No matches in loaded items",
@@ -916,6 +1524,7 @@ impl Remote {
             db.dirty = true;
         }
         if let Some((p, a)) = intent {
+            db.tree_focus = true;
             db.act(ui.ctx(), book, &self.accounts, p, a);
         }
     }

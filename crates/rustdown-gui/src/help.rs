@@ -40,7 +40,7 @@ pub(crate) fn contextual() -> [(&'static str, &'static str); 13] {
             "Ctrl+Shift+Enter",
             tr!("Run SQL script", "SQL betiğini çalıştır"),
         ),
-        ("Ctrl+Space", tr!("SQL suggestions", "SQL önerileri")),
+        ("Ctrl+Shift+Space", tr!("SQL suggestions", "SQL önerileri")),
         (
             "Ctrl+S",
             tr!("Review table changes", "Tablo değişikliklerini incele"),

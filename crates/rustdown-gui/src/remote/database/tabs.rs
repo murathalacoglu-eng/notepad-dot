@@ -1,7 +1,22 @@
 use super::*;
+pub(super) mod security;
+mod studio;
 use egui::{Key, Modifiers as M};
+#[derive(Clone, Copy)]
+pub enum Launch {
+    View(usize),
+    Edit(usize, designer::Task, &'static str),
+    Backup,
+    Restore,
+    Import,
+    Export,
+}
 pub enum Open {
+    Draft(Box<Design>),
+    Security(Profile, Option<Object>),
+    Launch(Profile, Option<Object>, Launch),
     Sql(Profile, String),
+    Review(Profile, String),
     Table(Profile, Object, Option<(String, String)>),
 }
 
@@ -57,6 +72,7 @@ mod tests {
             name: "people".into(),
             kind: Kind::Table,
             extra: String::new(),
+            info: catalog::Info::default(),
         };
         let open = || Some(Open::Table(p.clone(), obj.clone(), None));
         app.remote.db.open = open();
@@ -241,7 +257,7 @@ impl Console {
             .layouter(&mut layouter)
             .desired_width(f32::INFINITY)
             .desired_rows(7)
-            .hint_text("SELECT …     Ctrl+Enter   ·   Ctrl+Space")
+            .hint_text("SELECT …     Ctrl+Enter   ·   Ctrl+Shift+Space")
             .show(ui);
         if state.response.changed() {
             self.dirty = true;
@@ -464,9 +480,13 @@ pub struct Page {
     message: String,
     applying: bool,
     comparing: bool,
+    refresh_requested: bool,
     last: Vec<String>,
     stop_requested: bool,
     catalog_change: Option<Kind>,
+    launch: Option<Launch>,
+    studio: studio::Studio,
+    security: Option<Box<security::Security>>,
 }
 impl Page {
     fn new(
@@ -500,9 +520,13 @@ impl Page {
             message: String::new(),
             applying: false,
             comparing: false,
+            refresh_requested: false,
             last: vec![],
             stop_requested: false,
             catalog_change: None,
+            launch: None,
+            studio: studio::Studio::default(),
+            security: None,
         };
         if let Some(o) = &page.object {
             page.send(Job::Describe(o.clone()));
@@ -511,6 +535,8 @@ impl Page {
     }
     pub fn pending(&self) -> bool {
         self.console.dirty
+            || self.studio.draft.is_some()
+            || self.security.as_ref().is_some_and(|s| s.pending())
             || self.console.transaction
             || self.browser.pending()
             || self.worker.started.is_some()
@@ -520,6 +546,61 @@ impl Page {
         match self.worker.submit(job) {
             Ok(()) => self.message.clear(),
             Err(e) => self.message = e,
+        }
+    }
+    fn flush_cell(&mut self) {
+        if self.worker.started.is_none()
+            && !self.locked
+            && self.prompt.is_none()
+            && self.cmd.is_none()
+            && let Some(o) = &self.object
+            && let Some(q) = self.browser.next_cell(self.p.engine, o)
+            && let Err(msg) = self
+                .worker
+                .submit(self.browser.save_job(q, self.p.engine, o))
+        {
+            self.browser.saved_cell(Err(msg));
+        }
+    }
+    pub(super) fn refresh_matching(&mut self, profile: &Profile, selected: &Object) {
+        if self.p.id == profile.id
+            && self.p.port == profile.port
+            && self.p.same_host(profile)
+            && self.p.database == selected.target(profile).database
+            && self
+                .object
+                .as_ref()
+                .is_some_and(|o| o.same_object(selected))
+        {
+            self.refresh_requested = true;
+        }
+    }
+
+    // One path for the tree, sheet, designer and F5. Never replay console SQL
+    // or throw away a draft. Coalesce requests made during a cell save.
+    fn refresh_if_ready(&mut self) {
+        if !self.refresh_requested || self.worker.started.is_some() {
+            return;
+        }
+        self.refresh_requested = false;
+        if self.studio.draft.is_some()
+            || self.browser.pending()
+            || self.browser.review
+            || self.prompt.is_some()
+            || self.security.as_ref().is_some_and(|s| s.pending())
+        {
+            self.message = tr!(
+                "Save or cancel pending changes before refreshing.",
+                "Yenilemek için bekleyen değişiklikleri kaydedin veya iptal edin."
+            )
+            .into();
+            return;
+        }
+        if let Some(o) = &self.object {
+            self.browser.finish();
+            self.send(Job::Describe(o.clone()));
+        } else if self.security.is_some() {
+            self.send(Job::Run(security::queries(self.p.engine), 50000));
         }
     }
     fn reload(&mut self) {
@@ -540,7 +621,21 @@ impl Page {
         let Some(reply) = self.worker.poll() else {
             return;
         };
+        if self.browser.saving.is_some() {
+            let result = match reply {
+                Ok(Reply::Rows(data)) => {
+                    self.browser.reconcile_cell(&data);
+                    return;
+                }
+                Ok(Reply::Done(_)) => Ok(()),
+                Err(msg) => Err(msg),
+                _ => Err(invalid()),
+            };
+            self.browser.saved_cell(result);
+            return;
+        }
         let apply = std::mem::take(&mut self.applying);
+        let design = std::mem::take(&mut self.studio.executing);
         let comparing = std::mem::take(&mut self.comparing);
         match reply {
             Err(e) => {
@@ -571,17 +666,37 @@ impl Page {
                 }
             }
             Ok(Reply::Describe(t)) => {
-                self.browser.init(t, self.filter.take());
-                self.reload();
+                if let Some(o) = self.object.as_mut()
+                    && let Some((storage, collation)) = &t.mysql_options
+                {
+                    o.extra.clone_from(storage);
+                    o.info.collation.clone_from(collation);
+                    collation
+                        .split('_')
+                        .next()
+                        .unwrap_or_default()
+                        .clone_into(&mut o.info.charset);
+                }
+                self.browser.init(*t, self.filter.take());
+                self.studio.needs_data = self.browser.view != 0;
+                if !self.studio.needs_data {
+                    self.reload();
+                }
             }
+            Ok(Reply::Rows(_)) if design => self.designed(),
             Ok(Reply::Rows(mut frames)) => {
-                if self.object.is_some() {
+                if let Some(manager) = &mut self.security {
+                    if self.last.is_empty() {
+                        manager.accept(frames, self.p.engine);
+                    } else {
+                        self.send(Job::Run(security::queries(self.p.engine), 50000));
+                    }
+                } else if self.object.is_some() {
                     let g = Arc::new(frames.remove(0));
                     if comparing {
                         self.browser.comparison = Some(g);
                     } else {
-                        self.browser.data = g;
-                        self.browser.selected_reset();
+                        self.browser.loaded(g);
                     }
                 } else {
                     for stmt in &self.last {
@@ -778,7 +893,10 @@ impl Page {
         });
         if ok {
             match self.prompt.take() {
-                Some(Prompt::Sql(q)) => self.execute(q),
+                Some(Prompt::Sql(q)) => {
+                    self.studio.executing = self.studio.draft.is_some();
+                    self.execute(q);
+                }
                 Some(Prompt::Restore(path)) => self.send(Job::Dump(path, true)),
                 Some(Prompt::Unlock) => {
                     self.locked = false;
@@ -811,13 +929,29 @@ impl Page {
         self.browser.view = 0;
         self.send(Job::Import(path));
     }
-    fn menu(&mut self, ui: &mut Ui) {
+    fn launch(&mut self, mode: Launch) {
+        if let Launch::View(i) = mode {
+            self.browser.finish();
+            self.browser.view = i;
+            return;
+        }
+        if self.browser.pending() || self.console.transaction || self.prompt.is_some() {
+            self.message = tr!(
+                "Finish pending changes first",
+                "Önce bekleyen değişiklikleri tamamlayın"
+            )
+            .into();
+            return;
+        }
         let lite = self.p.engine == Engine::SQLite;
-        if !self.console.transaction && !self.browser.pending() {
-            if ui
-                .button(tr!("Backup to a new file", "Yeni dosyaya yedekle"))
-                .clicked()
-            {
+        match mode {
+            Launch::Edit(view, task, op) => {
+                if self.object.is_some() && !self.p.readonly && self.browser.limit > 0 {
+                    self.browser.view = view;
+                    self.start_design(task, op, None);
+                }
+            }
+            Launch::Backup => {
                 if let Some(path) = rfd::FileDialog::new()
                     .set_file_name(if lite {
                         "backup.db"
@@ -834,6 +968,42 @@ impl Page {
                         Job::Dump(path, false)
                     });
                 }
+            }
+            Launch::Restore if !lite && !self.locked => {
+                if let Some(path) = rfd::FileDialog::new().pick_file() {
+                    self.check.clear();
+                    self.prompt = Some(Prompt::Restore(path));
+                }
+            }
+            Launch::Export => {
+                if let Some(obj) = self.object.as_ref().filter(|_| self.browser.limit > 0)
+                    && let Some(path) = transfer::picker()
+                {
+                    self.send(Job::Export(self.browser.export_cursor(), obj.clone(), path));
+                }
+            }
+            Launch::Import if !self.locked => {
+                if let Some(path) = rfd::FileDialog::new()
+                    .add_filter("Data", &["csv", "tsv", "json", "xls", "xlsx"])
+                    .pick_file()
+                {
+                    self.import_file(path);
+                }
+            }
+            _ => {
+                self.message =
+                    tr!("Unlock this session first", "Önce oturum yazma iznini açın").into();
+            }
+        }
+    }
+    fn menu(&mut self, ui: &mut Ui) {
+        let lite = self.p.engine == Engine::SQLite;
+        if !self.console.transaction && !self.browser.pending() {
+            if ui
+                .button(tr!("Backup to a new file", "Yeni dosyaya yedekle"))
+                .clicked()
+            {
+                self.launch(Launch::Backup);
                 ui.close();
             }
             if !lite
@@ -842,16 +1012,13 @@ impl Page {
                     .button(tr!("Restore database…", "Veritabanını geri yükle…"))
                     .clicked()
             {
-                if let Some(path) = rfd::FileDialog::new().pick_file() {
-                    self.check.clear();
-                    self.prompt = Some(Prompt::Restore(path));
-                }
+                self.launch(Launch::Restore);
                 ui.close();
             }
         }
         ui.separator();
         if let Some(o) = &self.object {
-            if ui.button("INSERT · SQL").clicked() {
+            if !self.studio.needs_data && ui.button("INSERT · SQL").clicked() {
                 match transfer::insert_script(
                     self.p.engine,
                     &o.path(self.p.engine),
@@ -864,9 +1031,10 @@ impl Page {
                 ui.close();
                 return;
             }
-            if ui
-                .button(tr!("Export current page", "Geçerli sayfayı aktar"))
-                .clicked()
+            if !self.studio.needs_data
+                && ui
+                    .button(tr!("Export current page", "Geçerli sayfayı aktar"))
+                    .clicked()
             {
                 if let Some(path) = transfer::picker() {
                     self.send(Job::Write(self.browser.data.clone(), path));
@@ -890,6 +1058,7 @@ impl Page {
             }
             if !self.locked
                 && self.browser.editable()
+                && !self.browser.table.myisam()
                 && !self.browser.pending()
                 && ui
                     .button(tr!(
@@ -980,65 +1149,152 @@ impl Page {
         accounts: &[Account],
         book: &mut Book,
     ) {
-        let busy = self.worker.started.is_some();
-        target_bar(ui, &self.p, self.object.as_ref());
-        ui.horizontal_wrapped(|ui| {
-            if self.locked {
-                if self.p.readonly {
-                    ui.weak(tr!("Read only", "Salt okunur"));
-                } else if ui
-                    .add_enabled(
-                        !busy && !self.console.transaction,
-                        egui::Button::new(tr!(
-                            "Read only · enable writes",
-                            "Salt okunur · yazmayı aç"
-                        )),
-                    )
-                    .clicked()
-                {
-                    self.check.clear();
-                    self.prompt = Some(Prompt::Unlock);
-                }
-            } else {
-                ui.label(tr!("Writable", "Yazılabilir"));
-            }
-            if ui.button("＋ SQL").clicked() {
-                db.open = Some(Open::Sql(self.p.clone(), String::new()));
-            }
-            if ui.button(tr!("Design", "Tasarla")).clicked() {
-                db.dialog = Some(Dialog::Design(Box::new(Design::new(
-                    self.p.clone(),
-                    self.object.clone(),
-                ))));
-            }
-            if !busy {
-                ui.menu_button("•••", |ui| self.menu(ui));
-            }
-            if let Some(start) = self.worker.started {
-                ui.spinner();
-                ui.label(format!("{:.1} s", start.elapsed().as_secs_f32()));
-                if ui.button(tr!("Stop", "Durdur")).clicked() {
-                    self.worker.cancel();
-                    self.stop_requested = true;
-                }
-                if self.stop_requested {
-                    ui.weak(tr!("Cancellation requested", "İptal istendi"));
-                }
-            } else {
-                ui.small(format!("{} ms", self.worker.elapsed.as_millis()));
-            }
-        });
-        ui.separator();
-        if !self.message.is_empty() {
-            ui.horizontal_wrapped(|ui| {
-                if ui.small_button("×").clicked() {
-                    self.message.clear();
-                }
-                ui.label(&self.message);
-            });
+        if self.worker.started.is_none()
+            && let Some(mode) = self.launch.take()
+        {
+            self.launch(mode);
         }
-        if self.prompt.is_some() {
+        let busy = self.worker.started.is_some();
+        ui.spacing_mut().item_spacing = egui::vec2(6., 4.);
+        ui.spacing_mut().interact_size.y = 24.;
+        ui.spacing_mut().button_padding = egui::vec2(6., 3.);
+        if self.object.is_some() {
+            ui.spacing_mut().item_spacing.y = 2.;
+        }
+        let cell_review =
+            self.prompt.is_some() && self.studio.draft.as_ref().is_some_and(|d| d.cell.is_some());
+        if self.object.is_some() && (self.prompt.is_none() || cell_review) {
+            ui.add_enabled_ui(!self.browser.review, |ui| self.section_tabs(ui));
+        }
+        let sheet = self.object.is_some()
+            && self.browser.view == 0
+            && self.studio.draft.is_none()
+            && self.prompt.is_none();
+        if !sheet
+            && (self.security.is_none()
+                || self.prompt.is_some()
+                || busy
+                || self.locked
+                || !self.message.is_empty())
+        {
+            ui.horizontal_wrapped(|ui| {
+                let space = ui.available_width();
+                if let Some(obj) = self
+                    .object
+                    .as_ref()
+                    .filter(|o| {
+                        o.kind == Kind::Table
+                            && (space >= 800.
+                                || self
+                                    .studio
+                                    .draft
+                                    .as_ref()
+                                    .is_some_and(|d| d.cell == Some(designer::Cell::Comment)))
+                    })
+                    .cloned()
+                {
+                    let reserved = if self.locked { 455. } else { 330. };
+                    ui.allocate_ui(egui::vec2(space - reserved, 24.), |ui| {
+                        self.object_heading(ui, &obj);
+                    });
+                } else {
+                    let w = (space - 420.).clamp(142., 480.);
+                    ui.allocate_ui(egui::vec2(w, 24.), |ui| {
+                        target_bar(ui, &self.p, self.object.as_ref());
+                    });
+                }
+
+                if self.locked {
+                    if self.p.readonly {
+                        ui.weak(tr!("Read only", "Salt okunur"));
+                    } else if ui
+                        .add_enabled(
+                            !busy && !self.console.transaction,
+                            egui::Button::new(tr!(
+                                "Read only · enable writes",
+                                "Salt okunur · yazmayı aç"
+                            )),
+                        )
+                        .clicked()
+                    {
+                        self.check.clear();
+                        self.prompt = Some(Prompt::Unlock);
+                    }
+                } else {
+                    let (dot, _) =
+                        ui.allocate_exact_size(egui::vec2(10., 18.), egui::Sense::hover());
+                    ui.painter()
+                        .circle_filled(dot.center(), 3.5, Color32::from_rgb(27, 151, 109));
+                    ui.small(tr!("Writable", "Yazılabilir"));
+                }
+                if ui.button("＋ SQL").clicked() {
+                    db.open = Some(Open::Sql(self.p.clone(), String::new()));
+                }
+                if self.object.is_none()
+                    && self.studio.draft.is_none()
+                    && self.security.is_none()
+                    && ui.button(tr!("Design", "Tasarla")).clicked()
+                {
+                    db.dialog = Some(Dialog::Design(Box::new(Design::new(
+                        self.p.clone(),
+                        self.object.clone(),
+                    ))));
+                }
+                if self.security.is_none()
+                    && self.p.engine != Engine::SQLite
+                    && ui.button(tr!("Accounts", "Yetkiler")).clicked()
+                {
+                    db.open = Some(Open::Security(self.p.clone(), self.object.clone()));
+                }
+                if self.security.is_none() {
+                    ui.add_enabled_ui(!busy && self.studio.draft.is_none(), |ui| {
+                        ui.menu_button("•••", |ui| self.menu(ui));
+                    });
+                }
+                if let Some(start) = self.worker.started {
+                    ui.spinner();
+                    ui.label(format!("{:.1} s", start.elapsed().as_secs_f32()));
+                    if ui.button(tr!("Stop", "Durdur")).clicked() {
+                        self.worker.cancel();
+                        self.stop_requested = true;
+                    }
+                    if self.stop_requested {
+                        ui.weak(tr!("Cancellation requested", "İptal istendi"));
+                    }
+                } else {
+                    ui.small(format!("{} ms", self.worker.elapsed.as_millis()));
+                }
+            });
+            ui.separator();
+            if !self.message.is_empty() && self.object.is_none() {
+                ui.horizontal_wrapped(|ui| {
+                    if ui.small_button("×").clicked() {
+                        self.message.clear();
+                    }
+                    ui.label(&self.message);
+                });
+            }
+        }
+        if self.prompt.is_some() && !cell_review {
             self.actions(ui, accounts);
+            return;
+        }
+        if let Some(manager) = &mut self.security {
+            if let Some(job) = ui
+                .add_enabled_ui(!busy, |ui| manager.show(ui, &self.p, db, !self.locked))
+                .inner
+            {
+                self.send(job);
+            } else if let Some(script) = manager.review.take() {
+                match sql::split(self.p.engine, &script, None) {
+                    Ok(stmts) => self.run(stmts),
+                    Err(msg) => self.message = msg,
+                }
+            }
+            return;
+        }
+        if self.object.is_none() && self.studio.draft.is_some() {
+            self.studio_body(ui, id, accounts, db);
             return;
         }
         if self.object.is_none()
@@ -1083,60 +1339,49 @@ impl Page {
         }
         let idle = self.worker.started.is_none();
         if let Some(o) = self.object.clone() {
-            ui.horizontal_wrapped(|ui| {
-                for (i, name) in [
-                    tr!("Data", "Veri"),
-                    tr!("Structure", "Yapı"),
-                    tr!("Relations", "İlişkiler"),
-                    "SQL",
-                ]
-                .iter()
-                .enumerate()
-                {
-                    ui.selectable_value(&mut self.browser.view, i, *name);
-                }
-                if ui
-                    .add_enabled(idle && !self.browser.pending(), egui::Button::new("↻  F5"))
-                    .clicked()
-                {
-                    self.cmd = Some(Command::Refresh);
-                }
-            });
+            if self.studio.needs_data && self.browser.view == 0 && idle {
+                self.studio.needs_data = false;
+                self.reload();
+            }
+            let idle = self.worker.started.is_none();
+            if self.browser.view == 0 && self.studio.draft.is_none() {
+                self.sheet_toolbar(ui, id, db, &o);
+            }
             if self.browser.limit > 0 {
-                ui.add_enabled_ui(idle, |ui| {
-                    if self.browser.review {
-                        if ui
-                            .button(tr!(
-                                "Compare with current server values",
-                                "Sunucudaki değerlerle karşılaştır"
-                            ))
-                            .clicked()
-                        {
-                            self.comparing = true;
-                            self.send(Job::Run(
-                                vec![self.browser.conflict_query(self.p.engine, &o)],
-                                1000,
-                            ));
-                        }
-                        if self.browser.preview(
-                            ui,
-                            self.p.engine,
-                            &o,
-                            self.p.environment == Environment::Live,
-                        ) && !self.locked
-                            && let Ok(queries) = self.browser.plan(self.p.engine, &o)
-                        {
-                            self.applying = true;
-                            self.send(Job::Apply(queries));
-                        }
-                    } else if self.browser.view == 0 {
-                        self.browser.show(ui, !self.locked);
-                    } else {
-                        let title = format!("{} / {}", self.p.name, o.path(self.p.engine));
-                        self.browser
-                            .structure(ui, self.p.engine, &o, &mut db.compare, &title);
+                if self.browser.view != 3
+                    && (self.browser.view != 0
+                        || self.studio.draft.is_some()
+                        || self.browser.show_ddl)
+                {
+                    self.studio_body(ui, id, accounts, db);
+                    if cell_review {
+                        crate::dialog::movable(ui.ctx(), egui::Id::new(("schema_review", id)))
+                            .show(ui.ctx(), |ui| {
+                                ui.set_width(
+                                    (ui.ctx().content_rect().width() - 90.).clamp(260., 590.),
+                                );
+                                self.actions(ui, accounts);
+                            });
                     }
-                });
+                    if self.studio.draft.is_some() {
+                        return;
+                    }
+                }
+                ui.add_enabled_ui(
+                    (idle || self.browser.saving.is_some())
+                        && !self.browser.review
+                        && !self.studio.needs_data,
+                    |ui| {
+                        if self.browser.view == 0 {
+                            self.browser.show(ui, !self.locked);
+                        }
+                    },
+                );
+                if self.browser.review {
+                    self.sheet_preview(ui, id, &o);
+                } else {
+                    self.flush_cell();
+                }
             }
             if let Some((s, t, k, v)) = self.browser.related.take() {
                 let obj = Object {
@@ -1149,10 +1394,14 @@ impl Page {
                     name: t,
                     kind: Kind::Table,
                     extra: String::new(),
+                    info: catalog::Info::default(),
                 };
                 db.open = Some(Open::Table(obj.target(&self.p), obj, Some((k, v))));
             }
-            if std::mem::take(&mut self.browser.reload) {
+            if std::mem::take(&mut self.browser.refresh) {
+                self.refresh_requested = true;
+                self.refresh_if_ready();
+            } else if std::mem::take(&mut self.browser.reload) {
                 self.reload();
             }
         } else {
@@ -1300,7 +1549,10 @@ impl Page {
                     self.browser.finish();
                     self.browser.review = self.browser.pending() && self.browser.input.is_none();
                 }
-                Command::Refresh => self.reload(),
+                Command::Refresh => {
+                    self.refresh_requested = true;
+                    self.refresh_if_ready();
+                }
                 _ => {}
             }
             return;
@@ -1341,12 +1593,37 @@ fn pressed(ctx: &Context, key: Key, mods: M) -> bool {
     ctx.input_mut(|i| i.consume_key(mods, key))
 }
 impl RustdownApp {
+    pub(crate) fn database_glyph(&self, id: u64) -> Option<glyph::Glyph> {
+        use glyph::Glyph;
+        let page = self.remote.db.pages.get(&id)?;
+        Some(if page.security.is_some() {
+            Glyph::Users
+        } else if page.object.is_some() {
+            Glyph::Data
+        } else if page.studio.draft.is_some() {
+            Glyph::Columns
+        } else {
+            Glyph::Sql
+        })
+    }
+    pub(crate) fn database_prompt_open(&self) -> bool {
+        self.remote
+            .db
+            .pages
+            .get(&self.tab().id)
+            .is_some_and(|p| p.prompt.is_some() || p.browser.review || p.browser.memo_open())
+    }
+
     pub(crate) fn database_keys(&mut self, ctx: &Context) -> bool {
         if self.remote.db.modal() {
             return true;
         }
         let id = self.tab().id;
-        if std::mem::take(&mut self.remote.db.tree_hover) && pressed(ctx, Key::F5, M::NONE) {
+        let db = &mut self.remote.db;
+        if !std::mem::take(&mut db.tree_visible) || ctx.input(|i| i.pointer.any_pressed()) {
+            db.tree_focus = false;
+        }
+        if db.tree_focus && !db.selected.is_empty() && pressed(ctx, Key::F5, M::NONE) {
             self.remote.db.refresh = true;
             return true;
         }
@@ -1364,7 +1641,27 @@ impl RustdownApp {
         if self.remote.manager || self.remote.text_edit.is_some() {
             return true;
         }
-        if ctx.input(|i| !i.raw.dropped_files.is_empty()) {
+        if p.prompt.is_none() && !p.browser.review && pressed(ctx, Key::F5, M::NONE) {
+            if p.object.is_some() || p.security.is_some() || p.studio.draft.is_some() {
+                p.refresh_requested = true;
+            } else {
+                // A SQL document may contain writes. Refresh its catalog only.
+                self.remote.db.selected.clone_from(&p.p.id);
+                self.remote.db.refresh = true;
+            }
+            return true;
+        }
+        if p.browser.memo_open() && pressed(ctx, Key::Enter, M::CTRL) {
+            p.browser.finish();
+            return true;
+        }
+        if p.security.is_some() && p.prompt.is_none() {
+            if pressed(ctx, Key::W, M::CTRL) {
+                self.close_tab_shortcut();
+            }
+            return true;
+        }
+        if p.studio.draft.is_none() && ctx.input(|i| !i.raw.dropped_files.is_empty()) {
             let file = ctx.input(|i| {
                 (i.raw.dropped_files.len() == 1)
                     .then(|| i.raw.dropped_files[0].path.clone())
@@ -1382,28 +1679,37 @@ impl RustdownApp {
             self.close_tab_shortcut();
             return true;
         }
+        if p.browser.review {
+            return true;
+        }
         if p.prompt.is_some() {
             if pressed(ctx, Key::Escape, M::NONE) {
                 p.prompt = None;
             }
             return true;
         }
+        if p.object.is_some() && p.studio.draft.is_none() && p.worker.started.is_none() {
+            p.browser.keep_tab_focus(ctx);
+        }
         for (key, mods, cmd) in [
             (Key::Enter, M::CTRL | M::SHIFT, Command::All),
             (Key::Enter, M::CTRL, Command::Run),
             (Key::S, M::CTRL, Command::Save),
             (Key::F6, M::ALT, Command::Format),
-            (Key::F5, M::NONE, Command::Refresh),
         ] {
             if pressed(ctx, key, mods) {
                 p.cmd = Some(cmd);
                 return true;
             }
         }
-        if pressed(ctx, Key::Space, M::CTRL) {
+        if pressed(ctx, Key::Space, M::CTRL | M::SHIFT) {
             p.console.suggest = !p.console.suggest;
         }
-        if p.object.is_some() && !ctx.wants_keyboard_input() && p.worker.started.is_none() {
+        if p.studio.draft.is_none()
+            && p.object.is_some()
+            && !ctx.wants_keyboard_input()
+            && p.worker.started.is_none()
+        {
             if pressed(ctx, Key::Z, M::CTRL) {
                 p.browser.undo(false);
             }
@@ -1422,10 +1728,38 @@ impl RustdownApp {
             .db
             .poll_trees(ctx, &self.remote.work.book.databases);
 
+        let active = self.tab().id;
         let remote = &mut self.remote;
         let mut changes = Vec::new();
-        for page in remote.db.pages.values_mut() {
+        for (id, page) in &mut remote.db.pages {
             page.poll();
+            page.refresh_if_ready();
+            if *id != active && !page.browser.review {
+                page.browser.finish();
+                page.flush_cell();
+            }
+            if let Some(title) = page.studio.rename.take()
+                && let Some(tab) = self.tabs.iter_mut().find(|t| t.id == *id)
+            {
+                tab.connection = Some(title);
+            }
+            if let Some(title) = self
+                .tabs
+                .iter_mut()
+                .find(|t| t.id == *id)
+                .and_then(|t| t.connection.as_mut())
+            {
+                let dirty = page.studio.has_changes()
+                    || page.browser.save_failed
+                    || page.security.as_ref().is_some_and(|s| s.pending());
+                if dirty && !page.studio.marked {
+                    title.insert_str(0, "* ");
+                }
+                if !dirty && page.studio.marked && title.starts_with("* ") {
+                    title.drain(..2);
+                }
+                page.studio.marked = dirty;
+            }
             if !page.console.transaction
                 && page.catalog_change.is_some()
                 && !remote
@@ -1455,29 +1789,85 @@ impl RustdownApp {
             }
         }
         if let Some(open) = self.remote.db.open.take() {
-            let (p, object, filter, text) = match open {
-                Open::Table(p, o, f) => (p, Some(o), f, String::new()),
-                Open::Sql(p, text) => (p, None, None, text),
+            self.remote.db.tree_focus = false;
+            let security = matches!(open, Open::Security(..));
+            let mut privilege_target = None;
+            let review = matches!(open, Open::Review(..));
+            let launch = if let Open::Launch(_, _, mode) = &open {
+                Some(*mode)
+            } else {
+                None
             };
-            let existing = object.as_ref().and_then(|o| {
+            let mut draft = None;
+            let (p, object, filter, text) = match open {
+                Open::Draft(d) => {
+                    let p = d.p.clone();
+                    draft = Some(d);
+                    (p, None, None, String::new())
+                }
+                Open::Security(p, selected) => {
+                    privilege_target = selected;
+                    (p, None, None, String::new())
+                }
+                Open::Launch(p, obj, _) => (p, obj, None, String::new()),
+                Open::Table(p, o, f) => (p, Some(o), f, String::new()),
+                Open::Sql(p, text) | Open::Review(p, text) => (p, None, None, text),
+            };
+            let existing = if security {
                 self.remote.db.pages.iter().find_map(|(id, page)| {
-                    (page.p.id == p.id
-                        && page.p.database == p.database
+                    (page.security.is_some()
+                        && page.p.id == p.id
+                        && (p.engine.mysql() || page.p.database == p.database)
                         && page.p.same_host(&p)
-                        && page.p.port == p.port
-                        && page.object.as_ref().is_some_and(|obj| {
-                            obj.name == o.name && obj.schema == o.schema && obj.kind == o.kind
-                        }))
-                    .then_some(*id)
+                        && page.p.port == p.port)
+                        .then_some(*id)
                 })
-            });
+            } else {
+                object.as_ref().and_then(|o| {
+                    self.remote.db.pages.iter().find_map(|(id, page)| {
+                        (page.p.id == p.id
+                            && page.p.database == p.database
+                            && page.p.same_host(&p)
+                            && page.p.port == p.port
+                            && page.object.as_ref().is_some_and(|obj| {
+                                obj.name == o.name && obj.schema == o.schema && obj.kind == o.kind
+                            }))
+                        .then_some(*id)
+                    })
+                })
+            };
             if let Some(id) = existing {
                 self.remote.db.focus = Some(id);
+                if let Some(o) = privilege_target
+                    && let Some(manager) = self
+                        .remote
+                        .db
+                        .pages
+                        .get_mut(&id)
+                        .and_then(|page| page.security.as_mut())
+                {
+                    manager.focus(o);
+                }
+                if let Some(mode) = launch
+                    && let Some(page) = self.remote.db.pages.get_mut(&id)
+                {
+                    if page.studio.draft.is_none() {
+                        page.launch = Some(mode);
+                    } else {
+                        page.message = tr!(
+                            "Finish the current design first",
+                            "Önce açık tasarımı tamamlayın"
+                        )
+                        .into();
+                    }
+                }
                 if let Some(filter) = filter
                     && let Some(page) = self.remote.db.pages.get_mut(&id)
                     && !page.browser.pending()
+                    && page.studio.draft.is_none()
                     && page.worker.started.is_none()
                 {
+                    page.studio.needs_data = false;
                     page.browser.navigate(filter);
                     page.reload();
                 }
@@ -1498,15 +1888,42 @@ impl RustdownApp {
                     ),
                 );
             } else {
-                let name = object.as_ref().map_or("SQL", |o| o.name.as_str());
+                let name = if let Some(d) = &draft {
+                    d.caption()
+                } else if security {
+                    tr!("Security", "Yetkiler")
+                } else {
+                    object.as_ref().map_or("SQL", |o| o.name.as_str())
+                };
                 let tab = Tab {
                     connection: Some(format!("{name}  ·  {}", p.name)),
                     ..Tab::default()
                 };
-                self.remote.db.pages.insert(
-                    tab.id,
-                    Page::new(p, object, filter, text, &self.remote.accounts, ctx),
-                );
+                let mut page = Page::new(p, object, filter, text, &self.remote.accounts, ctx);
+                page.studio.draft = draft;
+                if let Some(Launch::View(i)) = launch {
+                    page.browser.view = i;
+                } else {
+                    if let Some(Launch::Edit(view, _, _)) = launch {
+                        page.browser.view = view;
+                    }
+                    page.launch = launch;
+                }
+                if security {
+                    let mut manager = Box::<security::Security>::default();
+                    if let Some(o) = privilege_target {
+                        manager.focus(o);
+                    }
+                    page.security = Some(manager);
+                    page.send(Job::Run(security::queries(page.p.engine), 50000));
+                }
+                if review {
+                    match sql::split(page.p.engine, &page.console.text, None) {
+                        Ok(statements) => page.run(statements),
+                        Err(e) => page.message = e,
+                    }
+                }
+                self.remote.db.pages.insert(tab.id, page);
                 self.add_tab(tab);
             }
             ctx.request_repaint();
@@ -1526,17 +1943,23 @@ impl RustdownApp {
             ctx.request_repaint_after(Duration::from_millis(120));
         }
         if let Some(mut page) = db.pages.remove(&id) {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                ui.push_id(("db", id), |ui| {
-                    page.show(
-                        ui,
-                        id,
-                        db,
-                        &self.remote.accounts,
-                        &mut self.remote.work.book.databases,
-                    );
-                })
-            });
+            let style = ctx.style();
+            let surface = egui::Frame::central_panel(&style)
+                .fill(style.visuals.extreme_bg_color)
+                .inner_margin(egui::Margin::symmetric(5, 4));
+            egui::CentralPanel::default()
+                .frame(surface)
+                .show(ctx, |ui| {
+                    ui.push_id(("db", id), |ui| {
+                        page.show(
+                            ui,
+                            id,
+                            db,
+                            &self.remote.accounts,
+                            &mut self.remote.work.book.databases,
+                        );
+                    })
+                });
             db.pages.insert(id, page);
             if db.open.is_some() {
                 ctx.request_repaint();

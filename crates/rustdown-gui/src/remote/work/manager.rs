@@ -39,12 +39,7 @@ fn browsers(ui: &mut Ui, selected: &mut OpenWith) {
         });
 }
 fn primary(ui: &mut Ui, text: &str) -> bool {
-    ui.add(
-        egui::Button::new(RichText::new(text).strong().color(Color32::WHITE))
-            .min_size(egui::vec2(88., 30.))
-            .fill(Color32::from_rgb(0, 100, 182)),
-    )
-    .clicked()
+    crate::ui_style::fluent::primary(ui, text, true, false)
 }
 impl RustdownApp {
     pub(crate) fn workspace_menu(&mut self, ui: &mut Ui, page: SidebarPage) {
@@ -232,15 +227,7 @@ impl Workspace {
         let query = self.panels[i].search.trim().to_lowercase();
         let selected = self.book.find(&self.panels[i].selected);
         let height = (ui.available_height()
-            - selected.map_or(0., |p| {
-                96. + if p.kind == Kind::Browser {
-                    34.
-                } else if p.user.is_empty() {
-                    0.
-                } else {
-                    21.
-                } + if p.notes.is_empty() { 0. } else { 57. }
-            }))
+            - selected.map_or(0., |p| 138. + if p.notes.is_empty() { 0. } else { 57. }))
         .max(60.);
         egui::ScrollArea::vertical()
             .id_salt(("work_tree", i))
@@ -303,6 +290,25 @@ impl Workspace {
                     }
                     prefixes(&mut folders, &p.group);
                     lists.entry(p.group.clone()).or_default().push(p.id.clone());
+                }
+                if lists.is_empty() && folders.is_empty() {
+                    if query.is_empty() {
+                        if crate::ui_style::fluent::empty_state(
+                            ui,
+                            crate::menu::Symbol::Connect,
+                            tr!("No connections yet", "Henüz bağlantı yok"),
+                            Some(tr!("New connection", "Yeni bağlantı")),
+                        ) {
+                            self.new_profile(k);
+                        }
+                    } else {
+                        crate::ui_style::fluent::empty_state(
+                            ui,
+                            crate::menu::Symbol::Search,
+                            tr!("No results", "Sonuç yok"),
+                            None,
+                        );
+                    }
                 }
                 for id in lists.remove("").unwrap_or_default() {
                     self.row(ui, &id, 0, false, &by_id);
@@ -419,15 +425,7 @@ impl Workspace {
                     self.dialog = Some(Dialog::Edit(p.clone()));
                 }
             });
-            ui.add(egui::Label::new(RichText::new(p.address()).small().weak()).truncate())
-                .on_hover_text(p.address());
-            if p.kind == Kind::Browser {
-                if let Err(e) = credentials::row(ui, p, crate::win_ffi::copy_browser_credential) {
-                    self.error = format!("{} · {e}", tr!("Copy failed", "Kopyalanamadı"));
-                }
-            } else if !p.user.is_empty() {
-                ui.small(&p.user);
-            }
+            p.copy_fields().show(ui);
             if !p.notes.is_empty() {
                 egui::ScrollArea::vertical()
                     .id_salt(("note", i))
@@ -563,9 +561,7 @@ impl Workspace {
                 copy.name.push_str(" (2)");
                 self.dialog = Some(Dialog::Edit(copy));
             }
-            if Symbol::Path.row(ui, tr!("Copy address", "Adresi kopyala")) {
-                ui.ctx().copy_text(p.copy_address());
-            }
+            p.copy_fields().menu(ui);
             if Symbol::Favorite.row(
                 ui,
                 if p.favorite {
@@ -808,6 +804,12 @@ impl Workspace {
                                 tr!("Remember password", "Parolayı hatırla"),
                             );
                             ui.checkbox(&mut p.favorite, tr!("Favorite", "Favori"));
+                            if p.kind != Kind::Browser {
+                                ui.checkbox(
+                                    &mut p.clipboard,
+                                    tr!("Share clipboard", "Panoyu paylaş"),
+                                );
+                            }
                         });
                         if p.kind == Kind::Browser {
                             browsers(ui, &mut p.open);
@@ -827,13 +829,12 @@ impl Workspace {
                             {
                                 p.certificate = None;
                             }
-                        } else {
-                            ui.horizontal_wrapped(|ui| {
-                                ui.checkbox(
-                                    &mut p.clipboard,
-                                    tr!("Share clipboard", "Panoyu paylaş"),
-                                );
-                                if p.kind == Kind::Rdp {
+                        } else if p.kind == Kind::Rdp {
+                            ui.columns(2, |cols| {
+                                cols[0].weak(tr!("Resolution", "Çözünürlük"));
+                                cols[1].weak(tr!("Colour depth", "Renk derinliği"));
+                                {
+                                    let ui = &mut cols[0];
                                     let label = |[w, h]: [u16; 2]| format!("{w} × {h}");
                                     let auto = tr!("Automatic", "Otomatik");
                                     let automatic = ui.input(|i| i.viewport().monitor_size).map_or_else(
@@ -841,6 +842,7 @@ impl Workspace {
                                         |screen| format!("{auto} · {}",label(display::rdp_resolution(None,Some(screen),screen,ui.ctx().pixels_per_point())))
                                     );
                                     egui::ComboBox::from_id_salt("rdp_resolution")
+                                        .width(ui.available_width())
                                         .selected_text(
                                             p.resolution.map_or_else(|| automatic.clone(), label),
                                         )
@@ -870,6 +872,19 @@ impl Workspace {
                                             "Otomatik, bağlantı açılırken pencerenin bulunduğu monitörün çözünürlüğünü kullanır."
                                         ));
                                 }
+                                egui::ComboBox::from_id_salt("rdp_color_depth")
+                                    .width(cols[1].available_width())
+                                    .selected_text(p.color_depth.label())
+                                    .show_ui(&mut cols[1], |ui| {
+                                        for depth in RdpColorDepth::ALL {
+                                            ui.selectable_value(&mut p.color_depth, depth, depth.label());
+                                        }
+                                    })
+                                    .response
+                                    .on_hover_text(tr!(
+                                        "Applies on the next connection. Default is 16-bit.",
+                                        "Sonraki bağlantıda uygulanır. Varsayılan 16 bittir."
+                                    ));
                             });
                         }
                         ui.weak(tr!("Notes", "Notlar"));

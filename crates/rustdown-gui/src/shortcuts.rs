@@ -72,6 +72,8 @@ pub(crate) fn name(cmd: &AppCommand) -> &'static str {
         C::SaveAll => tr!("Save all", "Tümünü kaydet"),
         C::CloseActiveTab => tr!("Close tab", "Sekmeyi kapat"),
         C::QuickOpen => tr!("Quick open…", "Hızlı aç…"),
+        #[cfg(windows)]
+        C::QuickAccess => crate::quick_access::title(),
         C::NextTab => tr!("Next tab", "Sonraki sekme"),
         C::PrevTab => tr!("Previous tab", "Önceki sekme"),
         C::Tool(t) => t.label(),
@@ -190,6 +192,11 @@ pub(crate) fn display(ctx: &egui::Context, key: Binding) -> String {
 }
 
 impl Shortcuts {
+    #[cfg(windows)]
+    pub(crate) fn binding(&self, base: Binding) -> Binding {
+        self.bindings.get(base)
+    }
+
     pub(crate) fn shortcut_for(&self, cmd: &AppCommand) -> Option<Binding> {
         if let AppCommand::Tool(t) = cmd
             && let Some((_, key)) = self.bindings.1.iter().find(|(tool, _)| t == tool)
@@ -206,6 +213,8 @@ impl Shortcuts {
             .filter_map(|(a, b)| {
                 // Older profiles used Ctrl+Shift+L as the task-list identifier.
                 let base = match a.as_str() {
+                    "Ctrl+Space" => "Ctrl+Shift+Space",
+                    "quick_access" => "Ctrl+Space",
                     "Ctrl+Shift+P" => "Ctrl+Alt+P",
                     "command_palette" => "Ctrl+Shift+P",
                     "Ctrl+Shift+L" => "Alt+Shift+L",
@@ -270,6 +279,9 @@ impl Shortcuts {
             .iter()
             .map(|&(a, b)| {
                 let mut base = encode(a);
+                if base == "Ctrl+Space" {
+                    "quick_access".clone_into(&mut base);
+                }
                 if base == "Ctrl+Shift+P" {
                     "command_palette".clone_into(&mut base);
                 }
@@ -409,6 +421,34 @@ impl Shortcuts {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    #[test]
+    fn legacy_completion_and_quick_access_keep_separate_assignments() {
+        let saved = Saved::from([("Ctrl+Space".into(), "F9".into())]);
+        let mut keys = Shortcuts::load(&saved);
+        assert_eq!(
+            keys.shortcut_for(&AppCommand::QuickAccess),
+            decode("Ctrl+Space")
+        );
+        assert!(
+            keys.bindings
+                .set(
+                    crate::quick_access::SHORTCUT,
+                    Binding::new(Modifiers::ALT, Key::F9)
+                )
+                .is_ok()
+        );
+        let restored = Shortcuts::load(&keys.save());
+        assert_eq!(
+            restored.shortcut_for(&AppCommand::QuickAccess),
+            decode("Alt+F9")
+        );
+        assert_eq!(
+            restored.shortcut_for(&AppCommand::Tool(Tool::Complete)),
+            decode("F9")
+        );
+    }
+
     #[test]
     fn code_defaults_preserve_existing_user_keys() {
         let saved = Saved::from([("Ctrl+D".into(), "F8".into())]);

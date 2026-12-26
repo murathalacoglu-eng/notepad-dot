@@ -757,12 +757,20 @@ impl RustdownApp {
             );
         });
         #[cfg(windows)]
-        if plain_row(
+        self.menu_entry(
             ui,
             crate::quick_access::title(),
             Mark::Check(self.quick_access.active(self.tab().id)),
+            true,
+            AppCommand::QuickAccess,
+        );
+        #[cfg(windows)]
+        if plain_row(
+            ui,
+            crate::network::title(),
+            Mark::Check(self.network.active(self.tab().id)),
         ) {
-            self.open_quick_access();
+            self.open_network();
         }
         for (label, checked, cmd) in [
             (

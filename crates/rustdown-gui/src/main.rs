@@ -89,6 +89,8 @@ mod menu;
 mod mermaid;
 mod multi;
 mod nav;
+#[cfg(windows)]
+mod network;
 mod preferences;
 mod print;
 #[cfg(windows)]
@@ -438,6 +440,8 @@ struct RustdownApp {
     #[cfg(windows)]
     quick_access: quick_access::Launcher,
     #[cfg(windows)]
+    network: network::Center,
+    #[cfg(windows)]
     close_to_tray: bool,
     quick_open: Option<quick_open::QuickOpen>,
     /// About → Reset settings asked; waiting for the answer.
@@ -527,6 +531,8 @@ impl Default for RustdownApp {
             focus_entered_at: None,
             #[cfg(windows)]
             quick_access: quick_access::Launcher::default(),
+            #[cfg(windows)]
+            network: network::Center::default(),
             #[cfg(windows)]
             close_to_tray: true,
             quick_open: None,
@@ -728,8 +734,11 @@ impl eframe::App for RustdownApp {
         self.tick_spelling(ctx);
         self.poll_pdf_export(ctx);
         #[cfg(windows)]
-        let work_keys =
-            self.database_keys(ctx) || self.quick_access_input(ctx) || self.workspace_keys(ctx);
+        let work_keys = self.quick_access_shortcut(ctx)
+            || self.network_input(ctx)
+            || self.database_keys(ctx)
+            || self.quick_access_input(ctx)
+            || self.workspace_keys(ctx);
         #[cfg(not(windows))]
         let work_keys = false;
         if !work_keys {
@@ -772,6 +781,8 @@ impl eframe::App for RustdownApp {
         self.database_frame(ctx);
         #[cfg(windows)]
         self.quick_access_frame(ctx);
+        #[cfg(windows)]
+        self.network_frame(ctx);
         if self.tab().connection.is_none() {
             self.show_content_panels(ctx);
         }

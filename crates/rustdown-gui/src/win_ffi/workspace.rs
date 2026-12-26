@@ -208,7 +208,7 @@ impl RdpControl {
         }
         put(&client, "DesktopWidth", width.clamp(800, 8192))?;
         put(&client, "DesktopHeight", height.clamp(600, 8192))?;
-        put(&client, "ColorDepth", 32_i32)?;
+        put(&client, "ColorDepth", p.color_depth as i32)?;
         let adv = IDispatch::try_from(&get(&client, "AdvancedSettings9")?)?;
         put(&adv, "RDPPort", i32::from(p.port))?;
         put(&adv, "EnableCredSspSupport", true)?;
@@ -903,8 +903,16 @@ mod tests {
         p.password = "dummy".into();
         p.port = 3389;
         p.clipboard = true;
-        for (w, h) in [(2560, 1440), (1440, 2560), (5120, 1440)] {
+        for (depth, (w, h)) in crate::remote::work::RdpColorDepth::ALL.into_iter().zip([
+            (1024, 768),
+            (1280, 720),
+            (2560, 1440),
+            (1440, 2560),
+            (5120, 1440),
+        ]) {
+            p.color_depth = depth;
             let mut c = RdpControl::new(host.0.0 as isize, &p, w, h)?;
+            assert_eq!(i32::try_from(&get(&c.client, "ColorDepth")?)?, depth as i32);
             let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(320., 180.));
             for area in [Some(rect), None, Some(rect)] {
                 c.place(area, 1., None, None);

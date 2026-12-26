@@ -539,14 +539,16 @@ impl Remote {
     fn account_rows(&mut self, ui: &mut egui::Ui) {
         ui.separator();
         if !self.accounts.iter().any(|a| self.ftp_row(a)) {
-            ui.vertical_centered(|ui| {
-                ui.add_space(14.);
-                if ui.button(tr!("New connection", "Yeni bağlantı")).clicked() {
-                    self.manager = true;
-                    self.message.clear();
-                    self.draft = Some(super::Account::new());
-                }
-            });
+            if crate::ui_style::fluent::empty_state(
+                ui,
+                crate::menu::Symbol::Connect,
+                tr!("No connections yet", "Henüz bağlantı yok"),
+                Some(tr!("New connection", "Yeni bağlantı")),
+            ) {
+                self.manager = true;
+                self.message.clear();
+                self.draft = Some(super::Account::new());
+            }
             return;
         }
         let height = if self.active.is_some() {
@@ -855,6 +857,9 @@ impl Remote {
         };
         let readonly = a.readonly;
         let shell = cfg!(windows) && a.shell_enabled();
+        #[cfg(windows)]
+        a.copy_fields().footer(ui, &a.name, None);
+        let pane_bottom = ui.available_rect_before_wrap().bottom();
         let root = a.root.clone();
         let local = (!a.local.is_empty()).then(|| PathBuf::from(&a.local));
         let dir = self
@@ -1148,6 +1153,7 @@ impl Remote {
         }
         let mut rect = ui.max_rect();
         rect.min.y = top;
+        rect.max.y = pane_bottom;
         if self.drop_target.is_none()
             || self
                 .drag_pos
@@ -1508,6 +1514,28 @@ mod toolbar_tests {
         assert!(h.ctx.read_response(row("/other")).is_some());
         assert!(h.ctx.read_response(row("/akdiltercume.com/www")).is_some());
         assert!(app.remote.queue.is_empty());
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn ftp_drop_area_ends_before_the_connection_footer() -> Result<(), &'static str> {
+        let ctx = crate::test_harness::Harness::new().ctx;
+        let mut remote = Remote::default();
+        let mut account = crate::remote::Account::new();
+        account.host = "ftp.invalid".into();
+        account.name = "Sample".into();
+        let id = account.id.clone();
+        remote.accounts.push(account);
+        remote.active = Some(id.clone());
+        remote.views.insert(id, View::default());
+        let output = ctx.run(crate::diagnostics::diagnostics_raw_input(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| remote.panel(ui));
+        });
+        let address =
+            crate::test_harness::find_text(&output, "ftp.invalid:22").ok_or("missing host")?;
+        let (area, _, _) = remote.drop_target.ok_or("missing drop area")?;
+        assert!(area.is_positive() && area.bottom() < address.top());
         Ok(())
     }
 

@@ -59,6 +59,42 @@ use windows_sys::Win32::{
 /// In/out buffer size of each pipe instance; requests are usually far smaller.
 const PIPE_BUFFER_SIZE: u32 = 4096;
 
+/// Aggregate idle and total CPU time for a pair of low-frequency samples.
+#[allow(unsafe_code)]
+pub(crate) fn cpu_times() -> Option<(u64, u64)> {
+    use windows_sys::Win32::System::Threading::GetSystemTimes;
+    let mut idle = FILETIME::default();
+    let mut kernel = FILETIME::default();
+    let mut user = FILETIME::default();
+    // SAFETY: three distinct, initialized, writable FILETIME values are valid for the call.
+    if unsafe { GetSystemTimes(&raw mut idle, &raw mut kernel, &raw mut user) } == 0 {
+        return None;
+    }
+    let ticks = |v: FILETIME| (u64::from(v.dwHighDateTime) << 32) | u64::from(v.dwLowDateTime);
+    Some((ticks(idle), ticks(kernel).checked_add(ticks(user))?))
+}
+
+/// Time since the last input in this Windows session. No input content is read.
+#[allow(unsafe_code)]
+pub(crate) fn session_idle() -> Option<Duration> {
+    use windows_sys::Win32::{
+        System::SystemInformation::GetTickCount,
+        UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
+    };
+    let mut last = LASTINPUTINFO {
+        cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+        dwTime: 0,
+    };
+    // SAFETY: the structure is initialized and writable. Both timestamps use 32-bit ticks.
+    unsafe {
+        if GetLastInputInfo(&raw mut last) == 0 {
+            return None;
+        }
+        let elapsed = GetTickCount().wrapping_sub(last.dwTime);
+        (elapsed < u32::MAX / 2).then(|| Duration::from_millis(u64::from(elapsed)))
+    }
+}
+
 /// Run shell lookups on a dedicated apartment, never the paint thread.
 #[allow(unsafe_code)]
 pub(crate) fn icon_worker(work: impl FnOnce()) {
@@ -693,7 +729,7 @@ pub(crate) fn set_clipboard_html_and_text(html: &str, text: &str) -> io::Result<
 /// Mark credentials before publishing the text, so the clipboard monitor
 /// cannot put them in Windows history or sync them to another device.
 #[allow(unsafe_code)]
-pub(crate) fn copy_browser_credential(text: &str) -> io::Result<()> {
+pub(crate) fn copy_connection_value(text: &str) -> io::Result<()> {
     if text.is_empty() || text.contains('\0') {
         return Err(io::ErrorKind::InvalidInput.into());
     }

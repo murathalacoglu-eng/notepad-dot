@@ -1,4 +1,11 @@
 use super::*;
+mod actions;
+mod choices;
+mod memo;
+mod records;
+mod refresh;
+pub(super) mod schema;
+mod sheet;
 use std::fmt::Write as _;
 #[derive(Clone, Default)]
 struct Changes {
@@ -56,11 +63,30 @@ impl Filter {
         }
     }
 }
+struct Interaction {
+    sheet: egui::Id,
+    next: Option<(usize, usize)>,
+    expand: Option<egui::Rect>,
+}
+impl Interaction {
+    const fn new(sheet: egui::Id) -> Self {
+        Self {
+            sheet,
+            next: None,
+            expand: None,
+        }
+    }
+}
 #[derive(Default)]
 pub struct Browser {
     pub table: Table,
     pub data: Arc<Grid>,
     pub view: usize,
+    pub column: Option<usize>,
+    pub(super) column_action: Option<usize>,
+    pub(super) focus_cell: bool,
+    pub(super) show_ddl: bool,
+    reveal: bool,
     changes: Changes,
     undo: Vec<Changes>,
     redo: Vec<Changes>,
@@ -73,24 +99,49 @@ pub struct Browser {
     order: Vec<usize>,
     hidden: BTreeSet<usize>,
     widths: BTreeMap<usize, f32>,
+    fit_widths: Vec<f32>,
     selected: Option<(usize, usize)>,
     editing: Option<(usize, usize, String)>,
     focus: bool,
+    memo: Option<egui::Rect>,
+    autosave: std::collections::VecDeque<(usize, usize)>,
+    pub(super) saving: Option<(usize, usize)>,
+    pub(super) save_failed: bool,
+    pasted: Option<(usize, usize)>,
     scroll_to_end: bool,
+    cards: bool,
+    paste_records_until: Option<f64>,
     pub review: bool,
     review_part: usize,
     pub confirmation: String,
     pub reload: bool,
+    pub(super) refresh: bool,
+    bookmark: Option<refresh::Bookmark>,
     pub input: Option<Grid>,
     pub error: String,
     pub related: Option<(String, String, String, String)>,
     pub template: Option<String>,
     pub comparison: Option<Arc<Grid>>,
-    zoom: f32,
+    pub(super) schema: schema::Inspector,
 }
 impl Browser {
-    pub const fn selected_reset(&mut self) {
+    #[cfg(test)]
+    pub(super) const fn selection(&self) -> Option<(usize, usize)> {
+        self.selected
+    }
+    pub fn reset_schema(&mut self) {
+        let view = self.view;
+        *self = Self::default();
+        self.view = view;
+    }
+    pub fn selected_reset(&mut self) {
+        self.fit_widths = (0..self.table.columns.len())
+            .map(|c| self.fit_width(c))
+            .collect();
         self.selected = None;
+        self.editing = None;
+        self.memo = None;
+        self.reveal = false;
     }
     pub fn navigate(&mut self, (name, value): (String, String)) {
         if let Some(col) = self.table.columns.iter().position(|c| c.name == name) {
@@ -105,9 +156,13 @@ impl Browser {
         }
     }
     pub fn init(&mut self, t: Table, filter: Option<(String, String)>) {
+        if self.limit != 0 {
+            self.reconcile(t);
+            return;
+        }
         self.order = (0..t.columns.len()).collect();
-        self.limit = 200;
-        self.zoom = 1.;
+        self.limit = 1000;
+
         if let Some((name, value)) = filter
             && let Some(col) = t.columns.iter().position(|c| c.name == name)
         {
@@ -121,7 +176,10 @@ impl Browser {
     }
     pub fn pending(&self) -> bool {
         self.changes.count(self.data.rows.len()) != 0
-            || self.editing.is_some()
+            || self
+                .editing
+                .as_ref()
+                .is_some_and(|(r, c, v)| self.value(*r, *c).unwrap_or_default() != v)
             || self.input.is_some()
     }
     fn checkpoint(&mut self) {
@@ -135,7 +193,7 @@ impl Browser {
         self.review = false;
     }
     pub fn undo(&mut self, redo: bool) {
-        if self.editing.is_some() {
+        if self.editing.is_some() || self.saving.is_some() {
             return;
         }
         let (a, b) = if redo {
@@ -150,6 +208,13 @@ impl Browser {
         }
     }
     pub fn clear(&mut self) {
+        if self.saving.is_some() {
+            return;
+        }
+        self.memo = None;
+        self.autosave.clear();
+        self.pasted = None;
+        self.save_failed = false;
         self.confirmation.clear();
         self.changes = Changes::default();
         self.undo.clear();
@@ -268,19 +333,25 @@ impl Browser {
         }
     }
     fn begin(&mut self, r: usize, c: usize) {
-        if self.table.columns[c].generated || self.changes.deleted.contains(&r) {
+        if !self.can_edit_cell(r, c) || !self.allow_row(r) {
             return;
         }
+        self.selected = Some((r, c));
         self.editing = Some((r, c, self.value(r, c).unwrap_or_default().into()));
         self.focus = true;
     }
     pub fn finish(&mut self) {
+        self.memo = None;
+        if let Some((r, c)) = self.pasted.take() {
+            self.queue_cell(r, c);
+        }
         if let Some((r, c, v)) = self.editing.take()
             // An untouched NULL or DEFAULT is not an explicit empty string.
             && self.value(r, c).unwrap_or_default() != v
         {
             self.checkpoint();
             self.set(r, c, Some(v));
+            self.queue_cell(r, c);
         }
     }
     pub fn editable(&self) -> bool {
@@ -294,21 +365,42 @@ impl Browser {
                 .eq(&self.data.names)
     }
     pub fn plan(&self, e: Engine, o: &Object) -> Result<Vec<Query>> {
+        self.plan_for(e, o, None)
+    }
+    fn plan_for(&self, e: Engine, o: &Object, only: Option<(usize, usize)>) -> Result<Vec<Query>> {
         if !self.editable() {
             return Err(invalid());
+        }
+        if o.kind != Kind::Table || (self.table.myisam() && !e.mysql()) {
+            return Err(invalid());
+        }
+        if only.is_none() && self.table.myisam() && self.changes.count(self.data.rows.len()) > 1 {
+            return Err(tr!(
+                "MyISAM · Save one record at a time",
+                "MyISAM · Her kaydı ayrı kaydedin"
+            )
+            .into());
         }
         let path = o.path(e);
         let mut result = vec![];
         let base = self.data.rows.len();
-        for r in 0..base + self.changes.added {
+        let keyed = self.has_key();
+        let rows = only.map_or(0..base + self.changes.added, |(row, _)| row..row + 1);
+        for r in rows {
             let insert = r >= base;
             let delete = self.changes.deleted.contains(&r);
+            if only.is_some() && (delete || insert) {
+                return Err(invalid());
+            }
             let mut params = vec![];
             let mut cols = vec![];
             let mut args = vec![];
             let mut conditions = vec![];
             if !delete {
                 for (&(_, i), v) in self.changes.cells.range((r, 0)..=(r, usize::MAX)) {
+                    if only.is_some_and(|(_, col)| col != i) {
+                        continue;
+                    }
                     let c = &self.table.columns[i];
                     if c.generated || (!c.nullable && v.is_none()) {
                         return Err(format!("#{} · {} · NULL", r + 1, c.name));
@@ -360,14 +452,30 @@ impl Browser {
                     args.join(", ")
                 )
             } else {
+                let start = params.len();
+                if self.data.rows[r].len() != self.table.columns.len() {
+                    return Err(invalid());
+                }
                 for (i, c) in self.table.columns.iter().enumerate() {
+                    // For a keyed update compare only the primary key and the
+                    // original values being edited. Unrelated concurrent
+                    // changes must neither be overwritten nor cause a conflict.
+                    if keyed
+                        && !delete
+                        && !c.key
+                        && (only.is_some_and(|(_, col)| col != i)
+                            || !self.changes.cells.contains_key(&(r, i)))
+                    {
+                        continue;
+                    }
                     let name = e.ident(&c.name);
                     let old = &self.data.rows[r][i];
                     if old.is_some() {
                         params.push(old.clone());
                         let arg = e.placeholder(params.len());
                         conditions.push(if e.mysql() {
-                            format!("BINARY {name} = BINARY {arg}")
+                            // Compare in the connection encoding even for latin1 columns.
+                            format!("BINARY CONVERT({name} USING utf8mb4) = BINARY {arg}")
                         } else if e == Engine::PostgreSQL {
                             format!("CAST({name} AS text) = {arg}")
                         } else {
@@ -379,7 +487,15 @@ impl Browser {
                         conditions.push(format!("{name} IS NULL"));
                     }
                 }
-                let clause = conditions.join(" AND ");
+                let mut clause = conditions.join(" AND ");
+                // Materialize at most two matches in the SAME statement. An
+                // affected-row check after the write cannot undo MyISAM changes.
+                if e.mysql() && !keyed {
+                    params.extend_from_within(start..);
+                    clause = format!(
+                        "({clause}) AND 1 = (SELECT COUNT(*) FROM (SELECT 1 FROM {path} WHERE {clause} LIMIT 2) AS np_matches) LIMIT 1"
+                    );
+                }
                 if delete {
                     format!("DELETE FROM {path} WHERE {clause}")
                 } else {
@@ -399,6 +515,15 @@ impl Browser {
     pub fn preview(&mut self, ui: &mut Ui, e: Engine, o: &Object, live: bool) -> bool {
         let commands = self.plan(e, o);
         let mut yes = false;
+        if self.table.myisam() {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                tr!(
+                    "MyISAM · Changes cannot be rolled back.",
+                    "MyISAM · Kaydedilen değişiklik geri alınamaz."
+                ),
+            );
+        }
         ui.horizontal_wrapped(|ui| {
             ui.strong(format!(
                 "{} · {}",
@@ -480,12 +605,17 @@ impl Browser {
                     }
                 }
                 if let Ok(q) = commands {
-                    for statement in q.into_iter().skip(start).take(100) {
-                        ui.monospace(statement.text);
-                    }
+                    ui.collapsing("SQL", |ui| {
+                        for statement in q.into_iter().skip(start).take(100) {
+                            ui.monospace(statement.text);
+                        }
+                    });
                 }
             });
         yes
+    }
+    pub(super) fn has_key(&self) -> bool {
+        self.table.columns.iter().any(|c| c.key)
     }
     pub fn conflict_query(&self, e: Engine, o: &Object) -> String {
         let keys = self.keys();
@@ -572,18 +702,6 @@ impl Browser {
                 self.filters.remove(i);
                 self.reset();
             }
-            ui.menu_button(tr!("Columns", "Sütunlar"), |ui| {
-                for (i, c) in self.table.columns.iter().enumerate() {
-                    let mut on = !self.hidden.contains(&i);
-                    if ui.checkbox(&mut on, &c.name).changed() {
-                        if on {
-                            self.hidden.remove(&i);
-                        } else {
-                            self.hidden.insert(i);
-                        }
-                    }
-                }
-            });
         });
     }
     fn stage(&mut self, ui: &mut Ui) {
@@ -622,6 +740,15 @@ impl Browser {
             });
         });
         if add {
+            if self.table.myisam() && input.rows.len() > 1 {
+                self.error = tr!(
+                    "MyISAM · Save one record at a time",
+                    "MyISAM · Her kaydı ayrı kaydedin"
+                )
+                .into();
+                self.input = None;
+                return;
+            }
             let mapping = input
                 .names
                 .iter()
@@ -660,454 +787,847 @@ impl Browser {
             self.input = None;
         }
     }
-    pub fn show(&mut self, ui: &mut Ui, write: bool) {
-        if !self.error.is_empty() {
-            ui.colored_label(ui.visuals().error_fg_color, &self.error);
-        }
-        if self.input.is_some() {
-            self.stage(ui);
+    fn paint_value(
+        &mut self,
+        ui: &mut Ui,
+        interaction: &mut Interaction,
+        row: usize,
+        c: usize,
+        width: f32,
+        edit: bool,
+    ) {
+        let added = row >= self.data.rows.len();
+        let del = self.changes.deleted.contains(&row);
+        let line = schema::line(ui);
+        if !ui.is_rect_visible(egui::Rect::from_min_size(
+            ui.next_widget_position(),
+            egui::vec2(width, 22.),
+        )) {
+            ui.allocate_space(egui::vec2(width, 22.));
             return;
         }
-        let edit = write && self.editable() && ui.is_enabled();
-        let base = self.data.rows.len();
-        let count = self.changes.count(base);
-        ui.add_enabled_ui(!self.pending(), |ui| self.filter_ui(ui));
-        ui.horizontal_wrapped(|ui|{
-if edit{
-if ui.button(tr!("＋ Row","＋ Satır")).clicked(){self.finish();
-self.checkpoint();
-self.changes.added+=1;
-self.selected=Some((base+self.changes.added-1,0));
-self.scroll_to_end=true;
-}
-if ui.button("↶").on_hover_text("Ctrl+Z").clicked(){self.undo(false)}
-if ui.button("↷").on_hover_text("Ctrl+Y").clicked(){self.undo(true)}
-if count>0{
-if ui.button(format!("{} · {}  Ctrl+S",count,tr!("Review","İncele"))).clicked(){self.finish();
-self.review=true;
-}
-if ui.button(tr!("Discard","Vazgeç")).clicked(){self.clear();}
-}
-}else{ui.weak(tr!("Read only · editing needs a writable transactional table, primary key and complete values","Salt okunur · düzenlemek için yazılabilir tablo, işlem desteği, tam değerler ve birincil anahtar gerekir"));
-}
-ui.add_enabled_ui(!self.pending(),|ui|{ui.horizontal(|ui|{
-if ui.add_enabled(self.offset>0,egui::Button::new("‹")).clicked(){self.page(false);}
-ui.label(format!("{}–{}",self.offset+usize::from(base>0),self.offset+base));
-if ui.add_enabled(self.data.truncated&&base>0,egui::Button::new("›")).clicked(){self.page(true);
-}
-egui::ComboBox::from_id_salt("page_size").width(62.).selected_text(self.limit.to_string()).show_ui(ui,|ui|{for n in [50,200,500,1000]{if ui.selectable_value(&mut self.limit,n,n.to_string()).changed(){self.reset();
-}}});
-if self.keys().is_empty(){ui.weak(tr!("Unstable order","Sıra değişebilir"));}
-});});
-});
-        if edit
-            && !ui.ctx().wants_keyboard_input()
-            && let Some((r, c)) = self.selected
+        if self.memo.is_none()
+            && let Some((r, k, v)) = &mut self.editing
+            && (*r, *k) == (row, c)
         {
-            if ui.input(|i| i.key_pressed(egui::Key::F2)) {
-                self.begin(r, c);
+            let id = interaction.sheet.with(("cell", row, c));
+            let focus = std::mem::take(&mut self.focus);
+            if focus {
+                ui.memory_mut(|m| m.request_focus(id));
             }
-            if let Some(text) = ui.input(|i| {
-                i.events.iter().find_map(|event| {
-                    if let egui::Event::Paste(s) = event {
-                        Some(s.clone())
-                    } else {
-                        None
-                    }
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 22.), egui::Sense::hover());
+            let paint = ui.painter_at(rect);
+            paint.rect_filled(rect, 0., ui.visuals().extreme_bg_color);
+            let response = ui.place(
+                rect,
+                TextEdit::singleline(v)
+                    .id(id)
+                    .frame(false)
+                    .margin(egui::vec2(5., 1.))
+                    .desired_width(width)
+                    .clip_text(true),
+            );
+            paint.rect_stroke(
+                rect,
+                0.,
+                (1.5, ui.visuals().hyperlink_color),
+                egui::StrokeKind::Inside,
+            );
+            if !focus && response.lost_focus() {
+                self.finish();
+            }
+            return;
+        }
+        let changed = self.changes.cells.contains_key(&(row, c));
+        let value = self.value(row, c);
+        let mut txt = RichText::new(value.map_or_else(
+            || {
+                if added && !changed {
+                    "DEFAULT".into()
+                } else {
+                    "NULL".into()
+                }
+            },
+            |s| {
+                s.chars()
+                    .take(180)
+                    .collect::<String>()
+                    .replace(['\n', '\r'], " ")
+            },
+        ));
+        if value.is_none() {
+            txt = txt.italics().weak();
+        }
+        if del {
+            txt = txt.strikethrough().color(ui.visuals().error_fg_color);
+        } else if added || changed {
+            txt = txt
+                .color(if added {
+                    Color32::from_rgb(25, 157, 111)
+                } else {
+                    ui.visuals().hyperlink_color
                 })
-            }) {
-                if text.contains(['\t', '\n']) {
-                    let mut grid = Grid::default();
-                    for line in text.lines() {
-                        grid.push(line.split('\t').map(|s| Some(s.into())).collect(), 5000);
-                    }
-                    let len = grid.rows.iter().map(Vec::len).max().unwrap_or_default();
-                    if grid.truncated || len > 512 {
-                        self.error = "5000 × 512".into();
+                .strong();
+        }
+        let (rect, b) = ui.allocate_exact_size(egui::vec2(width, 22.), egui::Sense::click());
+        let paint = ui.painter_at(rect);
+        let active = self.selected == Some((row, c));
+        txt = txt.size(13.);
+        if active && self.memo.is_some() {
+            self.memo = Some(rect);
+        }
+        let fill = schema::paper(
+            ui,
+            active,
+            self.selected.is_some_and(|(r, _)| r == row),
+            b.hovered(),
+        );
+        paint.rect_filled(rect, 0., fill);
+        paint.hline(rect.x_range(), rect.bottom() - 0.5, line);
+        paint.vline(rect.right() - 0.5, rect.y_range(), line);
+        if active {
+            paint.rect_stroke(
+                rect,
+                0.,
+                egui::Stroke::new(1., ui.visuals().hyperlink_color),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let galley = egui::WidgetText::from(txt).into_galley(
+            ui,
+            Some(egui::TextWrapMode::Truncate),
+            width - 10.,
+            egui::TextStyle::Body,
+        );
+        let right = numeric(&self.table.columns[c].ty);
+        let x = if right {
+            rect.right() - 5. - galley.size().x
+        } else {
+            rect.left() + 5.
+        };
+        paint.galley(
+            egui::pos2(x, galley.size().y.mul_add(-0.5, rect.center().y)),
+            galley,
+            ui.visuals().text_color(),
+        );
+        let eligible = edit && self.can_edit_cell(row, c);
+        let choice = eligible && choices::supports(&self.table.columns[c].ty);
+        let long = eligible && self.is_memo(c);
+        let arrow = egui::Rect::from_min_max(
+            egui::pos2(rect.right() - 20., rect.top()),
+            rect.right_bottom(),
+        );
+        if (long || choice) && (active || b.hovered()) {
+            paint.rect_filled(arrow.shrink(1.), 1., ui.visuals().hyperlink_color);
+            paint.text(
+                arrow.center(),
+                egui::Align2::CENTER_CENTER,
+                "▾",
+                egui::FontId::proportional(15.),
+                Color32::WHITE,
+            );
+        }
+        if b.clicked() || b.secondary_clicked() {
+            self.finish();
+            self.selected = Some((row, c));
+        }
+        let open = eligible
+            && ui.is_enabled()
+            && (b.double_clicked()
+                || ((long || choice)
+                    && b.clicked()
+                    && b.interact_pointer_pos().is_some_and(|p| arrow.contains(p))));
+        if choice && self.choices(&b, row, c, open) {
+            return;
+        }
+        if open {
+            if long {
+                interaction.expand = Some(rect);
+            }
+            interaction.next = Some((row, c));
+        }
+        b.context_menu(|ui| {
+            let v = self.value(row, c).map(str::to_owned);
+            crate::menu::popup_style(ui.style_mut());
+            use crate::menu::Symbol as S;
+            if S::Refresh.key(ui, tr!("Refresh", "Yenile"), "F5", !self.pending()) {
+                self.refresh = true;
+                ui.close();
+            }
+            ui.separator();
+            if S::Copy.key(ui, tr!("Copy", "Kopyala"), "Ctrl+C", true) {
+                ui.ctx()
+                    .copy_text(v.clone().unwrap_or_else(|| "NULL".into()));
+                ui.close();
+            }
+            if S::Duplicate.row(ui, tr!("Copy row", "Satırı kopyala")) {
+                self.copy_record(ui, row, false);
+                ui.close();
+            }
+            if S::SelectAll.key(
+                ui,
+                tr!("Copy row with headers", "Satırı başlıklarla kopyala"),
+                "Ctrl+Shift+C",
+                true,
+            ) {
+                self.copy_record(ui, row, true);
+                ui.close();
+            }
+            self.record_actions(ui, row, c, edit);
+            if edit && S::Add.key(ui, tr!("Append record", "Kayıt ekle"), "Insert", true) {
+                self.append();
+                ui.close();
+            }
+            if edit
+                && !added
+                && ui
+                    .button(if del {
+                        tr!("Undo deletion", "Silmeyi geri al")
                     } else {
-                        grid.names = (c..c + len)
-                            .map(|i| {
-                                self.table
-                                    .columns
-                                    .get(i)
-                                    .map(|c| c.name.clone())
-                                    .unwrap_or_default()
-                            })
-                            .collect();
-                        self.input = Some(grid);
-                    }
-                } else if !self.table.columns[c].generated {
+                        tr!("Mark row for deletion", "Satırı silmek için işaretle")
+                    })
+                    .clicked()
+            {
+                self.toggle_deleted(row);
+                ui.close();
+            }
+            if edit && self.can_edit_cell(row, c) {
+                if crate::menu::Symbol::Edit.key(ui, tr!("Edit", "Düzenle"), "F2", true) {
+                    interaction.next = Some((row, c));
+                    ui.close();
+                }
+                if ui
+                    .add_enabled(
+                        self.table.columns[c].nullable,
+                        egui::Button::new("NULL").shortcut_text("Ctrl+0"),
+                    )
+                    .clicked()
+                {
+                    self.pick(row, c, None);
+                    ui.close();
+                }
+                let number = numeric(&self.table.columns[c].ty);
+                if ui
+                    .button(if number {
+                        tr!("Set to zero", "Sıfır ata")
+                    } else {
+                        tr!("Empty text", "Boş metin")
+                    })
+                    .clicked()
+                {
+                    self.pick(
+                        row,
+                        c,
+                        Some(if number {
+                            "0".to_owned()
+                        } else {
+                            String::new()
+                        }),
+                    );
+                    ui.close();
+                }
+                if added && ui.button("DEFAULT").clicked() {
                     self.checkpoint();
-                    self.set(r, c, Some(text));
+                    self.changes.cells.remove(&(row, c));
+                    ui.close();
                 }
             }
-        }
-        self.draw(ui, edit);
+            ui.separator();
+            self.layout_menu(ui);
+            if !self.pending() {
+                self.filter_actions(ui, row, c);
+                if let Some((_, s, t, k)) = self
+                    .table
+                    .links
+                    .iter()
+                    .find(|l| l.0 == self.table.columns[c].name)
+                    && let Some(v) = v
+                    && ui
+                        .button(tr!("Go to related row", "İlişkili kayda git"))
+                        .clicked()
+                {
+                    self.related = Some((s.clone(), t.clone(), k.clone(), v));
+                    ui.close();
+                }
+            }
+        });
     }
     fn draw(&mut self, ui: &mut Ui, edit: bool) {
+        if self.cards {
+            self.draw_cards(ui, edit);
+            return;
+        }
+
         let base = self.data.rows.len();
         let total = base + self.changes.added;
-        let cols = self
-            .order
-            .iter()
-            .filter(|i| !self.hidden.contains(i))
-            .copied()
-            .collect::<Vec<_>>();
-        let mut next = None;
-        let mut scroll = egui::ScrollArea::both().auto_shrink([false, false]);
+        let cols = self.visible_cols();
+        let widths: Vec<_> = cols.iter().map(|&c| self.width(c)).collect();
+        let reveal = std::mem::take(&mut self.reveal);
+        let gutter = 34.;
+        ui.spacing_mut().interact_size.y = 22.;
+        let line = schema::line(ui);
+        let mut interaction = Interaction::new(ui.id());
+        ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+        let (heading, _) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 35.), egui::Sense::hover());
+        let salt = ui.id().with("data_cells");
+        let mut scroll = egui::ScrollArea::both()
+            .id_salt(salt)
+            .auto_shrink([false, false]);
+        if reveal
+            && let Some((r, c)) = self.selected
+            && let Some(i) = cols.iter().position(|k| *k == c)
+        {
+            let offset = egui::scroll_area::State::load(ui.ctx(), ui.make_persistent_id(salt))
+                .unwrap_or_default()
+                .offset;
+            let x = gutter + widths[..i].iter().sum::<f32>();
+            let y = r as f32 * 22.;
+            let view = ui.available_size() - egui::vec2(14., 14.);
+            let target = egui::vec2(
+                offset.x.min(x).max(x + widths[i] - view.x),
+                offset.y.min(y).max(y + 22. - view.y),
+            );
+            scroll = scroll.scroll_offset(target);
+        }
         if std::mem::take(&mut self.scroll_to_end) {
             scroll = scroll
-                .vertical_scroll_offset((total + 1) as f32 * (24. + ui.spacing().item_spacing.y));
+                .vertical_scroll_offset((total + 1) as f32 * (22. + ui.spacing().item_spacing.y));
         }
-        scroll.show_rows(ui, 24., total + 1, |ui, range| {
-            for index in range {
+        let output = scroll.show_rows(ui, 22., total, |ui, range| {
+            ui.set_min_width(gutter + widths.iter().sum::<f32>());
+            for row in range {
+                let index = row + 1;
                 ui.horizontal(|ui| {
-                    let row = index.saturating_sub(1);
                     let del = self.changes.deleted.contains(&row);
                     let added = row >= base;
-                    let mark = if index == 0 {
-                        "#".into()
-                    } else if del {
+                    let mark = if del {
                         format!("− {index}")
                     } else if added {
                         format!("+ {index}")
                     } else {
                         (self.offset + index).to_string()
                     };
-                    let resp = ui.add_sized([58., 24.], egui::Button::new(mark).frame(false));
-                    if edit
-                        && index > 0
-                        && !added
-                        && resp
-                            .on_hover_text(tr!("Toggle delete", "Silme işaretini değiştir"))
-                            .clicked()
+                    let resp = ui.add_sized(
+                        [gutter, 22.],
+                        egui::Button::new(RichText::new(mark).size(12.)).frame(false),
+                    );
+                    let bounds = resp.rect;
+                    ui.painter()
+                        .vline(bounds.right() - 0.5, bounds.y_range(), line);
+                    ui.painter()
+                        .hline(bounds.x_range(), bounds.bottom() - 0.5, line);
+                    if resp.clicked()
+                        && let Some(&first) = cols.first()
                     {
-                        self.checkpoint();
-                        if !self.changes.deleted.remove(&row) {
-                            self.changes.deleted.insert(row);
-                        }
+                        self.finish();
+                        self.selected = Some((row, first));
                     }
-                    for &c in &cols {
-                        let width = *self.widths.get(&c).unwrap_or(&145.);
-                        if !ui.is_rect_visible(egui::Rect::from_min_size(
-                            ui.next_widget_position(),
-                            egui::vec2(width, 24.),
-                        )) {
-                            ui.allocate_space(egui::vec2(width, 24.));
-                            continue;
-                        }
-                        if index == 0 {
-                            let col = &self.table.columns[c];
-                            let arrow = self
-                                .sort
-                                .iter()
-                                .find(|s| s.0 == c)
-                                .map_or("", |s| if s.1 { " ↓" } else { " ↑" });
-                            let label =
-                                format!("{}{}{arrow}", if col.key { "◆ " } else { "" }, col.name);
-                            let b = ui
-                                .add_sized(
-                                    [width, 24.],
-                                    egui::Button::new(RichText::new(label).strong()).truncate(),
-                                )
-                                .on_hover_text(format!("{} · {} · Shift", col.name, col.ty));
-                            if b.clicked() && !self.pending() {
-                                let old = self.sort.iter().find(|s| s.0 == c).copied();
-                                if !ui.input(|i| i.modifiers.shift) {
-                                    self.sort.clear();
-                                }
-                                self.sort.retain(|s| s.0 != c);
-                                if !old.is_some_and(|s| s.1) {
-                                    self.sort.push((c, old.is_some()));
-                                }
-                                self.reset();
-                            }
-                            b.context_menu(|ui| {
-                                ui.add(
-                                    egui::DragValue::new(self.widths.entry(c).or_insert(width))
-                                        .range(64.0..=900.0),
-                                );
-                                if ui.button(tr!("Move to front", "Başa taşı")).clicked() {
-                                    self.order.retain(|i| *i != c);
-                                    self.order.insert(0, c);
-                                    ui.close();
-                                }
-                                if ui.button(tr!("Hide", "Gizle")).clicked() {
-                                    self.hidden.insert(c);
-                                    ui.close();
-                                }
-                            });
-                            continue;
-                        }
-                        if let Some((r, k, v)) = &mut self.editing
-                            && (*r, *k) == (row, c)
-                        {
-                            let response = ui.add_sized([width, 24.], TextEdit::singleline(v));
-                            if std::mem::take(&mut self.focus) {
-                                response.request_focus();
-                            } else if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                                self.editing = None;
-                            } else if response.lost_focus()
-                                || ui.input(|i| {
-                                    i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Tab)
-                                })
-                            {
-                                if ui.input(|i| i.key_pressed(egui::Key::Tab)) {
-                                    let pos = cols.iter().position(|k| *k == c).unwrap_or(0);
-                                    next = Some((
-                                        row,
-                                        cols[(pos
-                                            + if ui.input(|i| i.modifiers.shift) {
-                                                cols.len() - 1
-                                            } else {
-                                                1
-                                            })
-                                            % cols.len()],
-                                    ));
-                                }
-                                self.finish();
-                            }
-                            continue;
-                        }
-                        let changed = self.changes.cells.contains_key(&(row, c));
-                        let value = self.value(row, c);
-                        let mut txt = RichText::new(value.map_or_else(
-                            || {
-                                if added && !changed {
-                                    "DEFAULT".into()
-                                } else {
-                                    "NULL".into()
-                                }
-                            },
-                            |s| {
-                                s.chars()
-                                    .take(180)
-                                    .collect::<String>()
-                                    .replace(['\n', '\r'], " ")
-                            },
-                        ));
-                        if value.is_none() {
-                            txt = txt.italics().weak();
-                        }
-                        if del {
-                            txt = txt.strikethrough().color(ui.visuals().error_fg_color);
-                        } else if added || changed {
-                            txt = txt
-                                .color(if added {
-                                    Color32::from_rgb(25, 157, 111)
-                                } else {
-                                    ui.visuals().hyperlink_color
-                                })
-                                .strong();
-                        }
-                        let b = ui.add_sized(
-                            [width, 24.],
-                            egui::Button::new(txt)
-                                .frame(false)
-                                .selected(self.selected == Some((row, c)))
-                                .truncate(),
-                        );
-                        if b.clicked() {
-                            self.selected = Some((row, c));
-                        }
-                        if b.double_clicked() && edit {
-                            next = Some((row, c));
-                        }
-                        b.context_menu(|ui| {
-                            let v = self.value(row, c).map(str::to_owned);
-                            if ui.button(tr!("Copy", "Kopyala")).clicked() {
-                                ui.ctx()
-                                    .copy_text(v.clone().unwrap_or_else(|| "NULL".into()));
-                                ui.close();
-                            }
-                            if ui.button(tr!("Copy row", "Satırı kopyala")).clicked() {
-                                ui.ctx().copy_text(
-                                    (0..self.data.names.len())
-                                        .map(|i| self.value(row, i).unwrap_or("NULL"))
-                                        .collect::<Vec<_>>()
-                                        .join("\t"),
-                                );
-                                ui.close();
-                            }
-                            if edit
-                                && !added
-                                && ui
-                                    .button(if del {
-                                        tr!("Undo deletion", "Silmeyi geri al")
-                                    } else {
-                                        tr!("Mark row for deletion", "Satırı silmek için işaretle")
-                                    })
-                                    .clicked()
-                            {
-                                self.checkpoint();
-                                if del {
-                                    self.changes.deleted.remove(&row);
-                                } else {
-                                    self.changes.deleted.insert(row);
-                                }
-                                ui.close();
-                            }
-                            if edit && !self.table.columns[c].generated && !del {
-                                if ui.button(tr!("Edit   F2", "Düzenle   F2")).clicked() {
-                                    next = Some((row, c));
-                                    ui.close();
-                                }
-                                if ui.button("NULL").clicked() {
-                                    self.checkpoint();
-                                    self.set(row, c, None);
-                                    ui.close();
-                                }
-                                if ui.button(tr!("Empty text", "Boş metin")).clicked() {
-                                    self.checkpoint();
-                                    self.set(row, c, Some(String::new()));
-                                    ui.close();
-                                }
-                                if added && ui.button("DEFAULT").clicked() {
-                                    self.checkpoint();
-                                    self.changes.cells.remove(&(row, c));
-                                    ui.close();
-                                }
-                            }
-                            if !self.pending() {
-                                for (i, label) in [
-                                    tr!("Filter by value", "Bu değere göre filtrele"),
-                                    tr!("Exclude value", "Değeri hariç tut"),
-                                ]
-                                .iter()
-                                .enumerate()
-                                {
-                                    if ui.button(*label).clicked() {
-                                        self.filters.push(Filter {
-                                            col: c,
-                                            op: i + if v.is_none() { 8 } else { 0 },
-                                            value: v.clone().unwrap_or_default(),
-                                            end: String::new(),
-                                        });
-                                        self.reset();
-                                        ui.close();
-                                    }
-                                }
-                                if let Some((_, s, t, k)) = self
-                                    .table
-                                    .links
-                                    .iter()
-                                    .find(|l| l.0 == self.table.columns[c].name)
-                                    && let Some(v) = v
-                                    && ui
-                                        .button(tr!("Go to related row", "İlişkili kayda git"))
-                                        .clicked()
-                                {
-                                    self.related = Some((s.clone(), t.clone(), k.clone(), v));
-                                    ui.close();
-                                }
-                            }
-                        });
+                    for (&c, &width) in cols.iter().zip(&widths) {
+                        self.paint_value(ui, &mut interaction, row, c, width, edit);
                     }
                 });
             }
         });
-        if let Some((r, c)) = next {
+        let mut head = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("data_headers")
+                .max_rect(heading.translate(egui::vec2(-output.state.offset.x, 0.)))
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        head.shrink_clip_rect(heading);
+        let ui = &mut head;
+        ui.add_sized([gutter, 35.], egui::Label::new("#"));
+        for (&c, &width) in cols.iter().zip(&widths) {
+            let col = &self.table.columns[c];
+            let arrow = self
+                .sort
+                .iter()
+                .find(|s| s.0 == c)
+                .map_or("", |s| if s.1 { " ↓" } else { " ↑" });
+            let filtered = self.filters.iter().any(|f| f.col == c);
+            let label = format!(
+                "{}{}{arrow}",
+                if filtered {
+                    "● "
+                } else if col.key {
+                    "◆ "
+                } else {
+                    ""
+                },
+                col.name
+            );
+            let (rect, b) = ui.allocate_exact_size(egui::vec2(width, 35.), egui::Sense::click());
+            let painter = ui.painter_at(rect);
+            painter.rect_filled(
+                rect,
+                0.,
+                if b.hovered() {
+                    ui.visuals().widgets.hovered.bg_fill
+                } else {
+                    ui.visuals().panel_fill
+                },
+            );
+            painter.text(
+                rect.left_top() + egui::vec2(5., 2.),
+                egui::Align2::LEFT_TOP,
+                label,
+                egui::FontId::proportional(13.),
+                ui.visuals().strong_text_color(),
+            );
+            painter.text(
+                rect.left_bottom() + egui::vec2(5., -2.),
+                egui::Align2::LEFT_BOTTOM,
+                &col.ty,
+                egui::FontId::proportional(11.),
+                ui.visuals().weak_text_color(),
+            );
+            painter.vline(rect.right() - 0.5, rect.y_range(), line);
+            painter.hline(rect.x_range(), rect.bottom() - 0.5, line);
+            let handle = ui
+                .interact(
+                    egui::Rect::from_center_size(
+                        rect.right_center(),
+                        egui::vec2(7., rect.height()),
+                    ),
+                    ui.id().with(("size", c)),
+                    egui::Sense::click_and_drag(),
+                )
+                .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+            if handle.dragged() {
+                self.widths
+                    .insert(c, (width + handle.drag_delta().x).clamp(64., 900.));
+            }
+            if handle.double_clicked() {
+                self.widths.remove(&c);
+            }
+            painter.hline(rect.x_range(), rect.bottom() - 0.5, line);
+            let b = b.on_hover_text(format!("{} · {} · Shift", col.name, col.ty));
+            if b.clicked() && !handle.hovered() && !self.pending() {
+                let old = self.sort.iter().find(|s| s.0 == c).copied();
+                if !ui.input(|i| i.modifiers.shift) {
+                    self.sort.clear();
+                }
+                self.sort.retain(|s| s.0 != c);
+                if !old.is_some_and(|s| s.1) {
+                    self.sort.push((c, old.is_some()));
+                }
+                self.reset();
+            }
+            b.context_menu(|ui| self.header_actions(ui, c));
+        }
+        self.complete_interaction(ui, &interaction);
+    }
+    fn complete_interaction(&mut self, ui: &Ui, interaction: &Interaction) {
+        if let Some((r, c)) = interaction.next {
             self.finish();
             self.begin(r, c);
+            if self.editing.is_some() {
+                self.memo = interaction.expand;
+            }
         }
+        self.show_memo(ui);
     }
-    pub fn structure(
+    fn columns_grid(
         &mut self,
         ui: &mut Ui,
         e: Engine,
-        o: &Object,
-        compare: &mut Option<(String, Table)>,
-        title: &str,
+        mut draft: Option<&mut Design>,
+        writable: bool,
     ) {
-        ui.horizontal_wrapped(|ui| {
-            for (key, code) in sql::substitutions(e, o, &self.table) {
-                if ui.button(key).clicked() {
-                    self.template = Some(code);
-                }
+        use designer::Cell;
+        let edit = draft.as_ref().and_then(|d| d.cell);
+        let open = edit.is_some();
+        let add = edit == Some(Cell::Add);
+        let before = draft.as_ref().and_then(|d| d.insert_position());
+        let len = self.table.columns.len();
+        let can_start = writable && !open;
+        if can_start
+            && self.column.is_some()
+            && !ui.ctx().wants_keyboard_input()
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F2))
+        {
+            self.column_action = Some(1);
+        }
+        let my = e.mysql();
+        let can_key = e != Engine::SQLite && !self.table.columns.iter().any(|c| c.key);
+        let fixed = if my { 629. } else { 557. };
+        let fill = (ui.available_width() - fixed - 1.).max(150.);
+        let widths = [
+            29.,
+            143.,
+            147.,
+            72.,
+            53.,
+            68.,
+            if my { 117. } else { 117. + fill },
+            fill,
+        ];
+        let labels = [
+            "PK",
+            tr!("Name", "Ad"),
+            tr!("Data type", "Veri tipi"),
+            "Unsigned",
+            "Auto",
+            "Not Null",
+            tr!("Default", "Varsayılan"),
+            "Collation",
+        ];
+        let line = schema::line(ui);
+        let ink = ui.visuals().text_color();
+        let accent = ui.visuals().hyperlink_color;
+        let font = egui::FontId::proportional(13.);
+        ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+        ui.spacing_mut().interact_size.y = 22.;
+        let jump = self.schema.jump.take();
+        let mut row = |ui: &mut Ui, index: Option<usize>, cells: [&str; 8]| {
+            let top = ui.next_widget_position().y;
+            let reveal = self.focus_cell
+                && if add {
+                    index == Some(len)
+                } else {
+                    index == self.column
+                };
+            let height = if index.is_some() { 22. } else { 24. };
+            let hover = ui.rect_contains_pointer(egui::Rect::from_min_size(
+                ui.next_widget_position(),
+                egui::vec2(ui.available_width(), height),
+            ));
+            let row_rect = egui::Rect::from_min_size(
+                ui.next_widget_position(),
+                egui::vec2(ui.available_width(), height),
+            );
+
+            if jump.is_some() && index == jump {
+                ui.scroll_to_rect(row_rect, Some(egui::Align::Center));
             }
-            if ui
-                .button(tr!("Pin for comparison", "Karşılaştırmak için sabitle"))
-                .clicked()
-            {
-                *compare = Some((title.into(), self.table.clone()));
+            if !reveal && !ui.is_rect_visible(row_rect) {
+                ui.add_space(height);
+                return;
             }
-        });
-        egui::ScrollArea::both().show(ui, |ui| match self.view {
-            1 => {
-                ui.strong(title);
-                egui::Grid::new("schema").striped(true).show(ui, |ui| {
-                    for c in &self.table.columns {
-                        ui.label(if c.key { "◆" } else { "" });
-                        ui.strong(&c.name);
-                        ui.monospace(&c.ty);
-                        ui.label(if c.nullable { "NULL" } else { "NOT NULL" });
-                        ui.label(c.default.as_deref().unwrap_or(""));
-                        if c.generated {
-                            ui.weak("GENERATED");
+            ui.push_id(index, |ui| {
+                ui.horizontal(|ui| {
+                    for (i, (&width, text)) in widths.iter().zip(cells).enumerate() {
+                        if !my && (i == 3 || i == 7) {
+                            continue;
                         }
-                        ui.end_row();
-                    }
-                });
-                for idx in &self.table.indexes {
-                    ui.monospace(idx);
-                }
-                if let Some((name, other)) = compare {
-                    ui.separator();
-                    ui.strong(format!("{name} → {title}"));
-                    for a in &other.columns {
-                        if let Some(b) = self.table.columns.iter().find(|b| b.name == a.name) {
-                            if a != b {
-                                ui.monospace(format!("~ {a:?}\n   {b:?}"));
+                        let (rect, resp) = ui.allocate_exact_size(
+                            egui::vec2(width, height),
+                            if open {
+                                egui::Sense::hover()
+                            } else {
+                                egui::Sense::click()
+                            },
+                        );
+                        let paint = ui.painter_at(rect);
+                        let fill = index.map_or_else(
+                            || ui.visuals().panel_fill.lerp_to_gamma(accent, 0.045),
+                            |idx| schema::paper(ui, false, self.column == Some(idx), hover),
+                        );
+                        paint.rect_filled(rect, 0., fill);
+                        paint.hline(rect.x_range(), rect.bottom() - 0.5, line);
+                        paint.vline(rect.right() - 0.5, rect.y_range(), line);
+                        if i == 0 && index.is_some() && self.column == index {
+                            paint.vline(
+                                rect.left() + 1.5,
+                                top + 2.0..=rect.bottom() - 2.,
+                                (3., accent),
+                            );
+                        }
+                        if let Some(idx) = index {
+                            if edit == Some(Cell::Drop(idx)) {
+                                paint.rect_filled(
+                                    rect,
+                                    0.,
+                                    ui.visuals().error_fg_color.gamma_multiply(0.15),
+                                );
+                                paint.hline(
+                                    rect.x_range(),
+                                    rect.center().y,
+                                    (1., ui.visuals().error_fg_color),
+                                );
+                            }
+                            if reveal
+                                && !ui.clip_rect().contains_rect(rect.shrink(1.))
+                                && draft.as_ref().is_some_and(|d| match d.cell {
+                                    Some(Cell::Rename(_) | Cell::Add) => i == 1,
+                                    Some(Cell::Type(_)) => i == 2,
+                                    Some(Cell::Default(_)) => i == 6,
+                                    _ => false,
+                                })
+                            {
+                                ui.scroll_to_rect(rect, None);
+                            }
+                            if let Some(d) = draft.as_deref_mut()
+                                && d.column_cell(ui, rect, idx, i, cells[1], &mut self.focus_cell)
+                            {
+                                continue;
+                            }
+                            if idx == len {
+                                continue;
+                            }
+                        }
+                        let flag = matches!(i, 0 | 3 | 4 | 5);
+                        let font = if index.is_none() && crate::ui_style::has_bold_family(ui) {
+                            egui::FontId::new(13., crate::ui_style::bold_family())
+                        } else {
+                            font.clone()
+                        };
+                        if index.is_none() && i == 0 {
+                            super::glyph::Glyph::Key.draw(&paint, rect.center(), ink);
+                            resp.on_hover_text(tr!("Primary key", "Birincil anahtar"));
+                            continue;
+                        }
+                        if index.is_some() && flag {
+                            let check =
+                                egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(12.));
+                            paint.rect_filled(check, 0., ui.visuals().extreme_bg_color);
+                            paint.rect_stroke(check, 1., line, egui::StrokeKind::Inside);
+                            let flipped = index.is_some_and(|n| edit == Some(Cell::Flag(n, i)));
+                            if flipped {
+                                paint.rect_stroke(
+                                    rect,
+                                    0.,
+                                    (1.5, accent),
+                                    egui::StrokeKind::Inside,
+                                );
+                            }
+                            if (text == "1") != flipped {
+                                paint.text(
+                                    rect.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    "✓",
+                                    font.clone(),
+                                    accent,
+                                );
                             }
                         } else {
-                            ui.monospace(format!("− {a:?}"));
+                            let align = if flag {
+                                egui::Align2::CENTER_CENTER
+                            } else {
+                                egui::Align2::LEFT_CENTER
+                            };
+                            let pos = if flag {
+                                rect.center()
+                            } else {
+                                rect.left_center() + egui::vec2(6., 0.)
+                            };
+                            paint.text(
+                                pos,
+                                align,
+                                text,
+                                font.clone(),
+                                if i == 2 && index.is_some() && resp.hovered() {
+                                    accent
+                                } else {
+                                    ink
+                                },
+                            );
+                        }
+                        if let Some(idx) = index {
+                            let picker =
+                                can_start && i == 2 && e != Engine::SQLite && resp.hovered();
+                            if picker {
+                                let pos = rect.right_center() - egui::vec2(10., 0.);
+                                let button =
+                                    egui::Rect::from_center_size(pos, egui::vec2(18., height - 2.));
+                                paint.rect_filled(button, 0., accent);
+                                paint.text(
+                                    pos,
+                                    egui::Align2::CENTER_CENTER,
+                                    "▾",
+                                    egui::FontId::proportional(14.),
+                                    Color32::WHITE,
+                                );
+                                if resp.clicked()
+                                    && resp
+                                        .interact_pointer_pos()
+                                        .is_some_and(|p| button.contains(p))
+                                {
+                                    self.column_action = Some(i);
+                                }
+                            }
+                            if !open {
+                                if resp.secondary_clicked() {
+                                    self.column = index;
+                                }
+                                resp.context_menu(|ui| {
+                                    self.schema
+                                        .column_menu(ui, e, idx, len, cells[1], can_start);
+                                });
+                            }
+                            if resp.clicked() && !open {
+                                self.column = index;
+                                if can_start
+                                    && ((i == 0 && can_key)
+                                        || (i == 5 && e != Engine::SQLite)
+                                        || (my && matches!(i, 3 | 4)))
+                                {
+                                    self.column_action = Some(i);
+                                }
+                            }
+                            if can_start
+                                && resp.double_clicked()
+                                && (i == 1 || (matches!(i, 2 | 6) && e != Engine::SQLite))
+                            {
+                                self.column = Some(idx);
+                                self.column_action = Some(i);
+                            }
+                            if !flag {
+                                resp.on_hover_text(text);
+                            } else if i == 0 && can_key {
+                                resp.on_hover_text(tr!("Set primary key", "Birincil anahtar yap"));
+                            }
                         }
                     }
-                    for b in &self.table.columns {
-                        if !other.columns.iter().any(|a| a.name == b.name) {
-                            ui.monospace(format!("+ {b:?}"));
-                        }
-                    }
-                    for idx in &other.indexes {
-                        if !self.table.indexes.contains(idx) {
-                            ui.monospace(format!("− {idx}"));
-                        }
-                    }
-                    for idx in &self.table.indexes {
-                        if !other.indexes.contains(idx) {
-                            ui.monospace(format!("+ {idx}"));
-                        }
-                    }
-                }
+                })
+            });
+        };
+        row(ui, None, labels);
+        let bit = |b| if b { "1" } else { "0" };
+        for (i, c) in self.table.columns.iter().enumerate() {
+            if before == Some(i) {
+                row(ui, Some(len), [""; 8]);
             }
-            2 => {
-                ui.add(egui::Slider::new(&mut self.zoom, 0.7..=2.0).suffix("×"));
-                for (a, s, t, b) in &self.table.links {
-                    ui.horizontal(|ui| {
-                        for label in [
-                            format!("{}.{}", o.name, a),
-                            "────→".into(),
-                            format!("{s}.{t}.{b}"),
-                        ] {
-                            ui.group(|ui| {
-                                ui.label(RichText::new(label).size(15. * self.zoom));
-                            });
+            row(
+                ui,
+                Some(i),
+                [
+                    bit(c.key),
+                    &c.name,
+                    &c.ty,
+                    bit(c.ty.to_ascii_lowercase().contains("unsigned")),
+                    bit(c.auto),
+                    bit(!c.nullable),
+                    c.default.as_deref().unwrap_or("NULL"),
+                    &c.collation,
+                ],
+            );
+        }
+        if add && before.is_none() {
+            row(ui, Some(len), [""; 8]);
+        }
+    }
+
+    pub fn structure(
+        &mut self,
+        ui: &mut Ui,
+        profile: &Profile,
+        o: &Object,
+        compare: &mut Option<(String, Table)>,
+        draft: Option<&mut Design>,
+    ) {
+        let e = profile.engine;
+        let writable =
+            !profile.readonly && o.kind == Kind::Table && !self.pending() && ui.is_enabled();
+        self.inspector(ui, o);
+        egui::ScrollArea::both()
+            .id_salt(("object_grid", self.view))
+            .show(ui, |ui| match self.view {
+                1 => {
+                    self.columns_grid(ui, e, draft, writable);
+                    if let Some((name, other)) = compare {
+                        ui.separator();
+                        ui.strong(format!("{name} → {} / {}", profile.name, o.path(e)));
+                        for a in &other.columns {
+                            if let Some(b) = self.table.columns.iter().find(|b| b.name == a.name) {
+                                if a != b {
+                                    ui.monospace(format!("~ {a:?}\n   {b:?}"));
+                                }
+                            } else {
+                                ui.monospace(format!("− {a:?}"));
+                            }
                         }
-                    });
+                        for b in &self.table.columns {
+                            if !other.columns.iter().any(|a| a.name == b.name) {
+                                ui.monospace(format!("+ {b:?}"));
+                            }
+                        }
+                        for idx in &other.indexes {
+                            if !self.table.indexes.contains(idx) {
+                                ui.monospace(format!("− {idx}"));
+                            }
+                        }
+                        for idx in &self.table.indexes {
+                            if !other.indexes.contains(idx) {
+                                ui.monospace(format!("+ {idx}"));
+                            }
+                        }
+                    }
                 }
-                if self.table.links.is_empty() {
-                    ui.weak(tr!(
-                        "No outgoing foreign keys",
-                        "Dışa giden yabancı anahtar yok"
-                    ));
+                2 => self.constraints_grid(ui),
+                4 => self.index_grid(ui, draft, writable),
+                5 => self.options_grid(ui, o),
+                6 | 7 => self.details_grid(ui),
+                _ => {
+                    if ui.button(tr!("Open in SQL", "SQL sekmesinde aç")).clicked() {
+                        self.template = Some(self.table.ddl.clone());
+                    }
+                    ui.monospace(&self.table.ddl);
                 }
-            }
-            _ => {
-                if ui.button(tr!("Open in SQL", "SQL sekmesinde aç")).clicked() {
-                    self.template = Some(self.table.ddl.clone());
-                }
-                ui.monospace(&self.table.ddl);
-            }
-        });
+            });
+    }
+}
+
+fn numeric(ty: &str) -> bool {
+    let kind = ty.split([' ', '(']).next().unwrap_or("");
+    [
+        "int",
+        "integer",
+        "tinyint",
+        "mediumint",
+        "smallint",
+        "bigint",
+        "float",
+        "double",
+        "real",
+        "decimal",
+        "numeric",
+        "money",
+    ]
+    .iter()
+    .any(|k| kind.eq_ignore_ascii_case(k))
+}
+// Only suggest a reversible reinterpretation. Never mutate query results or edit buffers.
+fn repair_preview(s: &str) -> Option<String> {
+    if s.len() > 16384 || !s.contains(['ý', 'þ', 'ð', 'Ý', 'Þ', 'Ð', 'Ã', 'Ä', 'Å', 'Â', 'â'])
+    {
+        return None;
+    }
+    let (bytes, _, bad) = encoding_rs::WINDOWS_1252.encode(s);
+    if bad {
+        return None;
+    }
+    if let Ok(text) = std::str::from_utf8(&bytes)
+        && text != s
+    {
+        return Some(text.into());
+    }
+    if s.contains(['ý', 'þ', 'ð', 'Ý', 'Þ', 'Ð']) {
+        let text = encoding_rs::WINDOWS_1254
+            .decode_without_bom_handling_and_without_replacement(&bytes)?;
+        if text != s {
+            return Some(text.into_owned());
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn legacy_preview_keeps_original_text() {
+        for (s, target) in [
+            ("Konuþma", "Konuşma"),
+            ("Isýtýcý", "Isıtıcı"),
+            ("Ä°zmir", "İzmir"),
+            ("TÃ¼rkÃ§e", "Türkçe"),
+        ] {
+            assert_eq!(repair_preview(s).as_deref(), Some(target));
+        }
+        for s in ["İğne 🧿", "Iıiİ ÇöşÜĞ", "e\\u{301}", "你好", ""] {
+            assert!(repair_preview(s).is_none());
+        }
     }
 }

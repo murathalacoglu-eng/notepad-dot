@@ -52,7 +52,7 @@ impl Workspace {
         let action = |ui: &mut Ui, label: &str, primary: bool| {
             let button = if primary {
                 egui::Button::new(RichText::new(label).strong().color(Color32::WHITE))
-                    .fill(Color32::from_rgb(0, 99, 184))
+                    .fill(crate::ui_style::fluent::BLUE)
             } else {
                 egui::Button::new(RichText::new(label).strong())
             };
@@ -576,7 +576,7 @@ impl Workspace {
             },
             dialog::Mark::Server,
             if wide {
-                838.
+                1060.
             } else if matches!(dlg, Dialog::Add) {
                 374.
             } else {
@@ -613,7 +613,7 @@ impl Workspace {
                         }
                     }
                     Dialog::Design(d) => {
-                        if let Some(open) = d.show(ui) {
+                        if let Some(open) = d.show(ui, accounts) {
                             self.open = Some(open);
                             done = true;
                         }

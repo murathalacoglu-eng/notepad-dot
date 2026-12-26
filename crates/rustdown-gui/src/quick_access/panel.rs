@@ -115,16 +115,20 @@ fn tile(ui: &Ui, rect: Rect, slot: Slot, link: &Link, appearance: Appearance) ->
         || r.dnd_hover_payload::<Slot>().is_some();
     let painter = ui.painter_at(rect);
     let accent = ui.visuals().hyperlink_color;
-    let fill = if active {
-        accent.gamma_multiply(if selected { 0.19 } else { 0.085 })
-    } else {
-        ui.visuals().faint_bg_color
-    };
-    painter.rect_filled(rect, 10., fill);
+    let fill = crate::ui_style::fluent::row_fill(ui.visuals(), selected, active, false);
+    painter.rect_filled(rect, 7., fill);
+    if !active && !missing && !list {
+        painter.rect_stroke(
+            rect,
+            7.,
+            ui.visuals().widgets.noninteractive.bg_stroke,
+            egui::StrokeKind::Inside,
+        );
+    }
     if active || missing {
         painter.rect_stroke(
             rect,
-            10.,
+            7.,
             Stroke::new(
                 1.,
                 if missing {
@@ -265,7 +269,14 @@ impl Launcher {
             egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), title())
         });
         r.on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text(title())
+            .on_hover_ui(|ui| {
+                let key = crate::shortcuts::mapped(ui.ctx(), super::SHORTCUT);
+                ui.label(format!(
+                    "{}   {}",
+                    title(),
+                    crate::shortcuts::display(ui.ctx(), key)
+                ));
+            })
             .clicked()
     }
 
@@ -402,7 +413,11 @@ impl Launcher {
                         let r = ui.add(
                             egui::Button::selectable(
                                 selected,
-                                RichText::new(label).strong().size(13.),
+                                RichText::new(label).size(13.).color(if selected {
+                                    ui.visuals().selection.stroke.color
+                                } else {
+                                    ui.visuals().text_color()
+                                }),
                             )
                             .sense(Sense::click_and_drag()),
                         );

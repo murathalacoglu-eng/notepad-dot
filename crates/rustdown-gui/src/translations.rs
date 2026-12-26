@@ -452,6 +452,7 @@ pub(super) static MESSAGES: &[(&str,[&str;10])] = &[
     ("Problems", ["Probleme", "Problemas", "Problèmes", "Problemas", "Проблемы", "问题", "問題", "समस्याएँ", "ﻞﻛﺎﺸﻤﻟﺍ", "Masalah"]),
     ("Project symbols", ["Projektsymbole", "Símbolos del proyecto", "Symboles du projet", "Símbolos do projeto", "Символы проекта", "项目符号", "プロジェクトのシンボル", "प्रोजेक्ट के प्रतीक", "ﻉﻭﺮﺸﻤﻟﺍ ﺯﻮﻣﺭ", "Simbol proyek"]),
     ("Protocol", ["Protokoll", "Protocolo", "Protocole", "Protocolo", "Протокол", "协议", "プロトコル", "प्रोटोकॉल", "ﻝﻮﻛﻮﺗﻭﺮﺒﻟﺍ", "Protokol"]),
+    ("QUICK ACCESS", ["SCHNELLZUGRIFF", "ACCESO RÁPIDO", "ACCÈS RAPIDE", "ACESSO RÁPIDO", "БЫСТРЫЙ ДОСТУП", "快速访问", "クイック アクセス", "त्वरित पहुँच", "ﻊﻳﺮﺴﻟﺍ ﻝﻮﺻﻮﻟﺍ", "AKSES CEPAT"]),
     ("Quick fix", ["Schnellkorrektur", "Corrección rápida", "Correction rapide", "Correção rápida", "Быстрое исправление", "快速修复", "クイック修正", "त्वरित सुधार", "ﻊﻳﺮﺳ ﺡﻼﺻﺇ", "Perbaikan cepat"]),
     ("Quick guide", ["Kurzanleitung", "Guía rápida", "Guide rapide", "Guia rápido", "Краткое руководство", "快速指南", "クイックガイド", "त्वरित मार्गदर्शिका", "ﻊﻳﺮﺳ ﻞﻴﻟﺩ", "Panduan singkat"]),
     ("Quick open…", ["Schnell öffnen…", "Apertura rápida…", "Ouverture rapide…", "Abertura rápida…", "Быстрое открытие…", "快速打开…", "クイックオープン…", "त्वरित खोलें…", "…ﻊﻳﺮﺳ ﺢﺘﻓ", "Buka cepat…"]),

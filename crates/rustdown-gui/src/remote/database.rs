@@ -5,6 +5,7 @@ mod certificate;
 mod designer;
 mod driver;
 mod forms;
+pub(crate) mod glyph;
 mod grid;
 mod panel;
 mod sql;
@@ -421,7 +422,11 @@ pub(crate) struct Workspace {
     pages: HashMap<u64, Page>,
     trees: HashMap<String, panel::Tree>,
     search: String,
-    tree_hover: bool,
+    tree_focus: bool,
+    tree_visible: bool,
+    hide_props: bool,
+    pub(crate) standard_dock: bool,
+    find_object: bool,
     refresh: bool,
     selected: String,
     group: String,
@@ -438,6 +443,10 @@ pub(crate) struct Workspace {
     secrets: HashMap<String, zeroize::Zeroizing<String>>,
 }
 impl Workspace {
+    pub(crate) fn classic_layout(&self, id: u64) -> bool {
+        !self.standard_dock && self.pages.contains_key(&id)
+    }
+
     pub(super) fn invalidate_profiles(&mut self) {
         self.secrets.clear();
         self.trees.clear();

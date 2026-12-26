@@ -1090,6 +1090,18 @@ impl RustdownApp {
             #[cfg(windows)]
             SidebarTab::Page(SidebarPage::Database) => {
                 ui.horizontal(|ui| {
+                    let standard = &mut self.remote.db.standard_dock;
+                    if ui
+                        .selectable_label(!*standard, "◧")
+                        .on_hover_text(tr!(
+                            "Classic DB layout · explorer on the left while editing",
+                            "Klasik DB düzeni · düzenlerken gezgin solda"
+                        ))
+                        .clicked()
+                    {
+                        *standard = !*standard;
+                    }
+
                     explorer_ui::pin_button(ui, self.explorer.pinned, commands);
                     self.remote.connection_header(ui, tab);
                 });
@@ -1277,7 +1289,15 @@ impl RustdownApp {
             self.explorer.drafts.poll(ctx);
         }
         let mut commands = Vec::new();
-        let open = self.sidebar_tabs_open();
+        let mut open = self.sidebar_tabs_open();
+        #[cfg(windows)]
+        let classic = self.remote.db.classic_layout(self.tab().id)
+            && open.contains(&Some(SidebarTab::Page(SidebarPage::Database)));
+        #[cfg(not(windows))]
+        let classic = false;
+        if classic {
+            open = [Some(SidebarTab::Page(SidebarPage::Database)), None];
+        }
         let available = ctx.available_rect().width();
         let count = if open[1].is_some() { 2. } else { 1. };
         let max_width = ((available - 120.) / count).clamp(PANEL_MIN_WIDTH, PANEL_MAX_WIDTH);
@@ -1286,7 +1306,11 @@ impl RustdownApp {
             if !tab.visible(&self.explorer.hidden_tabs, self.remote.has_tab()) {
                 continue;
             }
-            let side = self.explorer.tab_order.side(tab);
+            let side = if classic {
+                Side::Left
+            } else {
+                self.explorer.tab_order.side(tab)
+            };
             let index = usize::from(side == Side::Right);
             let width =
                 f32::from(self.explorer.panel_widths[index]).clamp(PANEL_MIN_WIDTH, max_width);
@@ -1326,6 +1350,7 @@ impl RustdownApp {
         if let Some(delay) = self.explorer.update_auto_hide(
             now,
             interacting
+                || classic
                 || self.explorer.revealed.is_some()
                 || (self.page_open(SidebarPage::Folders)
                     && (self.explorer.search.active() || crate::folder_search::input_focused(ctx)))

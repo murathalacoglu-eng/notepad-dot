@@ -79,6 +79,8 @@ pub(crate) enum AppCommand {
     SetNewFilesMode(Option<Mode>),
     ReopenClosedTab,
     #[cfg(windows)]
+    QuickAccess,
+    #[cfg(windows)]
     ToggleTerminal,
     #[cfg(windows)]
     ToggleSsh,
@@ -185,14 +187,15 @@ pub(crate) fn bound_shortcuts() -> Vec<(KeyboardShortcut, AppCommand)> {
         .chain(crate::format_toolbar::format_shortcuts())
         .chain(crate::explorer::explorer_shortcuts())
         .chain(crate::windows_integration::windows_shortcuts())
-        .chain(terminal_shortcuts())
+        .chain(windows_tab_shortcuts())
         .chain(crate::editing::bindings())
         .collect()
 }
 
 #[cfg(windows)]
-const fn terminal_shortcuts() -> [(KeyboardShortcut, AppCommand); 2] {
+const fn windows_tab_shortcuts() -> [(KeyboardShortcut, AppCommand); 3] {
     [
+        (crate::quick_access::SHORTCUT, AppCommand::QuickAccess),
         (
             KeyboardShortcut::new(CMD_SHIFT, Key::J),
             AppCommand::ToggleSsh,
@@ -204,7 +207,7 @@ const fn terminal_shortcuts() -> [(KeyboardShortcut, AppCommand); 2] {
     ]
 }
 #[cfg(not(windows))]
-const fn terminal_shortcuts() -> [(KeyboardShortcut, AppCommand); 0] {
+const fn windows_tab_shortcuts() -> [(KeyboardShortcut, AppCommand); 0] {
     []
 }
 
@@ -373,6 +376,8 @@ impl RustdownApp {
             }
         }
         match cmd {
+            #[cfg(windows)]
+            AppCommand::QuickAccess => self.open_quick_access(),
             #[cfg(windows)]
             AppCommand::ToggleTerminal => self.toggle_terminal(ctx),
             #[cfg(windows)]
@@ -599,6 +604,40 @@ mod tests {
             (AppCommand::SaveAll, shortcut(CMD_ALT, Key::S)),
         ] {
             assert_eq!(cmd.shortcut(), expected, "{cmd:?}");
+        }
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn ctrl_space_reuses_quick_access_and_leaves_completion_on_shift() {
+        let mut app = RustdownApp::default();
+        let ctx = egui::Context::default();
+        let ctrl = CMD | Modifiers::CTRL;
+        assert_eq!(consumed(press(Key::Space, ctrl)), [AppCommand::QuickAccess]);
+        let _ = ctx.run(press(Key::Space, ctrl | Modifiers::SHIFT), |ctx| {
+            assert!(!app.quick_access_shortcut(ctx));
+            assert_eq!(
+                RustdownApp::consume_shortcuts(ctx),
+                [AppCommand::Tool(crate::editing::Tool::Complete)]
+            );
+        });
+        app.shortcuts.open = true;
+        let _ = ctx.run(press(Key::Space, ctrl), |ctx| {
+            assert!(!app.quick_access_shortcut(ctx));
+        });
+        app.shortcuts.open = false;
+        let original = app.tab().id;
+        for index in [0, 0, 1] {
+            app.activate_tab(index);
+            let _ = ctx.run(press(Key::Space, ctrl), |ctx| {
+                assert!(app.quick_access_shortcut(ctx));
+                assert!(RustdownApp::consume_shortcuts(ctx).is_empty());
+                app.quick_access_frame(ctx);
+            });
+            assert_eq!(app.tabs.len(), 2);
+            assert_eq!(app.tabs[0].id, original);
+            assert!(app.quick_access.active(app.tab().id));
+            assert!(ctx.memory(|m| m.has_focus(egui::Id::new("access_filter"))));
         }
     }
 

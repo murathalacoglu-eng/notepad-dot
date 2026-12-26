@@ -9,6 +9,7 @@ fn tables(n: usize) -> Tree {
                 schema: "main".into(),
                 kind: Kind::Table,
                 extra: String::new(),
+                info: catalog::Info::default(),
             })
             .collect(),
     )

@@ -2,6 +2,8 @@
 mod activity;
 mod compare;
 #[cfg(windows)]
+mod credentials;
+#[cfg(windows)]
 pub(crate) mod database;
 pub(crate) mod desktop;
 pub(crate) mod drag;
@@ -1138,6 +1140,10 @@ impl RustdownApp {
         self.remote.enqueue(&o.account, o.path.clone(), action);
     }
     pub(crate) fn remote_frame(&mut self, ctx: &egui::Context) {
+        #[cfg(windows)]
+        if let Some(message) = credentials::take_notice(ctx) {
+            self.notify(ctx, message);
+        }
         if let Some((id, path)) = self.remote.requested_file.take() {
             self.open_remote(&id, path);
         }

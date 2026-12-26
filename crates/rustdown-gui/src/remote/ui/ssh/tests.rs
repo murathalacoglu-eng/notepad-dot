@@ -81,6 +81,26 @@ fn paste_is_confirmed_for_one_session_only() -> crate::remote::Result<()> {
 }
 
 #[test]
+fn network_ssh_prefills_only_the_device_and_organization() -> crate::remote::Result<()> {
+    let mut remote = Remote::default();
+    assert!(remote.new_network_ssh("user@example.test", "").is_err());
+    assert!(remote.new_network_ssh("server:0", "").is_err());
+    remote.new_network_ssh("192.168.1.10", "Ofis")?;
+    let draft = remote.draft.as_ref().ok_or("missing draft")?;
+    assert!(remote.manager && draft.protocol == Protocol::Ssh);
+    assert_eq!(draft.name, "Ofis · 192.168.1.10");
+    assert_eq!(draft.host, "192.168.1.10");
+    assert_eq!(draft.port, 22);
+    assert!(draft.user.is_empty() && draft.secret.is_empty() && !draft.remember);
+    assert!(remote.accounts.is_empty() && remote.ssh.tabs.is_empty());
+    remote.new_network_ssh("host.example:2222", "")?;
+    let draft = remote.draft.as_ref().ok_or("missing draft")?;
+    assert_eq!(draft.host, "host.example");
+    assert_eq!(draft.port, 2222);
+    Ok(())
+}
+
+#[test]
 fn ssh_profiles_share_sftp_identity_without_auto_connect() -> crate::remote::Result<()> {
     let mut r = Remote::default();
     let mut list=r.text_changes("[[accounts]]\nname='Demo'\nprotocol='SSH'\nhost='host.example.org'\nuser='demo'\nenvironment='Test'\n")?;
@@ -104,6 +124,59 @@ fn ssh_profiles_share_sftp_identity_without_auto_connect() -> crate::remote::Res
         assert!(!a.shell_enabled());
     }
     Ok(())
+}
+
+#[test]
+fn ssh_drag_height_survives_minimize_small_window_and_maximize() {
+    use egui::{Event, PointerButton, pos2, vec2};
+    let ctx = crate::test_harness::Harness::new().ctx;
+    let mut app = RustdownApp::default();
+    let (slot, _rx) = fake_slot(1);
+    app.remote.ssh.tabs.push(slot);
+    app.remote.ssh.activate(1);
+    let frame = |app: &mut RustdownApp, height: f32, minimized: bool, events| {
+        let mut raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                vec2(980., height),
+            )),
+            events,
+            ..Default::default()
+        };
+        raw.viewports.entry(raw.viewport_id).or_default().minimized = Some(minimized);
+        let mut used = 0.;
+        let _ = ctx.run(raw, |ctx| {
+            app.show_ssh(ctx);
+            used = height - ctx.available_rect().height();
+        });
+        used
+    };
+    let initial = frame(&mut app, 800., false, vec![]);
+    let start = pos2(440., 800. - initial);
+    let enlarged = start - vec2(0., 165.);
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    frame(
+        &mut app,
+        800.,
+        false,
+        vec![Event::PointerMoved(start), button(start, true)],
+    );
+    frame(&mut app, 800., false, vec![Event::PointerMoved(enlarged)]);
+    frame(&mut app, 800., false, vec![button(enlarged, false)]);
+    let preferred = frame(&mut app, 800., false, vec![]);
+    assert!(preferred > initial + 150., "{initial} to {preferred}");
+    assert!(frame(&mut app, 120., true, vec![]).abs() < f32::EPSILON);
+    assert!(frame(&mut app, 235., false, vec![]) <= 236.);
+    assert!((frame(&mut app, 800., false, vec![]) - preferred).abs() < 1.);
+    app.remote.ssh.large = true;
+    assert!(frame(&mut app, 800., false, vec![]) > 790.);
+    app.remote.ssh.large = false;
+    assert!((frame(&mut app, 800., false, vec![]) - preferred).abs() < 1.);
 }
 
 #[test]

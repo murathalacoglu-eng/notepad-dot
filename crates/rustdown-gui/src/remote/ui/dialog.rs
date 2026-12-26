@@ -20,7 +20,11 @@ const fn shade(dark: bool, light: [u8; 3], night: [u8; 3]) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 const fn edge(dark: bool) -> Color32 {
-    shade(dark, [212, 222, 233], [66, 76, 91])
+    if dark {
+        Color32::from_rgb(66, 76, 91)
+    } else {
+        crate::ui_style::fluent::EDGE
+    }
 }
 pub(super) const fn ink(dark: bool, mark: Mark) -> Color32 {
     match mark {
@@ -116,17 +120,21 @@ pub(in crate::remote) fn sheet(
     body: impl FnOnce(&mut Ui),
 ) -> bool {
     let dark = ctx.style().visuals.dark_mode;
-    let surface = shade(dark, [246, 248, 252], [30, 35, 44]);
+    let surface = if dark {
+        Color32::from_rgb(30, 35, 44)
+    } else {
+        crate::ui_style::fluent::CANVAS
+    };
     let frame = Frame::new()
         .fill(surface)
         .stroke(Stroke::new(1., edge(dark)))
         .inner_margin(Margin::symmetric(20, 18))
-        .corner_radius(16.)
+        .corner_radius(12.)
         .shadow(egui::epaint::Shadow {
-            offset: [0, 10],
-            blur: 36,
+            offset: [0, 6],
+            blur: 24,
             spread: 0,
-            color: Color32::from_black_alpha(56),
+            color: Color32::from_black_alpha(38),
         });
     let result = crate::dialog::movable(ctx, egui::Id::new(id))
         .frame(frame)
@@ -161,7 +169,14 @@ pub(in crate::remote) fn sheet(
             let mut close = false;
             let mut title_right = ui.max_rect().right() - 44.;
             let header = ui.horizontal(|ui| {
-                tile(ui, mark, 44.);
+                if id.starts_with("db_") {
+                    let (r, _) = ui.allocate_exact_size(vec2(38., 38.), Sense::hover());
+                    let accent = ui.visuals().hyperlink_color;
+                    ui.painter().rect_filled(r, 8., accent.gamma_multiply(0.10));
+                    crate::remote::database::icon(ui.painter(), r.center(), accent);
+                } else {
+                    tile(ui, mark, 38.);
+                }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let button = ui
                         .add(
@@ -175,20 +190,20 @@ pub(in crate::remote) fn sheet(
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 1.;
                         ui.label(
-                            RichText::new(
-                                if id == "text_accounts" || id.starts_with("workspace_") {
-                                    tr!("Connections", "Bağlantılar")
-                                } else if id.starts_with("ssh_") {
-                                    "SSH"
-                                } else {
-                                    "FTP / SFTP / SSH"
-                                },
-                            )
+                            RichText::new(if id.starts_with("db_") {
+                                tr!("DATABASE", "VERİTABANI")
+                            } else if id == "text_accounts" || id.starts_with("workspace_") {
+                                tr!("Connections", "Bağlantılar")
+                            } else if id.starts_with("ssh_") {
+                                "SSH"
+                            } else {
+                                "FTP / SFTP / SSH"
+                            })
                             .size(11.)
                             .strong()
                             .color(ink(dark, mark)),
                         );
-                        ui.label(emphasis(ui, title, 20.));
+                        ui.label(emphasis(ui, title, 18.));
                     });
                 });
             });
@@ -312,25 +327,7 @@ pub(in crate::remote) fn primary(
     enabled: bool,
     destructive: bool,
 ) -> bool {
-    let color = if destructive {
-        Color32::from_rgb(183, 43, 55)
-    } else {
-        Color32::from_rgb(0, 99, 184)
-    };
-    ui.scope(|ui| {
-        let widgets = &mut ui.visuals_mut().widgets;
-        widgets.inactive.weak_bg_fill = color;
-        widgets.hovered.weak_bg_fill = color.lerp_to_gamma(Color32::WHITE, 0.10);
-        widgets.active.weak_bg_fill = color.lerp_to_gamma(Color32::BLACK, 0.10);
-        ui.add_enabled(
-            enabled,
-            Button::new(RichText::new(label).color(Color32::WHITE).strong())
-                .min_size(vec2(72., 34.))
-                .stroke(Stroke::NONE),
-        )
-        .clicked()
-    })
-    .inner
+    crate::ui_style::fluent::primary(ui, label, enabled, destructive)
 }
 
 pub(super) fn badge(ui: &mut Ui, text: &str, mark: Mark) {

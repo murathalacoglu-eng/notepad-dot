@@ -96,6 +96,8 @@ impl Group {
             | C::CycleMode
             | C::Tool(T::Settings) => Self::View,
             #[cfg(windows)]
+            C::QuickAccess => Self::Files,
+            #[cfg(windows)]
             C::ToggleTerminal | C::ToggleSsh => Self::Code,
             C::Tool(
                 T::Complete

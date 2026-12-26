@@ -132,6 +132,7 @@ impl Session {
             && (!self.profile.same(p)
                 || self.profile.password != p.password
                 || self.profile.resolution != p.resolution
+                || self.profile.color_depth != p.color_depth
                 || self.profile.clipboard != p.clipboard)
         {
             // Cancel only the stale attempt. Saving must not start a network operation.
@@ -1467,6 +1468,24 @@ mod tests {
         work.save(p);
         assert!(work.sessions[&1].failed());
         assert_eq!(work.sessions[&1].profile.port, 3390);
+        Ok(())
+    }
+
+    #[test]
+    fn rdp_color_change_waits_for_reconnect_and_replaces_pending_settings() -> Result<(), String> {
+        let mut work = Workspace::default();
+        let mut p = Profile::quick(Kind::Rdp, "server.example")?;
+        let mut active = Session::new(p.clone(), Some(&p));
+        active.ready = true;
+        work.sessions.insert(1, active);
+        work.sessions.insert(2, Session::new(p.clone(), Some(&p)));
+        p.color_depth = crate::remote::work::RdpColorDepth::Bpp24;
+        work.save(p);
+        assert_eq!(work.sessions[&1].profile.color_depth as u8, 16);
+        assert_eq!(work.sessions[&1].latest(&work.book).color_depth as u8, 24);
+        assert_eq!(work.sessions[&2].profile.color_depth as u8, 24);
+        assert!(work.sessions[&2].failed());
+        assert!(work.launch.is_none());
         Ok(())
     }
 

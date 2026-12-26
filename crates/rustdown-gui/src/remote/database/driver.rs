@@ -147,9 +147,11 @@ pub(super) enum Job {
     Test,
     Search(String),
     List(Option<Object>),
+    Options(Option<Object>),
     Describe(Object),
     Run(Vec<String>, usize),
     Apply(Vec<Query>),
+    ApplyAndRead(Vec<Query>, String),
     Backup(PathBuf),
     Export(Box<Browser>, Object, PathBuf),
     Import(PathBuf),
@@ -160,7 +162,8 @@ pub(super) enum Reply {
     Certificate(String),
     Test(String),
     List(Vec<Object>),
-    Describe(Table),
+    Options(Box<designer::Options>),
+    Describe(Box<Table>),
     Rows(Vec<Grid>),
     Input(Grid),
     Done(String),
@@ -488,6 +491,14 @@ impl Db {
         }
         if p.engine.mysql() {
             db.one("SET NAMES utf8mb4")?;
+            let enc = db.one(
+                "SELECT @@character_set_client,@@character_set_connection,@@character_set_results",
+            )?;
+            if !(0..3).all(|i| enc.val(0, i).eq_ignore_ascii_case("utf8mb4")) {
+                return Err(
+                    tr!("Unicode connection required", "Unicode bağlantı kurulamadı").into(),
+                );
+            }
             db.one("SET SESSION sql_mode=CONCAT_WS(',',NULLIF(@@SESSION.sql_mode,''),'STRICT_ALL_TABLES')")?;
         }
         if p.readonly {
@@ -531,7 +542,12 @@ impl Db {
             }
             Job::Search(term) => catalog::search(self, &term).map(Reply::List),
             Job::List(obj) => catalog::list(self, obj.as_ref()).map(Reply::List),
-            Job::Describe(obj) => catalog::describe(self, &obj).map(Reply::Describe),
+            Job::Options(obj) => designer::Options::read(self, obj.as_ref())
+                .map(Box::new)
+                .map(Reply::Options),
+            Job::Describe(obj) => catalog::describe(self, &obj)
+                .map(Box::new)
+                .map(Reply::Describe),
             Job::Run(sql, limit) => {
                 let mut results = Vec::new();
                 let mut bytes = 0;
@@ -556,6 +572,14 @@ impl Db {
                     }
                 }
                 Ok(Reply::Rows(results))
+            }
+            Job::ApplyAndRead(queries, read) => {
+                if p.readonly {
+                    return Err(invalid());
+                }
+                self.apply(&queries, ctl)?;
+                // The write is already committed. A read failure must never retry it.
+                Ok(Reply::Rows(self.one(&read).into_iter().collect()))
             }
             Job::Apply(queries) => {
                 if p.readonly {
@@ -686,13 +710,38 @@ impl Db {
             Backend::My(c) => {
                 let mut result = c.query_iter(sql).map_err(err)?;
                 while let Some(mut set) = result.iter() {
+                    use mysql::consts::ColumnType as T;
+                    let binaries = set
+                        .columns()
+                        .as_ref()
+                        .iter()
+                        .map(|c| {
+                            c.character_set() == 63
+                                && matches!(
+                                    c.column_type(),
+                                    T::MYSQL_TYPE_TINY_BLOB
+                                        | T::MYSQL_TYPE_BLOB
+                                        | T::MYSQL_TYPE_MEDIUM_BLOB
+                                        | T::MYSQL_TYPE_LONG_BLOB
+                                        | T::MYSQL_TYPE_VAR_STRING
+                                        | T::MYSQL_TYPE_STRING
+                                        | T::MYSQL_TYPE_VARCHAR
+                                        | T::MYSQL_TYPE_BIT
+                                        | T::MYSQL_TYPE_GEOMETRY
+                                )
+                        })
+                        .collect::<Vec<_>>();
                     let mut g = Grid {
                         names: set
                             .columns()
                             .as_ref()
                             .iter()
-                            .map(|c| c.name_str().into_owned())
-                            .collect(),
+                            .map(|c| {
+                                std::str::from_utf8(c.name_ref())
+                                    .map(str::to_owned)
+                                    .map_err(err)
+                            })
+                            .collect::<Result<Vec<_>>>()?,
                         affected: set.affected_rows(),
                         ..Grid::default()
                     };
@@ -702,17 +751,17 @@ impl Db {
                             continue;
                         }
                         let mut values = vec![];
-                        for i in 0..g.names.len() {
+                        for (i, binary) in binaries.iter().enumerate() {
                             let v = row.as_ref(i).ok_or_else(invalid)?;
                             values.push(match v {
                                 mysql::Value::NULL => None,
-                                mysql::Value::Bytes(b) => Some(std::str::from_utf8(b).map_or_else(
-                                    |_| {
-                                        g.binary = true;
-                                        format!("BLOB · {} B", b.len())
-                                    },
-                                    str::to_owned,
-                                )),
+                                mysql::Value::Bytes(b) if *binary => {
+                                    g.binary = true;
+                                    Some(format!("BLOB · {} B", b.len()))
+                                }
+                                mysql::Value::Bytes(b) => {
+                                    Some(std::str::from_utf8(b).map_err(err)?.to_owned())
+                                }
                                 _ => Some(v.as_sql(false)),
                             });
                         }

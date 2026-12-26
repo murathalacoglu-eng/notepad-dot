@@ -16,6 +16,9 @@ use std::{
     sync::mpsc,
 };
 
+pub(crate) const SHORTCUT: egui::KeyboardShortcut =
+    egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, Key::Space);
+
 pub(crate) fn title() -> &'static str {
     tr!("QUICK ACCESS", "HIZLI ERİŞİM")
 }
@@ -454,6 +457,32 @@ impl Launcher {
     }
 }
 impl RustdownApp {
+    // Some workspaces consume all keys before the normal editor dispatch.
+    pub(crate) fn quick_access_shortcut(&mut self, ctx: &Context) -> bool {
+        self.shortcuts.sync(ctx);
+        let shortcut = self.shortcuts.binding(SHORTCUT);
+        if !ctx.input(|i| i.key_pressed(shortcut.logical_key))
+            || self.dialog_open()
+            || self.rename_tab.is_some()
+            || self.remote.work.fullscreen()
+            || self.database_prompt_open()
+        {
+            return false;
+        }
+        let pressed = ctx.input_mut(|i| {
+            let before = i.events.len();
+            i.events.retain(|e| !matches!(e,
+                egui::Event::Key { key, modifiers, pressed: true, .. }
+                    if *key == shortcut.logical_key && modifiers.matches_exact(shortcut.modifiers)
+            ));
+            before != i.events.len()
+        });
+        if pressed {
+            self.execute(crate::AppCommand::QuickAccess, ctx);
+        }
+        pressed
+    }
+
     pub(crate) fn open_quick_access(&mut self) {
         if let Some(i) = self.quick_access.tab.and_then(|id| self.tab_index(id)) {
             self.activate_tab(i);
