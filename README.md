@@ -12,32 +12,37 @@ Edit PHP, JavaScript, Python, SQL and Markdown in one native Windows app. Manage
 
 **Windows 10 / 11 x64** · **12 languages** · **Portable ZIP or installer** · **MIT**
 
-| Download 2.1.0 | Choose this if you want to… |
+| Download 2.2.0 | Choose this if you want to… |
 | --- | --- |
-| **[Windows installer · Kurulum EXE](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v2.1.0/NotepadDot-2.1.0-setup.exe)** | Add a Start menu entry, register file types or enable Markdown preview in File Explorer. |
-| **[Portable edition · Taşınabilir ZIP](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v2.1.0/NotepadDot-2.1.0-portable.zip)** | Extract the ZIP and run `NotepadDot.exe`. Settings stay in the adjacent `data` folder. |
+| **[Windows installer · Kurulum EXE](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v2.2.0/NotepadDot-2.2.0-setup.exe)** | Add a Start menu entry, register file types or enable Markdown preview in File Explorer. |
+| **[Portable edition · Taşınabilir ZIP](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v2.2.0/NotepadDot-2.2.0-portable.zip)** | Extract the ZIP and run `NotepadDot.exe`. Settings stay in the adjacent `data` folder. |
 
 **Verify your download · İndirmeyi doğrulayın** — [GitHub Artifact Attestations](https://github.com/murathalacoglu-eng/notepad-dot/attestations) link the packages to the release workflow and source revision. Windows Authenticode signatures are not included. Run the matching [GitHub CLI](https://cli.github.com/) command in your download folder.
 
 ```powershell
-gh attestation verify .\NotepadDot-2.1.0-setup.exe --repo murathalacoglu-eng/notepad-dot --source-ref refs/tags/v2.1.0 --signer-workflow murathalacoglu-eng/notepad-dot/.github/workflows/release.yml
-gh attestation verify .\NotepadDot-2.1.0-portable.zip --repo murathalacoglu-eng/notepad-dot --source-ref refs/tags/v2.1.0 --signer-workflow murathalacoglu-eng/notepad-dot/.github/workflows/release.yml
+gh attestation verify .\NotepadDot-2.2.0-setup.exe --repo murathalacoglu-eng/notepad-dot --source-ref refs/tags/v2.2.0 --signer-workflow murathalacoglu-eng/notepad-dot/.github/workflows/release.yml
+gh attestation verify .\NotepadDot-2.2.0-portable.zip --repo murathalacoglu-eng/notepad-dot --source-ref refs/tags/v2.2.0 --signer-workflow murathalacoglu-eng/notepad-dot/.github/workflows/release.yml
 ```
 
-İndirdiğiniz dosyaya uygun komutu PowerShell’de çalıştırın. GitHub kaydı dosyanın hangi kaynak koddan ve iş akışından üretildiğini doğrular. Windows yayıncı imzası (Authenticode) bulunmadığı için Windows yayıncı uyarısı gösterebilir. [Sürüm sayfasında](https://github.com/murathalacoglu-eng/notepad-dot/releases/tag/v2.1.0) SHA-256 dosyaları da bulunur.
+İndirdiğiniz dosyaya uygun komutu PowerShell’de çalıştırın. GitHub kaydı dosyanın hangi kaynak koddan ve iş akışından üretildiğini doğrular. Windows yayıncı imzası (Authenticode) bulunmadığı için Windows yayıncı uyarısı gösterebilir. [Sürüm sayfasında](https://github.com/murathalacoglu-eng/notepad-dot/releases/tag/v2.2.0) SHA-256 dosyaları da bulunur.
 
-**[What’s new in 2.1.0 · Yenilikler](docs/releases/2.1.0.md)** · [Code](#code-editor) · [Large files](#large-file-editor-for-windows) · [File transfers](#ftp-ftps-and-sftp-editor-for-windows) · [SSH](#ssh-terminal--ssh-terminali) · [Markdown](#markdown-logs-and-everyday-text) · [Build](#build-from-source)
+**[What’s new in 2.2.0 · Yenilikler](docs/releases/2.2.0.md)** · [Code](#code-editor) · [Large files](#large-file-editor-for-windows) · [File transfers](#ftp-ftps-and-sftp-editor-for-windows) · [SSH](#ssh-terminal--ssh-terminali) · [Markdown](#markdown-logs-and-everyday-text) · [Build](#build-from-source)
 
-## New in 2.1.0 · Yenilikler
+## New in 2.2.0 · Yenilikler
 
-**Database workspace** · Open the **DB** panel on the right to create a local SQLite file or connect to MySQL, MariaDB or PostgreSQL. Group connections, inspect tables, compare structures and review generated SQL before applying data edits. Use Ctrl+Enter for a statement or selection, Ctrl+Shift+Enter for a script and Ctrl+Space for suggestions.
+| Workspace | English | Türkçe |
+| --- | --- | --- |
+| **DB** | Edit existing cells with F2. Leaving the cell saves that field automatically. Review schema changes, inserts, deletes and bulk pastes separately. | F2 ile mevcut hücreyi değiştirin. Hücreden çıkınca yalnızca o alan kaydedilir. Yapı değişikliklerini, ekleme, silme ve toplu yapıştırmayı ayrıca inceleyin. |
+| **SQL** | Filter by a selected value with Ctrl+Q. Use F5 to refresh the focused catalog or table. Manage indexes and object privileges where supported. | Ctrl+Q ile seçili değere göre süzün. F5 ile etkin listeyi veya tabloyu yenileyin. Desteklenen sunucularda indeksleri ve nesne yetkilerini yönetin. |
+| **Network · AĞ** | Keep an inventory for each private network you manage. Add notes, compare device history and import CSV reports. | Yönettiğiniz yerel ağlarda cihazları kuruma göre ayırın, not alın, değişiklik geçmişini inceleyin ve CSV raporlarını içeri aktarın. |
+| **Ctrl+Space** | Open Quick Access or focus its search box. Code and SQL suggestions use Ctrl+Shift+Space. | Hızlı Erişim’i açın veya arama kutusuna geçin. Kod ve SQL önerileri için Ctrl+Shift+Space kullanın. |
+| **Connections** | Copy an address, username or saved password separately. The SSH panel keeps its height when you restore the window. | Adresi, kullanıcı adını veya kayıtlı parolayı ayrı ayrı kopyalayın. SSH paneli pencereyi geri getirdiğinizde yüksekliğini korur. |
 
-**Türkçe** · Sağdaki **DB** panelinden bir SQLite dosyası açın veya MySQL, MariaDB ya da PostgreSQL sunucunuza bağlanın. Tabloya çift tıklayın, F2 ile hücreyi düzenleyin ve Ctrl+S ile değişiklikleri gözden geçirin. SQL sekmesinde Ctrl+Enter ile seçili sorguyu, Ctrl+Shift+Enter ile betiği çalıştırın.
+[Veritabanı kılavuzu](docs/veritabani-kullanim.md) · [Ağ envanteri](docs/ag-envanteri.md) · [User guide](https://murathalacoglu-eng.github.io/notepad-dot/en/guide/) · [2.2.0 release notes](docs/releases/2.2.0.md)
 
-- **RDP** · Drag the full-screen toolbar or press Ctrl+Alt+Enter to return to the window. Tam ekran çubuğunu taşıyın veya Ctrl+Alt+Enter ile pencereye dönün.
-- **Performance** · Large catalogs render only the visible table rows. Ctrl+P reuses search matches as you type. DB tablolarında kaydırma ve filtreleme, kod düzenleme ve Hızlı Erişim'de arama iyileştirildi.
+### 2.1.0
 
-[Veritabanı kullanım kılavuzu](docs/veritabani-kullanim.md) · [Database quick start](https://murathalacoglu-eng.github.io/notepad-dot/en/guide/#database) · [2.1.0 release notes](docs/releases/2.1.0.md)
+The **DB** panel introduced MySQL, MariaDB, PostgreSQL and SQLite. Open a local SQLite file or connect to a server, then run a statement with **Ctrl+Enter** or a script with **Ctrl+Shift+Enter**. [2.1.0 release notes](docs/releases/2.1.0.md)
 
 ### 2.0.0
 
@@ -120,7 +125,7 @@ The bundled formatter now uses rquickjs 0.15.0 to address [RUSTSEC-2026-0709](ht
 | Choose a language | The file name selects the mode. Use the status bar to override it or remember a choice for an extension. |
 | Move through code | Click to place the caret. Double-click to select a variable, function or other name. Use **F12** or **Ctrl+click** to look for its definition. **Alt+Left** takes you back. |
 | Fold code | Click the arrow beside a multi-line `{ }`, `[ ]` or `( )` block, or press **Ctrl+Alt+B**. Choose **Unfold all** in the command palette to expand the whole file. |
-| Make an edit | **Ctrl+Space** opens suggestions. Select with the arrows and accept with **Tab**. Indent selected lines with **Tab** and outdent with **Shift+Tab**. |
+| Make an edit | **Ctrl+Shift+Space** opens suggestions. Select with the arrows and accept with **Tab**. Indent selected lines with **Tab** and outdent with **Shift+Tab**. |
 | Review a change | Compare against the saved version. Use a code draft to try a change separately, then review the preview before applying it. |
 | Search a project | **Ctrl+Shift+F** finds local files by name. **Ctrl+Alt+F3** searches text in folders, selections or open tabs. |
 | Find a tool | **Ctrl+Shift+P** opens the command palette. Try sorting, removing duplicate lines, JSON formatting, XML formatting or case conversion. |
@@ -353,7 +358,7 @@ Dosyanın tamamında arama yapın, ardından değiştirmek istediğiniz bölümd
 - **Klasörde göster** · Yerel veya uzak klasörün üzerindeyken **F5** ile o klasörü yenileyin. Sekmeye çift tıklayarak dosyayı yan panelde seçin. Yerel sekmeye sağ tıklayıp **Klasörde göster** ile Windows Gezgini’ni açın. FTP/SFTP için **Sunucuda göster** seçeneğini kullanın.
 - **Kapatılan sekmeyi geri açma** · **Ctrl+Shift+T** tuşlarına basın veya sekmeye ya da sekme çubuğundaki boş alana sağ tıklayıp **Kapatılan sekmeyi geri aç** seçeneğini kullanın. Tekrar bastığınızda bir önceki sekmeye dönersiniz. Son 20 sekmenin geçmişi pencere kapanınca temizlenir. Kayıtlı dosyalar diskten okunur. Adsız metinler yalnızca bellekte, toplam 16 MiB sınırıyla tutulur.
 - **Kod katlama** · Birden çok satıra yayılan `{ }`, `[ ]` ve `( )` bloklarını soldaki okla veya **Ctrl+Alt+B** ile açıp kapatın. **Ctrl+Shift+P** ile komut paletini açıp **Tümünü genişlet** komutunu seçebilirsiniz.
-- **Kod düzenleme** · 54 kod ve yapılandırma profili arasından dosya türü otomatik seçilir. **Ctrl+Boşluk** ile önerileri açın, **Tab** ile ilk öneriyi kabul edin. **F12** tanımı arar, **F8** sonraki soruna gider. **Ctrl+Shift+P** komut paletini açar. Sözdizimi denetimi ve dil sunucusu desteği dile göre değişir.
+- **Kod düzenleme** · 54 kod ve yapılandırma profili arasından dosya türü otomatik seçilir. **Ctrl+Shift+Boşluk** ile önerileri açın, **Tab** ile ilk öneriyi kabul edin. **F12** tanımı arar, **F8** sonraki soruna gider. **Ctrl+Shift+P** komut paletini açar. Sözdizimi denetimi ve dil sunucusu desteği dile göre değişir.
 - **Dosya açma** · **Ctrl+O** ve klasör panelinde tüm dosya türleri görünür. Resim ve PDF dosyaları Windows’un görüntüleyicisinde açılır. MP3, WAV, FLAC, MP4, MKV ve WebM gibi dosyalara tek tıklayarak Windows’un varsayılan oynatıcısında açabilirsiniz. Bir dosyayı kodun üzerine bırakırsanız tam yolu eklenir. Dosyayı açmak için sekme alanına bırakın.
 - **Toplu düzenleme** · **Ctrl+Shift+L** veya **Ctrl+F2** tüm eşleşmeleri seçer. Alt çubukta seçim sayısını görürsünüz. **Ctrl+Z** ile kayıtlı içeriğe dönünce değişiklik işareti söner. **Görünüm → Satır numaraları** kod ve metin tercihlerini ayrı hatırlar.
 - **Yazım ve yardım** · **Görünüm → Yazım denetimi dilleri** ile iki sözlük seçin. Türkçe ve İngilizce çevrimdışı çalışır. Diğer diller Windows sözlüklerini kullanır. **F1** veya Ayarlar yanındaki klavye simgesiyle kısayolları ve kısa kılavuzu açın. Komut adına veya tuşlara göre arayın. Bir satıra tıklayıp yeni tuşlara basarak kısayolu değiştirin.
@@ -382,8 +387,9 @@ Choose Light, Dark, Paper or Neon, or follow Windows. Use **Settings → Keyboar
 |-|-|-|-|
 | Ctrl+N, Ctrl+T | New tab | Ctrl+F | Find |
 | F1 | Shortcuts and quick guide | Ctrl+Shift+P | Command palette |
+| Ctrl+Space | Quick Access | Ctrl+Shift+Space | Code and SQL suggestions |
 | Ctrl+F2, Ctrl+Shift+L | Select all matches | Ctrl+Shift+J | Toggle SSH terminal |
-| Ctrl+Space | Suggestions | F12 | Go to definition |
+| F12 | Go to definition | Alt+F12 | Peek definition |
 | Alt+F6, Shift+Alt+F, Ctrl+Alt+F | Format code | Ctrl+Alt+O, Ctrl+Alt+T | Search file or project symbols |
 | F8, Shift+F8 | Next or previous problem | Ctrl+Alt+F3 | Advanced search |
 | Ctrl+O | Open | Ctrl+H | Replace |
