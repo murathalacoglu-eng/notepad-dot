@@ -3,14 +3,30 @@
 ## İlk üç deneme
 
 1. **Bağlantı ekleyin.** Sağdaki **DB** sekmesine girin. İlk bağlantıda **Sunucuya bağlan**, **SQLite dosyası aç** veya **Yeni SQLite oluştur** düğmelerinden birini seçin. Gizliyse **Görünüm → Yan panel sekmeleri → VERİTABANI** yolunu kullanın. **＋ → SQLite dosyası aç** ile bir dosya seçin. Sunucular için **＋ → Yeni bağlantı** yolunu izleyin. Gerekiyorsa önce **Test et**, sonra **Kaydet ve bağlan** düğmesine basın.
-2. **Bir satırı düzenleyin.** Sunucuya, ardından tabloya çift tıklayın. Örnek dosyadaki `musteriler` tablosunda `id = 1` filtresiyle İpek’i bulun. `sehir` hücresine çift tıklayın veya F2 kullanın. Değeri yazıp Enter’a basın. **Ctrl+S** ile eski değeri, yeni değeri ve SQL’i inceleyin. **Uygula ve kaydet** değişiklikleri tek işlemde gönderir. İncelemeden **Geri → Vazgeç** ile de çıkabilirsiniz.
-3. **Sorgu çalıştırın.** Bağlantıyı seçip **＋ SQL** düğmesine basın. Aşağıdaki ifadeyi örnek SQLite dosyasında Ctrl+Enter ile çalıştırın.
+2. **Örneği hazırlayın.** Yeni, boş bir SQLite dosyası seçin. **SQL** sekmesine [örnek stok betiğini](stok-ornek.sql) kopyalayın. **Ctrl+Shift+Enter** ile bir kez çalıştırın. DB ağacını F5 ile yenileyin.
+3. **Bir satırı düzenleyin.** Ağaçta `urunler` tablosuna çift tıklayın. **Veri** bölümünde Defter satırındaki `stok` hücresini F2 ile açın. 18 yerine 20 yazıp Enter’a basın. Hücreden çıkınca yalnızca o alan kaydedilir. Değişiklikten vazgeçmek için hücreden çıkmadan Esc kullanın.
+
+**Kontrol** · SQL sekmesinde aşağıdaki ifadeyi seçip Ctrl+Enter ile çalıştırın. Defter için 20, toplam stok için 86 görmelisiniz. SQL sonuçları salt okunurdur. Tekrar düzenlemek için **Veri** bölümüne geçin.
 
 ```sql
-SELECT musteri, sehir, adet, toplam_tl
-FROM ozet
-ORDER BY toplam_tl DESC;
+SELECT stok, (SELECT SUM(stok) FROM urunler) AS toplam
+FROM urunler WHERE id = 101;
 ```
+
+## Hücre mi, tablo yapısı mı?
+
+**Veri** bölümünde alan adı üstte, veri tipi hemen altında görünür. Uzun TEXT ve MEDIUMTEXT değerlerinde hücrenin sağındaki okla çok satırlı düzenleyiciyi açın. Boş metin ile NULL farklı değerlerdir. Kaydetme hatası görürseniz hatayı inceleyin ve bekleyen değişiklikleri kontrol edin. Daha önce kaydedilmiş bir değeri düzeltmek için hücreyi yeniden düzenleyin.
+
+**Yeni satır, silme ve toplu yapıştırma** işlemlerinde bekleyen değişiklikleri Ctrl+S ile gözden geçirin. Hedef tabloyu, eski ve yeni değerleri kontrol edip onaylayın.
+
+**Sütunlar** bölümünde F2 ile adı düzenleyin, Insert ile yeni sütun ekleyin. **İndeksler** bölümünde normal veya benzersiz indeks ve alan sırasını seçin. **Kısıtlar** bölümünde ilişkileri inceleyin. Yıldızlı sekmede yapı değişiklikleri bekler. Oluşturulan SQL’i kontrol edip uygulayın veya vazgeçin. Kullanılabilen seçenekler motora ve yetkilere bağlıdır.
+
+| Kısayol | Veri tablosunda |
+| --- | --- |
+| Ctrl+Q | Seçili değere göre süz |
+| Ctrl+C / Ctrl+Shift+C | Hücreyi veya görünür başlıklarla birlikte kaydı kopyala |
+| F5 | Etkin tabloyu yenile. DB ağacında ilgili dalı yeniler. |
+| Sağ tık | Hücrede hızlı filtreyi, başlıkta sıralama, gizleme ve genişlik seçeneklerini aç |
 
 ## Yeni veritabanından ilk tabloya
 
@@ -51,10 +67,16 @@ Kurumunuzun kök sertifikası varsa **CA seç ve yeniden dene** ile dosyayı se�
 | Değişiklikler | Satır numarası silme işaretini değiştirir. NULL ve boş metin ayrı seçeneklerdir. Yeni satırdaki atlanmış sütunlar sunucunun varsayılanını kullanır. Bekleyen düzenlemeler için Ctrl+Z ve Ctrl+Y çalışır. |
 | Yapı | Sütunları ve indeksleri görün. Bir tabloyu sabitleyip diğerinin Yapı ekranında farkları okuyun. İlişkiler ekranı giden bağlantıları gösterir. |
 | Tasarım | **Tasarla** veya sağ tıkla **Tasarım ve yönetim** bölümünden nesne türünü seçin. Oluşturulan SQL’i ayrı sekmede kontrol edin. Motor sürümünüze, yetkilerinize ve bağımlılıklara göre düzenleyin. |
-| SQL | Ctrl+Enter seçim veya imleçteki ifade, Ctrl+Shift+Enter betik, Ctrl+Space öneriler, Alt+F6 uygun sorgularda biçimlendirme, Ctrl+S dosyaya kaydetme işlevini görür. |
+| SQL | Ctrl+Enter seçim veya imleçteki ifade, Ctrl+Shift+Enter betik, Ctrl+Shift+Space öneriler, Alt+F6 uygun sorgularda biçimlendirme, Ctrl+S dosyaya kaydetme işlevini görür. |
 | Sonuçlar | Her sonuç ayrı görüntülenir. Çift tık hücreyi kopyalar. Sabitlenen sonucu ikinci sonuçla yan yana inceleyebilirsiniz. ★ SQL adlandırılmış sorguyu kasaya kaydeder. |
-| Yenileme | F5 tablo sayfasını yeniler. Fare ağaç üzerindeyken seçili dalı yeniler. Başka bir oturumdan yapılan değişiklikleri görmek için ilgili veritabanı veya şemayı yenileyin. |
+| Yenileme | F5 tablo sayfasını yeniler. Ağaca tıkladıktan sonra seçili dalı yeniler. Başka bir oturumdan yapılan değişiklikleri görmek için ilgili veritabanı veya şemayı yenileyin. |
 | İşlem yönetimi | BEGIN, COMMIT ve ROLLBACK yalnız geçerli SQL sekmesine aittir. Durdur isteğinin sonucunu bekleyin. Bağlantı koparsa son durumu sunucuda doğrulayana kadar yazmayı tekrarlamayın. |
+
+## Kullanıcılar ve yetkiler
+
+Desteklenen sunucularda **••• → Yetkiler** ekranını açın. Soldaki kullanıcı listesinden doğru kullanıcıyı ve sunucuyu seçin. **Nesne yetkileri** bölümünde veritabanını veya tabloyu arayın. Alttaki **Verilmiş yetkiler** listesinde mevcut izinleri kontrol edin. Bir nesneye tanınan izni tüm sunucuyu etkileyen global yetkilerden ayrı değerlendirin.
+
+Değişiklik sayısını kontrol edip **Kaydet** ile onay ekranına geçin. Yetki kataloğu eksikse görünüm salt okunur kalır. SQLite dosyaları için sunucu kullanıcıları bulunmaz.
 
 ## Dosyalar ve yedekleme
 
@@ -66,7 +88,7 @@ Kurumunuzun kök sertifikası varsa **CA seç ve yeniden dene** ile dosyayı se�
 
 ## Kapsam ve sınırlar
 
-- Düzenleme için birincil anahtar, tam satır ve işlem destekleyen tablo gerekir. MySQL ve MariaDB’de yalnızca InnoDB tabloları düzenlenir. Görünümler ve serbest SQL sonuçları salt okunurdur. Karşılaştırmada eski değerlerin tümü kullanılır. Eşleşme beklenenden farklıysa işlem geri alınır. Sayısal ve JSON türlerinde ek denetim vardır, nihai tür doğrulaması motora aittir.
+- Yazma izni bulunan ve tam değerleri yüklenmiş tablolarda hücre düzenleme kullanılabilir. Birincil anahtar varsa güncelleme, anahtarı ve düzenlenen alanın önceki değerini kontrol eder. Anahtar yoksa eski değerlerin tamamıyla tek bir satır eşleşmelidir. MySQL ve MariaDB’de InnoDB yanında MyISAM için tek kayıtla sınırlı düzenleme vardır. MyISAM değişiklikleri işlemle geri alınamaz. Görünümler ve serbest SQL sonuçları salt okunurdur.
 - Tasarım ekranı SQL taslağı üretir. Otomatik yetki ve sürüm keşfi, tüm tip dönüşümlerinin veri kaybı analizi, SQLite tablolarının otomatik yeniden kurulması, kapsamlı rutin imzası yönetimi ve şema farklarının otomatik uygulanması tamamlanmadı. PostgreSQL tablo tanımı yapısal bir önizlemedir.
 - SQL çalıştırmak sunucuda doğrudan değişiklik yapabilir. Betik ilk hatada durur. Önceden tamamlanan ifadeler kalıcı olabilir. İşlem göstergesi tanınan SQL komutlarından çıkarılır. Otomatik COMMIT yapan DDL, prosedürler ve özel oturum ayarlarında durumu sunucudan da doğrulayın.
 - Doğrudan TLS bağlantıları ile SSH tüneli farklı seçeneklerdir. MySQL ve MariaDB sürücüsü tünelde ayrı TLS sunucu adı doğrulayamadığı için bu ikisi birlikte seçildiğinde bağlantı durdurulur. TLS doğrulamasını kullanmak için doğrudan bağlanın.

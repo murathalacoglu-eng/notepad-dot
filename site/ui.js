@@ -54,3 +54,37 @@ function filter(box,selector){
 }
 filter('#filter','[data-ext]')
 filter('#search','article section')
+
+const stock=$('.db-sample')
+if(stock){
+  const note=stock.querySelector('output')
+  const initial=note.textContent
+  const tr=document.documentElement.lang==='tr'
+  const fields=all('.db-sample input')
+  for(const input of fields){
+    let before
+    input.onfocus=()=>{before=input.value;input.select()}
+    input.onkeydown=e=>{
+      if(e.key==='Escape')input.value=before
+      if(e.key==='Escape'||e.key==='Enter')input.blur()
+    }
+    input.onblur=()=>{
+      if(input.value===before)return
+      if(!/^\d{1,5}$/.test(input.value)){
+        input.value=before
+        note.textContent=tr?'0 ile 99999 arasında bir tam sayı girin.':'Enter a whole number from 0 to 99999.'
+        return
+      }
+      input.value=String(Number(input.value))
+      input.classList.toggle('changed',input.value!==input.defaultValue)
+      note.textContent=input.getAttribute('aria-label')+' · '+before+' → '+input.value
+    }
+  }
+  $('#reset-stock').onclick=()=>{
+    for(const input of fields){
+      input.value=input.defaultValue
+      input.classList.remove('changed')
+    }
+    note.textContent=initial
+  }
+}

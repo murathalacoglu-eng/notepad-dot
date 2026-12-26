@@ -11,7 +11,7 @@
 
 ## Hızlı Erişim
 
-Alt çubukta Aktarımlar’ın yanındaki dört kareye tıkla. Hızlı Erişim tek sekmede açılır. PROGRAMLAR veya KLASÖRLER grubunu seçip masaüstünden bir ya da birkaç kısayol, dosya veya klasör bırak. Alt çubuktaki simgeye de bırakabilirsin. Ekleme sırasında program çalıştırılmaz.
+**Ctrl+Space** tuşlarına bas veya alt çubukta Aktarımlar’ın yanındaki dört kareye tıkla. Hızlı Erişim tek sekmede açılır. Kısayola tekrar basınca arama kutusuna geçersin. PROGRAMLAR veya KLASÖRLER grubunu seçip masaüstünden bir ya da birkaç kısayol, dosya veya klasör bırak. Alt çubuktaki simgeye de bırakabilirsin. Ekleme sırasında program çalıştırılmaz.
 
 - **Aç ve bul** — Tek tıkla aç. Ad, grup veya yol aramak için arama alanını kullan. **Liste** görünümü uzun adları ve konumları gösterir. **Simgeler** ile ızgaraya dön.
 - **Sırala** — Geçerli grubun tamamını ada, türe veya uzantıya göre sırala. Örneğin Dosya2, Dosya10’dan önce gelir. İstersen sırayı ters çevir. Sıralama bir kez uygulanır, sonrasında elle düzenleyebilirsin.
@@ -37,7 +37,8 @@ Windows’ta **X** veya **Alt+F4** pencereyi gizler. Saatin yanındaki Notepad. 
 
 PHP dosyasında `file_` yaz. İlk üç öneri `file_get_contents`, `file_put_contents` ve `file_exists` olur. `file_p` yazıp **Tab** tuşuna basarsan `file_put_contents($filename, $data)` eklenir. Seçili ilk alanın yerine `'rapor.txt'` yaz, **Tab** ile ikinci alana geç, `$icerik` yaz ve son **Tab** ile parantezin dışına çık. Var olan parantezler korunur.
 
-- **Ctrl+Space** önerileri elle açar. Oklarla veya fare tekerleğiyle gez. **Esc** listeyi kapatır. **Ctrl+Z** eklenen şablonu geri alır.
+- **Ctrl+Space** Hızlı Erişim sekmesini açar. Sekme zaten açıksa arama kutusuna odaklanır.
+- **Ctrl+Shift+Space** önerileri elle açar. Oklarla veya fare tekerleğiyle gez. **Esc** listeyi kapatır. **Ctrl+Z** eklenen şablonu geri alır.
 - PHP 8.4 kataloğu çevrimdışı çalışır. Sunucundaki PHP sürümü ve etkin eklentiler farklı olabilir. `PDO::` yazarken sınıfa ait sabitler ve statik yöntemler önerilir. Yakında `$db = new PDO(...)` gibi bir atama varsa `$db->prep` yazınca `prepare` da önerilir. Tür çıkarımı basit atamalarla sınırlıdır.
 - **Ctrl+Alt+O** ile dosyadaki, **Ctrl+Alt+T** ile projedeki simgeleri ara. İlk proje araması dizini arka planda hazırlar. PHP önerileri bu taramayı beklemez.
 
@@ -176,7 +177,9 @@ Geçmiş pencere başına 20 sekmeyle sınırlıdır. Kayıtlı dosyalar diskten
 | Ctrl+Shift+P / Ctrl+Alt+P | Komut paleti / Markdown paragrafı |
 | Ctrl+Alt+F3 | Gelişmiş arama |
 | Ctrl+Shift+F | Dosya ve klasörleri ada göre ara |
-| F5 | Klasörde yenile, editörde tarih ve saat ekle |
+| Ctrl+Space | Hızlı Erişim’de ara |
+| Ctrl+Shift+Space | Kod veya SQL önerilerini aç |
+| F5 | Klasörü veya DB’de etkin tabloyu yenile, metin editöründe tarih ve saat ekle |
 | Ctrl+H | Açık belgede değiştir |
 
 ## Kendi düzenini kur

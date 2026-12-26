@@ -17,7 +17,7 @@
 | Kısayol veya denetim | İşlev |
 | --- | --- |
 | Ctrl+Shift+P | Komut paleti. Yeni komutlar Klavye kısayolları penceresinden atanabilir. |
-| Ctrl+Boşluk | Önerileri aç. Oklarla seç, Tab veya Enter ile uygula, Esc ile kapat. |
+| Ctrl+Shift+Boşluk | Önerileri aç. Oklarla seç, Tab veya Enter ile uygula, Esc ile kapat. |
 | Alt+F6, Shift+Alt+F veya Ctrl+Alt+F | Seçili bloğu veya belgenin tamamını biçimlendir. Ctrl+Z ile geri al. |
 | Ctrl+Alt+O / Ctrl+Alt+T | Dosyadaki veya projedeki simgeleri ara. |
 | F12 veya Ctrl+tıklama | Yerel tanıma git. Belirsizlik varsa proje sembollerini ara. |

@@ -28,6 +28,10 @@ Sağ kenardaki **RDP**, **VNC** veya **TARAYICI** sekmesini açın. Sekmeyi baş
 
 RDP, VNC ve tarayıcı bağlantı kayıtları FTP hesaplarıyla aynı Windows korumalı yerel dosyada tutulur. **Parolayı hatırla** seçeneğini kapatabilirsiniz. Tarayıcıdaki web formlarının kayıtlı parolalarını ve çerezleri WebView2 kendi profilinde yönetir.
 
+**Bir bilgiyi kopyalama** · FTP/SFTP, SSH, RDP, VNC, Tarayıcı veya DB panelinde kaydı seçin. Alt bölümde ihtiyacınız olan adresin, kullanıcı adının veya kayıtlı parolanın yanındaki kopyalama simgesini kullanın. SQLite için dosya yolu kullanılır. Parola ekranda maskelense de panoya kopyalandığında okunabilir.
+
+**Windows kurulumunda kayıt yerleri** · Bağlantıya yazdığınız ve hatırlanmasını istediğiniz parola `%APPDATA%\notepaddot\accounts.npvault` içindedir. Gömülü web sayfasındaki kayıt istemini kabul ettiğinizde WebView2, `%LOCALAPPDATA%\notepaddot\web\` altındaki ilgili site veya grup profilini kullanır. Harici tarayıcıda açılan sayfalar o tarayıcının kayıt ayarlarını kullanır.
+
 **Görünüm → Bağlantılar → RDP → mRemoteNG · XML / CSV** yolundan dosyanızı seçin. RDP, VNC, HTTP ve HTTPS kayıtlarının gruplarını, adreslerini ve kullanıcı adlarını kontrol edip içe aktarın. Ekran, içe alınacak ve atlanacak kayıtların sayısını gösterir. mRemoteNG parolaları aktarılmaz. Tamamı şifrelenmiş bir dosya kullanıyorsanız önce mRemoteNG üzerinden okunabilir, parolasız bir dışa aktarım oluşturun.
 
 ## Yeni bilgisayara tek metinle taşıma
