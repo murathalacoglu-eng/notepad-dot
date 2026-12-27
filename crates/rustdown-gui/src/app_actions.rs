@@ -46,6 +46,8 @@ impl RustdownApp {
             close_to_tray: prefs.close_to_tray,
             #[cfg(windows)]
             quick_access: crate::quick_access::Launcher::new(prefs.quick_access.clone()),
+            #[cfg(windows)]
+            desktop: crate::desktop_tools::Panel::new(prefs.desktop_tools.clone()),
             show_format_toolbar: prefs.show_format_toolbar,
             paper: prefs.paper,
             close_window_with_last_tab: prefs.close_window_with_last_tab,
@@ -142,7 +144,9 @@ impl RustdownApp {
     /// The mode of a newly opened file: a plain text file (`.txt`) shows
     /// as plain text, others in [`Self::new_files_mode`].
     fn file_mode(&self, path: &Path) -> Mode {
-        if crate::is_text_path(path) {
+        if crate::notes::contains(path) {
+            self.untitled_mode()
+        } else if crate::is_text_path(path) {
             Mode::Raw
         } else {
             self.new_files_mode()
@@ -254,6 +258,9 @@ impl RustdownApp {
     /// Put `path` first in File → Recent files (and in Windows' recent
     /// documents: the taskbar icon's Jump List).
     pub(crate) fn note_recent_file(&mut self, path: &Path) {
+        if crate::notes::contains(path) {
+            return;
+        }
         self.recent_files
             .retain(|known| !same_file_name(known, path));
         self.recent_files.insert(0, path.to_path_buf());
@@ -402,7 +409,11 @@ impl RustdownApp {
     /// ignored.
     pub(crate) fn dialog_open(&self) -> bool {
         #[cfg(windows)]
-        if self.remote.db.modal() || self.terminal.confirming_paste() || self.remote.work.modal() {
+        if self.desktop.open
+            || self.remote.db.modal()
+            || self.terminal.confirming_paste()
+            || self.remote.work.modal()
+        {
             return true;
         }
         self.editing_section()
@@ -666,6 +677,8 @@ impl RustdownApp {
             close_to_tray: self.close_to_tray,
             #[cfg(windows)]
             quick_access: self.quick_access.board.clone(),
+            #[cfg(windows)]
+            desktop_tools: self.desktop.settings.clone(),
             hide_transfers: self.remote.hide_transfers,
             expand_transfers: self.remote.show_queue,
             show_format_toolbar: self.show_format_toolbar,
@@ -754,6 +767,7 @@ impl RustdownApp {
             if dirty
                 && !tab.doc.dirty
                 && !tab.is_draft()
+                && !tab.is_note()
                 && let Some(path) = tab.doc.path.as_deref()
             {
                 let saved = canonical_path(path);

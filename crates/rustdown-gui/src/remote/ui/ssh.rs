@@ -31,6 +31,14 @@ struct Slot {
     stop: Arc<Progress>,
 }
 impl Slot {
+    fn title_for(a: &Account) -> String {
+        if a.environment.is_empty() {
+            a.name.clone()
+        } else {
+            format!("{} · {}", a.name, a.environment)
+        }
+    }
+
     fn ended(&self) -> bool {
         self.console.screen.lock().is_ok_and(|s| s.ended)
     }
@@ -70,6 +78,12 @@ pub(crate) struct Workspace {
 }
 
 impl Workspace {
+    pub(super) fn update_titles(&mut self, a: &Account) {
+        for slot in self.tabs.iter_mut().filter(|slot| slot.account == a.id) {
+            slot.title = Slot::title_for(a);
+        }
+    }
+
     pub(crate) const fn modal(&self) -> bool {
         self.prompt.is_some()
     }
@@ -249,11 +263,7 @@ impl Remote {
         w.tabs.push(Slot {
             id,
             account: a.id.clone(),
-            title: if a.environment.is_empty() {
-                a.name.clone()
-            } else {
-                format!("{} · {}", a.name, a.environment)
-            },
+            title: Slot::title_for(&a),
             address: format!("{}@{}:{}", a.user, a.host, a.port),
             folder: request.folder,
             console: server::shell::start(ctx, a, stop.clone()),

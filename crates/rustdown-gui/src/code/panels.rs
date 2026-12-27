@@ -333,34 +333,43 @@ impl RustdownApp {
         self.code.window = Some(Tool::Changes);
     }
     pub(super) fn definition(&mut self, ctx: &egui::Context, at: usize, peek: bool) {
-        if !peek && self.ask_service(ctx, Tool::Definition, at) {
-            return;
-        }
+        self.code.project.lookup = None;
         let s = &self.tabs[self.active].doc.text;
-        let name = &s[input::word(s, at)];
+        let span = input::word(s, at);
+        let name = &s[span.clone()];
         if name.is_empty() {
             return;
         }
-        if let Some(r) = self.tabs[self.active].analysis() {
-            let mut matches = r.symbols.iter().filter(|s| s.name == name);
-            if let Some(sym) = matches.next()
-                && matches.next().is_none()
-            {
-                if peek {
-                    self.code.window = Some(Tool::Peek);
-                    self.code.value = s[r.lines[sym.line - 1]
-                        ..r.lines.get(sym.line + 6).copied().unwrap_or(s.len())]
-                        .chars()
-                        .take(2500)
-                        .collect();
-                    self.code.target = Some((self.tab().id, s.clone(), sym.r.clone()));
-                } else {
-                    self.select_span(ctx, sym.r.clone(), false);
-                }
-                return;
-            }
+        let target = self
+            .tab()
+            .analysis()
+            .and_then(|r| r.local_definition(name, span.start));
+        if !peek && target.as_ref() == Some(&span) {
+            self.open_references(ctx, span.start);
+            return;
         }
-        self.open_symbols(ctx, true, name.to_owned());
+        let name = name.to_owned();
+        if !peek && self.ask_service(ctx, Tool::Definition, at) {
+            return;
+        }
+        if let Some(target) = target {
+            if peek && let Some(r) = self.tab().analysis() {
+                let line = r.lines.partition_point(|&b| b <= target.start);
+                self.code.value = r.source
+                    [r.lines[line - 1]..r.lines.get(line + 6).copied().unwrap_or(r.source.len())]
+                    .chars()
+                    .take(2500)
+                    .collect();
+                self.code.window = Some(Tool::Peek);
+                self.code.target = Some((self.tab().id, self.tab().doc.text.clone(), target));
+            } else {
+                self.select_span(ctx, target, false);
+            }
+        } else if peek {
+            self.open_symbols(ctx, true, name);
+        } else {
+            self.find_definition(ctx, span.start, name);
+        }
     }
     pub(crate) fn code_tool(&mut self, ctx: &egui::Context, tool: Tool) {
         if tool == Tool::FormatCode {

@@ -18,6 +18,7 @@ pub(crate) fn paint(
     edit: &mut egui::text_edit::TextEditOutput,
     report: &Report,
     extra: &[scan::Problem],
+    mark_identifier: bool,
 ) -> Option<(usize, bool)> {
     let s = &report.source;
     let origin = edit.galley_pos;
@@ -42,6 +43,31 @@ pub(crate) fn paint(
         .response
         .hover_pos()
         .map(|p| byte(galley.cursor_from_pos(p - origin).index));
+    if mark_identifier
+        && let Some(caret) = edit
+            .state
+            .cursor
+            .char_range()
+            .filter(CCursorRange::is_empty)
+    {
+        let offset = byte(caret.primary.index);
+        let tint = if ui.visuals().dark_mode {
+            Color32::from_rgba_unmultiplied(246, 190, 57, 68)
+        } else {
+            Color32::from_rgba_unmultiplied(255, 218, 42, 82)
+        };
+        // The lexer uses bytes, the galley uses character positions. Count
+        // intervening UTF-8 only once, even on lines with many references.
+        let (mut previous, mut chars) = (0, 0);
+        for span in report.occurrences(offset, first..last).take(300) {
+            chars += s[previous..span.start].chars().count();
+            let start = CCursor::new(chars);
+            chars += s[span.clone()].chars().count();
+            previous = span.end;
+            let range = CCursorRange::two(start, CCursor::new(chars));
+            crate::edit_ops::paint_range(ui, galley, origin, range, tint);
+        }
+    }
     for (r, color) in &report.colors {
         if r.start < first || r.start > last {
             continue;
@@ -123,11 +149,7 @@ pub(crate) fn paint(
             return Some((h.new.start, false));
         }
     }
-    let token = pos.and_then(|p| {
-        report
-            .at(p)
-            .or_else(|| p.checked_sub(1).and_then(|i| report.at(i)))
-    });
+    let token = pos.and_then(|p| report.identifier(p).or_else(|| report.at(p)));
     if let Some(t) = token
         && matches!(
             t.kind,
@@ -156,10 +178,26 @@ pub(crate) fn paint(
             hover = Some(format!("{}   ·  {}", def.detail, def.line));
         }
         let mods = ui.input(|i| i.modifiers);
-        if edit.response.clicked() && !mods.shift && !mods.alt {
-            if mods.command {
-                return (t.kind != Kind::Key).then_some((t.r.start, true));
+        if (mods.ctrl || mods.command)
+            && !mods.shift
+            && !mods.alt
+            && t.kind != Kind::Key
+            && name.starts_with(scan::ident)
+        {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            let a = point(byte_to_char(s, t.r.start));
+            let b = point(byte_to_char(s, t.r.end));
+            if a.height() >= 2. && (a.bottom() - b.bottom()).abs() < 0.5 {
+                ui.painter().line_segment(
+                    [a.left_bottom(), b.left_bottom()],
+                    egui::Stroke::new(1.2, ui.visuals().hyperlink_color),
+                );
             }
+            if edit.response.clicked() {
+                return Some((t.r.start, true));
+            }
+        } else if edit.response.clicked() && !mods.shift && !mods.alt && !mods.command && !mods.ctrl
+        {
             // TextEdit handles caret placement, dragging and triple clicks.
             // Only extend a double-click to the full token (e.g. PHP's $price).
             if edit.response.double_clicked() && name.starts_with(scan::ident) {
@@ -628,6 +666,7 @@ impl RustdownApp {
     ) {
         if let Some((at, def)) = pointer {
             if def {
+                self.code.completion = None;
                 self.definition(ctx, at, false);
             } else if let Some(r) = self.tab().analysis().and_then(|v| {
                 v.colors

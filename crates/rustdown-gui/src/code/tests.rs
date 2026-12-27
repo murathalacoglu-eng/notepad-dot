@@ -1,6 +1,134 @@
 use super::*;
 use egui::Event;
 
+#[test]
+fn navigation_marks_only_whole_code_tokens_and_respects_php_scope() {
+    let text = "<?php function a() { $ip = 1; } function b($ip) { echo $ip; echo $ip2; echo '$ip'; /* $ip */ }";
+    let r = report("PHP", text);
+    let pos = text.find("echo $ip").unwrap_or_else(|| unreachable!()) + 5;
+    let found: Vec<_> = r.occurrences(pos + 3, 0..text.len()).collect();
+    assert_eq!(found.len(), 3);
+    assert_eq!(r.local_definition("$ip", pos), Some(found[1].clone()));
+    assert_eq!(
+        r.occurrences(pos, pos..text.len()).collect::<Vec<_>>(),
+        std::iter::once(pos..pos + 3).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        r.occurrences(
+            text.find("/*").unwrap_or_else(|| unreachable!()) + 4,
+            0..text.len()
+        )
+        .count(),
+        0
+    );
+    for (lang, source, name) in [
+        ("Python", "değer = 1\nprint(değer, değer2)", "değer"),
+        ("JavaScript", "let sum = 1; sum++; // sum", "sum"),
+        ("SQL", "SELECT UserId FROM users WHERE userid=3", "UserId"),
+    ] {
+        let report = report(lang, source);
+        assert_eq!(
+            report
+                .occurrences(
+                    source.find(name).unwrap_or_else(|| unreachable!()),
+                    0..source.len()
+                )
+                .count(),
+            2,
+            "{lang}"
+        );
+    }
+}
+
+#[test]
+fn navigation_ctrl_hover_and_click_follow_a_php_variable() {
+    let text = "<?php $mikrotik->show();\n$mikrotik = new Client();";
+    let (mut app, ctx) = editor("PHP", text);
+    let pos = egui::pos2(126., 16.);
+    for press in [None, Some(true), Some(false)] {
+        let mut raw = crate::diagnostics::diagnostics_raw_input();
+        raw.modifiers = M::CTRL | M::COMMAND;
+        raw.events.push(Event::PointerMoved(pos));
+        if let Some(pressed) = press {
+            raw.events.push(Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: raw.modifiers,
+            });
+        }
+        let result = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.show_editor(ui));
+        });
+        if press.is_none() {
+            assert_eq!(
+                result.platform_output.cursor_icon,
+                egui::CursorIcon::PointingHand
+            );
+        }
+    }
+    let start = text.rfind("$mikrotik").unwrap_or_else(|| unreachable!());
+    assert_eq!(app.editor_selection(&ctx), start..start + 9);
+    assert!(!app.tab().doc.dirty);
+}
+
+#[test]
+fn navigation_follows_a_single_external_definition_without_a_folder_panel() -> std::io::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let target = temp.path().join("client.php");
+    let source = "<?php\nclass Client {\n public function printSearchMikrotik() {}\n}";
+    std::fs::write(&target, source)?;
+    let call = "<?php $mikrotik->printSearchMikrotik();";
+    let (mut app, ctx) = editor("PHP", call);
+    app.tab_mut().doc.path = Some(temp.path().join("index.php"));
+    let start = call
+        .find("printSearchMikrotik")
+        .unwrap_or_else(|| unreachable!());
+    app.definition(&ctx, start, false);
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while app.code.project.lookup.is_some() {
+        assert!(std::time::Instant::now() < deadline);
+        app.index_project(&ctx, false);
+        std::thread::sleep(Duration::from_millis(4));
+    }
+    assert!(app.tab().has_path(&crate::tab::canonical_path(&target)));
+    assert_eq!(&source[app.editor_selection(&ctx)], "printSearchMikrotik");
+    assert!(app.code.window.is_none());
+    Ok(())
+}
+
+#[test]
+fn navigation_never_picks_an_ambiguous_target_or_steals_a_moved_caret() -> std::io::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let call = "calculate();";
+    let (mut app, ctx) = editor("JavaScript", call);
+    app.tab_mut().doc.path = Some(temp.path().join("main.js"));
+    for file in ["first.js", "second.js"] {
+        std::fs::write(temp.path().join(file), "export function calculate() {}")?;
+    }
+    app.definition(&ctx, 0, false);
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while app.code.project.lookup.is_some() {
+        assert!(std::time::Instant::now() < deadline);
+        app.index_project(&ctx, false);
+        std::thread::sleep(Duration::from_millis(4));
+    }
+    assert!(app.code.window == Some(Tool::Workspace));
+    assert_eq!(app.tabs.len(), 1);
+    app.code.window = None;
+    std::fs::remove_file(temp.path().join("second.js"))?;
+    app.definition(&ctx, 0, false);
+    app.select_in_editor(&ctx, 8..8);
+    while app.code.project.lookup.is_some() {
+        assert!(std::time::Instant::now() < deadline);
+        app.index_project(&ctx, false);
+        std::thread::sleep(Duration::from_millis(4));
+    }
+    assert_eq!(app.tabs.len(), 1);
+    assert!(app.code.window.is_none());
+    Ok(())
+}
+
 fn report(lang: &'static str, s: &str) -> Report {
     let source = Arc::new(s.to_owned());
     Report::build(source.clone(), source, lang, None)

@@ -21,7 +21,7 @@ pub(super) struct Check {
 pub enum Dialog {
     Add,
     Edit(Box<Profile>, bool),
-    Group(String, String),
+    Group(String, String, bool),
     Remove(String),
     Design(Box<Design>),
 }
@@ -45,6 +45,7 @@ impl Workspace {
     }
     pub(super) fn choose(&self, ui: &mut Ui, sidebar: bool) -> Option<Dialog> {
         let mut p = Profile {
+            tls: false,
             group: self.group.clone(),
             ..Profile::default()
         };
@@ -102,19 +103,24 @@ impl Workspace {
                 } else {
                     format!("{}/", self.group)
                 },
+                false,
             ));
         }
         None
     }
-    fn group_form(&mut self, ui: &mut Ui, book: &mut Book, old: &str, s: &mut String) -> bool {
+    fn group_form(
+        &mut self,
+        ui: &mut Ui,
+        book: &mut Book,
+        old: &str,
+        s: &mut String,
+        focus: bool,
+    ) -> bool {
         ui.label(tr!("Group / Subgroup", "Grup / Alt grup"));
-        ui.text_edit_singleline(s);
+        let enter = crate::explorer_ui::label_input(ui, s, focus);
         let mut name = clean(s);
-        let save = strong(
-            ui,
-            tr!("Save", "Kaydet"),
-            !name.is_empty() && name != old && !under(&name, old),
-        );
+        let valid = !name.is_empty() && name != old && !under(&name, old);
+        let save = strong(ui, tr!("Save", "Kaydet"), valid) || enter && valid;
         let remove = !old.is_empty()
             && ui
                 .button(tr!(
@@ -188,7 +194,9 @@ impl Workspace {
                                 p.schema.clear();
                                 p.database.clear();
                                 p.charset.clear();
-                                p.tls = e != Engine::SQLite;
+                                if e == Engine::SQLite {
+                                    p.tls = false;
+                                }
                             }
                         }
                     });
@@ -510,6 +518,18 @@ impl Workspace {
         }
     }
     fn dialogs(&mut self, ctx: &Context, book: &mut Book, accounts: &[Account]) {
+        if self.rename.is_some() {
+            if let Some((id, name)) = crate::remote::rename::Prompt::show(ctx, &mut self.rename)
+                && let Some(p) = book.entries.iter_mut().find(|p| p.id == id)
+            {
+                p.name.clone_from(&name);
+                for page in self.pages.values_mut().filter(|page| page.p.id == id) {
+                    page.p.name.clone_from(&name);
+                }
+                self.dirty = true;
+            }
+            return;
+        }
         if let Some(response) = self.testing.as_mut().and_then(|check| check.worker.poll()) {
             let Some(mut check) = self.testing.take() else {
                 return;
@@ -589,7 +609,9 @@ impl Workspace {
                         Ok(v) => done = v,
                         Err(e) => self.notice = e,
                     },
-                    Dialog::Group(old, s) => done = self.group_form(ui, book, old, s),
+                    Dialog::Group(old, s, first) => {
+                        done = self.group_form(ui, book, old, s, std::mem::take(first));
+                    }
                     Dialog::Remove(id) => {
                         if let Some(p) = book.get(id) {
                             ui.strong(&p.name);

@@ -354,6 +354,7 @@ impl Launcher {
             {
                 *action = Some(Action::Launch(*first));
             }
+            changed |= self.search_controls(ui);
             ui.menu_button(tr!("＋ Add", "＋ Ekle"), |ui| {
                 if Symbol::Open.row(ui, tr!("Files and shortcuts", "Dosyalar ve kısayollar")) {
                     *action = Some(Action::Add(false));
@@ -425,7 +426,9 @@ impl Launcher {
                             r.dnd_set_drag_payload(GroupDrag(i));
                         }
                         self.targets.push((r.rect.intersect(ui.clip_rect()), i));
-                        if r.clicked() {
+                        if crate::explorer_ui::rename_key(&r) {
+                            *action = Some(Action::Rename(Rename::Group(i)));
+                        } else if r.clicked() {
                             *action = Some(Action::Select(i));
                         }
                         if r.dnd_hover_payload::<GroupDrag>().is_some()
@@ -447,7 +450,8 @@ impl Launcher {
                             *action = Some(Action::Move(*from, Slot(i, usize::MAX)));
                         }
                         menu::context_menu(&r, |ui| {
-                            if Symbol::Rename.row(ui, tr!("Rename", "Yeniden adlandır")) {
+                            if Symbol::Rename.key(ui, tr!("Rename", "Yeniden adlandır"), "F2", true)
+                            {
                                 *action = Some(Action::Rename(Rename::Group(i)));
                             }
                             if self.board.groups.len() > 2
@@ -476,6 +480,11 @@ impl Launcher {
                 ui.set_width(width);
                 changed = self.header(ui, &mut action);
                 ui.add_space(10.);
+                changed |= ui
+                    .add_enabled_ui(!self.selecting && self.edit.is_none(), |ui| {
+                        self.usage_strip(ui, &mut action)
+                    })
+                    .inner;
                 self.groups(ui, pointer, &mut action);
                 ui.add_space(3.);
                 ui.separator();

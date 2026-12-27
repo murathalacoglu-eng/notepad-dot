@@ -150,6 +150,8 @@ impl RustdownApp {
         let mut open_quick = false;
         #[cfg(windows)]
         let mut open_network = false;
+        #[cfg(windows)]
+        let mut open_jobs = false;
         let frame = egui::Frame::new()
             .fill(ctx.style().visuals.panel_fill)
             .inner_margin(egui::Margin::symmetric(10, 2));
@@ -237,6 +239,7 @@ impl RustdownApp {
                                 open_quick =
                                     self.quick_access.footer(ui, self.tabs[self.active].id);
                                 open_network = self.network.footer(ui, self.tabs[self.active].id);
+                                open_jobs = self.jobs.footer(ui, self.tabs[self.active].id);
                             }
                             ui.separator();
                             if let Some(hover) = &large_file_hint {
@@ -254,6 +257,7 @@ impl RustdownApp {
                             }
                             open_quick = self.quick_access.footer(ui, self.tabs[self.active].id);
                             open_network = self.network.footer(ui, self.tabs[self.active].id);
+                            open_jobs = self.jobs.footer(ui, self.tabs[self.active].id);
                         }
                         self.status_notices(ui, &mut clear_error);
                     });
@@ -267,6 +271,10 @@ impl RustdownApp {
         #[cfg(windows)]
         if open_network {
             self.open_network();
+        }
+        #[cfg(windows)]
+        if open_jobs {
+            self.open_jobs();
         }
         if open_transfers {
             self.remote.hide_transfers = false;

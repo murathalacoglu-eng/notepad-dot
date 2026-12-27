@@ -223,6 +223,92 @@ fn raw_view_has_one_font_one_size_and_one_colour() {
 }
 
 #[test]
+fn drag_selection_scrolls_while_held_and_copies_offscreen_code() {
+    for (wrap, horizontal) in [(true, false), (false, false), (false, true)] {
+        let mut driver = Driver::new();
+        let line = if horizontal {
+            "let şehir = 123; "
+        } else {
+            "let şehir = 123;\r\n"
+        };
+        let text = line.repeat(220);
+        let mut app = app_with_text(&text);
+        app.tab_mut().doc.path = Some("example.js".into());
+        app.mode = Mode::Raw;
+        app.word_wrap = wrap;
+        let _ = driver.frame(&mut app, Vec::new());
+        let output = driver.frame(&mut app, Vec::new());
+        let origin = galley_pos(&output, &text);
+        let start = origin + egui::vec2(2., galley(&app).rows[0].height() / 2.);
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let offset = |app: &RustdownApp, ctx: &egui::Context| {
+            let id = app.tab().editor_scroll_id.unwrap_or(egui::Id::NULL);
+            let scroll = egui::scroll_area::State::load(ctx, id)
+                .unwrap_or_default()
+                .offset;
+            if horizontal { scroll.x } else { scroll.y }
+        };
+        let _ = driver.frame(&mut app, vec![Event::PointerMoved(start)]);
+        let _ = driver.frame(&mut app, vec![button(start, true)]);
+        let edge = if horizontal {
+            pos2(1020., start.y)
+        } else {
+            pos2(140., 764.)
+        };
+        let _ = driver.frame(&mut app, vec![Event::PointerMoved(edge)]);
+        let visible = caret(&app, &driver.ctx);
+        assert_eq!(visible.start, 0);
+        for _ in 0..12 {
+            let _ = driver.frame(&mut app, Vec::new());
+        }
+        assert!(offset(&app, &driver.ctx) > 0.);
+        assert!(caret(&app, &driver.ctx).end > visible.end);
+        let outside = if horizontal {
+            pos2(1070., start.y)
+        } else {
+            pos2(140., 815.)
+        };
+        let _ = driver.frame(&mut app, vec![Event::PointerMoved(outside)]);
+        for _ in 0..20 {
+            let _ = driver.frame(&mut app, Vec::new());
+        }
+        let _ = driver.frame(&mut app, vec![button(outside, false)]);
+        let stopped = offset(&app, &driver.ctx);
+        let selected = caret(&app, &driver.ctx);
+        assert_eq!(selected.start, 0);
+        assert!(selected.end > visible.end + line.chars().count());
+        let copied = driver.frame(&mut app, vec![Event::Copy]);
+        let expected = &text[..char_to_byte(&text, selected.end)];
+        assert!(
+            copied.platform_output.commands.iter().any(
+                |cmd| matches!(cmd, egui::OutputCommand::CopyText(value) if value == expected)
+            )
+        );
+        assert!((offset(&app, &driver.ctx) - stopped).abs() < 0.01);
+        let middle = pos2(250., if horizontal { start.y } else { 380. });
+        let _ = driver.frame(&mut app, vec![Event::PointerMoved(middle)]);
+        let _ = driver.frame(&mut app, vec![button(middle, true)]);
+        let anchor = caret(&app, &driver.ctx).start;
+        let back = if horizontal {
+            pos2(-40., start.y)
+        } else {
+            pos2(100., -40.)
+        };
+        let _ = driver.frame(&mut app, vec![Event::PointerMoved(back)]);
+        for _ in 0..6 {
+            let _ = driver.frame(&mut app, Vec::new());
+        }
+        assert!(offset(&app, &driver.ctx) < stopped);
+        assert_eq!(caret(&app, &driver.ctx).end, anchor);
+    }
+}
+
+#[test]
 fn raw_view_keeps_find_selection_line_col_go_to_line_and_word_wrap() {
     let mut driver = Driver::new();
     let body = (1..=120).fold(String::new(), |mut body, n| {

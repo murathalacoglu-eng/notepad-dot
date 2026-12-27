@@ -42,6 +42,8 @@ pub(super) struct Progress {
     pub(super) files: super::activity::Files,
     pub(super) source: Option<Box<Account>>,
     pub bytes: AtomicU64,
+    pub preparing: AtomicBool,
+    pub discovered: std::sync::atomic::AtomicUsize,
     pub completed: std::sync::atomic::AtomicUsize,
     pub total: std::sync::atomic::AtomicUsize,
     pub cancel: AtomicBool,
@@ -409,6 +411,10 @@ impl Server {
                     }
                 }
             }
+        }
+        // Recursive transfers do not need the explorer's natural display order.
+        if strict {
+            return Ok(items);
         }
         items.sort_by(|a, b| {
             b.dir

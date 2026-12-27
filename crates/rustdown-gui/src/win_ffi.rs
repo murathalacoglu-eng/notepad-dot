@@ -143,6 +143,7 @@ pub(crate) fn shortcut_target(path: &std::path::Path) -> Option<(std::path::Path
     ))
 }
 
+pub(crate) mod desktop;
 pub(crate) mod tray;
 pub(crate) mod workspace;
 
@@ -626,6 +627,10 @@ fn clipboard_format(name: &str) -> u32 {
 /// must be open).
 #[allow(unsafe_code)]
 fn clipboard_bytes(format: u32) -> Option<Vec<u8>> {
+    clipboard_bytes_limited(format, usize::MAX)
+}
+#[allow(unsafe_code)]
+fn clipboard_bytes_limited(format: u32, limit: usize) -> Option<Vec<u8>> {
     // SAFETY: plain value arguments; the clipboard is open (caller).
     let handle = unsafe { GetClipboardData(format) };
     if handle.is_null() {
@@ -635,6 +640,9 @@ fn clipboard_bytes(format: u32) -> Option<Vec<u8>> {
     // while copied and stays owned by the clipboard.
     unsafe {
         let size = GlobalSize(handle);
+        if size == 0 || size > limit {
+            return None;
+        }
         let data = GlobalLock(handle).cast::<u8>();
         if data.is_null() {
             return None;

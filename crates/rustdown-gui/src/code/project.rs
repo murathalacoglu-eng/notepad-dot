@@ -12,6 +12,7 @@ pub(super) struct Entry {
 type Cache = std::collections::HashMap<PathBuf, (std::time::SystemTime, u64, Vec<Entry>)>;
 #[derive(Default)]
 pub(super) struct Index {
+    pub(super) lookup: Option<super::navigation::Lookup>,
     pub root: Option<PathBuf>,
     pub entries: Vec<Entry>,
     pending: Option<mpsc::Receiver<(Vec<Entry>, Cache)>>,
@@ -22,7 +23,7 @@ pub(super) struct Index {
 }
 impl Index {
     pub(super) const fn active(&self) -> bool {
-        self.pending.is_some() || self.references.is_some()
+        self.lookup.is_some() || self.pending.is_some() || self.references.is_some()
     }
 }
 impl Drop for Index {
@@ -35,10 +36,11 @@ fn scan(
     cancel: &AtomicBool,
     mut old: Cache,
     needle: Option<&str>,
+    buffers: &std::collections::HashMap<PathBuf, Arc<String>>,
 ) -> (Vec<Entry>, Cache) {
     let mut cache = Cache::new();
     let Ok(pattern) = regex::Regex::new(
-        r"(?i)^\s*(?:(?:export|default|final|abstract|public|static|private|protected|async|pub|declare|create|const|virtual)\s+)*(?:function|def|class|fn|struct|interface|enum|trait|namespace|func|fun|table|view|procedure|type|sub|module)\s+([\pL_][\w$]*)",
+        r"(?i)(?:^|<\?php\b|[;{}])\s*(?:(?:export|default|final|abstract|public|static|private|protected|async|pub|declare|create|const|virtual|override|sealed|internal)\s+)*(?:(?:function|def|class|fn|struct|interface|enum|trait|namespace|func|fun|table|view|procedure|type|sub|module|const|let|var|val)\s+&?\s*([\pL_][\w$]*)|(?:(?:void|int|bool|string|char|long|double|float|auto|String|Task)\s+)?([\pL_][\w$]*)\s*\([^;{}]*\)\s*(?:\{|=>))",
     ) else {
         return (vec![], cache);
     };
@@ -80,10 +82,15 @@ fn scan(
         {
             continue;
         }
-        let stamp = entry
-            .metadata()
-            .ok()
-            .and_then(|m| Some((m.modified().ok()?, m.len())));
+        let buffer = buffers.get(path);
+        let stamp = if buffer.is_none() {
+            entry
+                .metadata()
+                .ok()
+                .and_then(|m| Some((m.modified().ok()?, m.len())))
+        } else {
+            None
+        };
         if needle.is_none()
             && let Some((time, len, entries)) = old.remove(path)
             && Some((time, len)) == stamp
@@ -93,14 +100,20 @@ fn scan(
             cache.insert(path.into(), (time, len, entries));
             continue;
         }
-        let Ok(bytes) = std::fs::read(path) else {
-            continue;
+        let bytes;
+        let text = if let Some(source) = buffer {
+            std::borrow::Cow::Borrowed(source.as_str())
+        } else {
+            let Ok(contents) = std::fs::read(path) else {
+                continue;
+            };
+            bytes = contents;
+            if bytes.contains(&0) {
+                continue;
+            }
+            String::from_utf8_lossy(&bytes)
         };
-        remaining = remaining.saturating_sub(bytes.len());
-        if bytes.contains(&0) {
-            continue;
-        }
-        let text = String::from_utf8_lossy(&bytes);
+        remaining = remaining.saturating_sub(text.len());
         let path = Arc::new(path.to_path_buf());
         let start = out.len();
         for (n, line) in text.lines().enumerate() {
@@ -117,17 +130,32 @@ fn scan(
                 }
                 continue;
             }
-            if let Some(c) = pattern.captures(line)
-                && c[1].len() <= 128
-            {
+            for c in pattern.captures_iter(line) {
+                let Some(name) = c
+                    .get(1)
+                    .or_else(|| c.get(2))
+                    .map(|m| m.as_str())
+                    .filter(|n| n.len() <= 128)
+                else {
+                    continue;
+                };
+                if matches!(
+                    name,
+                    "if" | "while" | "for" | "switch" | "catch" | "foreach" | "match"
+                ) {
+                    continue;
+                }
                 out.push(Entry {
                     path: path.clone(),
                     line: n + 1,
-                    name: c[1].to_owned(),
+                    name: name.to_owned(),
                 });
                 if out.len() >= 12000 {
                     break;
                 }
+            }
+            if out.len() >= 12000 {
+                break;
             }
         }
         if needle.is_none()
@@ -184,13 +212,8 @@ impl RustdownApp {
         self.index_project(ctx, true);
     }
     pub(super) fn index_project(&mut self, ctx: &egui::Context, force: bool) {
-        if self.code.project.root.as_deref().is_some_and(|root| {
-            self.explorer
-                .tree
-                .as_ref()
-                .map(crate::explorer_tree::ExplorerTree::root)
-                != Some(root)
-        }) {
+        let root = self.project_dir().filter(|dir| dir.parent().is_some());
+        if self.code.project.root.is_some() && self.code.project.root != root {
             self.code.project = Index::default();
         }
         let refs = self.code.window == Some(Tool::References);
@@ -208,36 +231,38 @@ impl RustdownApp {
                 Err(mpsc::TryRecvError::Disconnected) => self.code.project.pending = None,
             }
         }
-        let Some(root) = self
-            .explorer
-            .tree
-            .as_ref()
-            .map(crate::explorer_tree::ExplorerTree::root)
-            .filter(|_| self.tab().remote.is_none())
-        else {
-            return;
-        };
         if !force {
+            if self.code.project.pending.is_none() && self.code.project.lookup.is_some() {
+                self.finish_lookup(ctx);
+            }
             return;
         }
-        let same = self.code.project.root.as_deref() == Some(root);
+        let Some(root) = root else { return };
+        let same = self.code.project.root.as_ref() == Some(&root);
         if same && self.code.project.pending.is_some() {
             return;
         }
         if !same && !refs {
             self.code.project = Index::default();
         }
-        let root = root.to_owned();
         self.code.project.root = Some(root.clone());
         let previous = std::mem::take(&mut self.code.project.cache);
         let query = self.code.project.references.clone();
+        // Use the same immutable document versions as the editor. Unsaved
+        // declarations must never enter the on-disk modification-time cache.
+        let buffers = self
+            .tabs
+            .iter()
+            .filter(|tab| tab.remote.is_none() && tab.doc.dirty && tab.doc.text.len() <= 1_048_576)
+            .filter_map(|tab| Some((tab.doc.path.clone()?, tab.doc.text.clone())))
+            .collect();
         let cancel = self.code.project.cancel.clone();
         let (tx, rx) = mpsc::channel();
         let repaint = ctx.clone();
         self.code.project.pending = Some(rx);
         std::thread::spawn(move || {
             if tx
-                .send(scan(&root, &cancel, previous, query.as_deref()))
+                .send(scan(&root, &cancel, previous, query.as_deref(), &buffers))
                 .is_ok()
             {
                 repaint.request_repaint();
@@ -340,12 +365,7 @@ impl RustdownApp {
                 }
                 if project
                     && self.tab().remote.is_none()
-                    && self
-                        .explorer
-                        .tree
-                        .as_ref()
-                        .map(crate::explorer_tree::ExplorerTree::root)
-                        == self.code.project.root.as_deref()
+                    && self.project_dir() == self.code.project.root
                 {
                     for e in self
                         .code
@@ -353,11 +373,15 @@ impl RustdownApp {
                         .entries
                         .iter()
                         .filter(|e| {
-                            references.is_none()
-                                || !self
-                                    .tabs
-                                    .iter()
-                                    .any(|tab| tab.code_path() == Some(e.path.as_path()))
+                            !self.tabs.iter().any(|tab| {
+                                tab.code_path() == Some(e.path.as_path())
+                                    && (references.is_some()
+                                        || tab.analysis().is_some_and(|r| {
+                                            r.symbols
+                                                .iter()
+                                                .any(|s| s.line == e.line && s.name == e.name)
+                                        }))
+                            })
                         })
                         .filter(|e| e.name.to_lowercase().contains(&query))
                         .take(150)
@@ -371,7 +395,7 @@ impl RustdownApp {
                             .clicked()
                             || std::mem::take(&mut accept)
                         {
-                            jump = Some((None, Some(e.path.clone()), e.line));
+                            jump = Some((None, Some(e.clone()), e.line));
                         }
                     }
                 }
@@ -383,10 +407,14 @@ impl RustdownApp {
             if let Some(i) = id.and_then(|n| self.tab_index(n)) {
                 self.activate_tab(i);
             }
-            if let Some(path) = path {
-                self.open_from_explorer((*path).clone());
+            if let Some(mut entry) = path {
+                if let Some(reference) = references {
+                    reference.clone_into(&mut entry.name);
+                }
+                self.jump_entry(ui.ctx(), &entry);
+            } else {
+                self.go_to_line(ui.ctx(), line);
             }
-            self.go_to_line(ui.ctx(), line);
             return true;
         }
         false

@@ -44,6 +44,8 @@ pub struct UserPreferences {
     pub(crate) close_to_tray: bool,
     #[cfg(windows)]
     pub(crate) quick_access: crate::quick_access::Board,
+    #[cfg(windows)]
+    pub(crate) desktop_tools: crate::desktop_tools::Settings,
     pub hide_transfers: bool,
     pub expand_transfers: bool,
     /// View → Formatting toolbar.
@@ -94,6 +96,8 @@ impl Default for UserPreferences {
             close_to_tray: true,
             #[cfg(windows)]
             quick_access: crate::quick_access::Board::default(),
+            #[cfg(windows)]
+            desktop_tools: crate::desktop_tools::Settings::default(),
             hide_transfers: false,
             expand_transfers: false,
             show_format_toolbar: true,

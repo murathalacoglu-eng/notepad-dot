@@ -5,6 +5,7 @@ mod colors;
 pub(crate) mod input;
 mod language;
 mod lsp;
+mod navigation;
 mod panels;
 mod panes;
 mod php;
@@ -177,15 +178,12 @@ impl RustdownApp {
             return;
         }
         if self.code.project.active()
-            || self.code.project.root.as_deref().is_some_and(|root| {
-                self.explorer
-                    .tree
-                    .as_ref()
-                    .map(crate::explorer_tree::ExplorerTree::root)
-                    != Some(root)
-            })
+            || self.code.project.root.is_some() && self.code.project.root != self.project_dir()
         {
             self.index_project(ctx, false);
+            if self.tab().id != id {
+                return;
+            }
         }
         self.service_tick(ctx);
         let tab = self.tab();

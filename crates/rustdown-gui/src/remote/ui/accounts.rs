@@ -99,6 +99,7 @@ impl Remote {
 #[derive(Clone, Copy)]
 pub(super) enum AccountAction {
     Edit,
+    Rename,
     Duplicate,
     Remove,
 }
@@ -107,6 +108,9 @@ pub(super) fn account_menu(ui: &mut egui::Ui, a: &Account) -> Option<AccountActi
     separator(ui);
     if Symbol::Edit.row(ui, tr!("Edit connection", "Bağlantıyı düzenle")) {
         return Some(AccountAction::Edit);
+    }
+    if crate::remote::rename::menu(ui) {
+        return Some(AccountAction::Rename);
     }
     if Symbol::Duplicate.row(ui, tr!("Duplicate", "Çoğalt")) {
         return Some(AccountAction::Duplicate);
@@ -133,8 +137,13 @@ impl Remote {
         let Some(mut a) = self.get(id).cloned() else {
             return;
         };
-        self.manage_accounts(scope);
+        if !matches!(action, AccountAction::Rename) {
+            self.manage_accounts(scope);
+        }
         match action {
+            AccountAction::Rename => {
+                self.rename_account = Some(crate::remote::rename::Prompt::new(id, &a.name));
+            }
             AccountAction::Remove => self.remove = Some(id.to_owned()),
             AccountAction::Edit => self.draft = Some(a),
             AccountAction::Duplicate => {

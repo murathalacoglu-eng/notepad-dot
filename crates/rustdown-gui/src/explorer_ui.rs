@@ -1058,6 +1058,8 @@ pub(crate) fn sidebar_tabs(
             #[cfg(windows)]
             Some(SidebarPage::Database) => crate::remote::database::icon(painter, center, accent),
             #[cfg(windows)]
+            Some(SidebarPage::Git) => crate::remote::jobs::git_icon(painter, center),
+            #[cfg(windows)]
             Some(SidebarPage::Ssh) => {
                 crate::connection_icon::ssh(painter, center, visuals.dark_mode);
             }
@@ -1067,6 +1069,7 @@ pub(crate) fn sidebar_tabs(
                 crate::remote::work::Kind::page(page).paint(painter, center, visuals.dark_mode);
             }
             Some(SidebarPage::Drafts) => paint_file(painter, center, false, accent),
+            Some(SidebarPage::Notes) => paint_note(painter, center, accent),
             Some(SidebarPage::Recent) => {
                 let stroke = Stroke::new(1.5, accent);
                 painter.circle_stroke(center, 6.5, stroke);
@@ -1143,6 +1146,26 @@ pub(crate) fn sidebar_tabs(
     event
 }
 
+fn paint_note(painter: &Painter, c: Pos2, accent: Color32) {
+    let stroke = Stroke::new(1.3, accent);
+    let p = |x, y| c + vec2(x, y);
+    painter.add(Shape::line(
+        vec![
+            p(-6., -7.),
+            p(6., -7.),
+            p(6., 3.),
+            p(2., 7.),
+            p(-6., 7.),
+            p(-6., -7.),
+        ],
+        stroke,
+    ));
+    painter.add(Shape::line(vec![p(2., 7.), p(2., 3.), p(6., 3.)], stroke));
+    for y in [-3., 0.] {
+        painter.line_segment([p(-3., y), p(3., y)], stroke);
+    }
+}
+
 struct FileListLayout {
     body: FontId,
     small: FontId,
@@ -1166,40 +1189,94 @@ pub(crate) fn file_list_panel(
         |ui| {
             ui.add_space(ROW_INSET);
             pin_button(ui, state.pinned, out);
+            if page == SidebarPage::Notes {
+                let new_note = ui
+                    .add_sized(
+                        [HEADER_BUTTON, HEADER_BUTTON],
+                        egui::Button::new(RichText::new("+").size(19.).strong().color(
+                            if ui.visuals().dark_mode {
+                                Color32::BLACK
+                            } else {
+                                Color32::WHITE
+                            },
+                        ))
+                        .fill(crate::ui_style::accent_fill(ui.visuals())),
+                    )
+                    .on_hover_text(tr!("New note", "Yeni not"));
+                if new_note.clicked() {
+                    out.push(ExplorerCommand::NewNote);
+                }
+                if icon_button(ui, Icon::Refresh, tr!("Refresh", "Yenile")).clicked() {
+                    state.notes.refresh();
+                    ui.ctx().request_repaint();
+                }
+            }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 ui.add_space(ROW_INSET + ROW_LEAD);
                 ui.add(egui::Label::new(RichText::new(page.title()).strong()).truncate());
             });
         },
     );
-    let drafts = page == SidebarPage::Drafts;
-    let files = if drafts {
+    let notes = page == SidebarPage::Notes;
+    let recent = page == SidebarPage::Recent;
+    let files = if page == SidebarPage::Drafts {
         state.drafts.files.as_slice()
     } else {
         files
     };
-    if files.is_empty() || (drafts && state.drafts.error.is_some()) {
-        let error;
-        let hint = if !drafts {
-            tr!("No recent files", "Son dosya yok")
-        } else if let Some(err) = &state.drafts.error {
-            error = crate::explorer_fs::listing_error_message(err);
-            &error
-        } else if !state.drafts.loaded {
-            tr!("Loading…", "Yükleniyor…")
-        } else {
-            tr!("No drafts", "Taslak yok")
-        };
-        crate::ui_style::fluent::empty_state(
-            ui,
-            if drafts {
-                menu::Symbol::Edit
-            } else {
-                menu::Symbol::Open
-            },
-            hint,
-            None,
+    let mut rows = Vec::new();
+    if notes {
+        name_filter(ui, ui.id().with("note_search"), &mut state.note_query, None);
+        let query = crate::notes::fold(state.note_query.trim());
+        rows.extend(
+            state
+                .notes
+                .files
+                .iter()
+                .filter(|entry| entry.matches(&query)),
         );
+    }
+    let len = if notes { rows.len() } else { files.len() };
+    let (loaded, error) = if notes {
+        (state.notes.loaded, &state.notes.error)
+    } else {
+        (state.drafts.loaded, &state.drafts.error)
+    };
+    if len == 0 || (!recent && error.is_some()) {
+        let message;
+        let hint = if recent {
+            tr!("No recent files", "Son dosya yok")
+        } else if let Some(err) = error {
+            message = crate::explorer_fs::listing_error_message(err);
+            &message
+        } else if !loaded {
+            tr!("Loading…", "Yükleniyor…")
+        } else if !notes {
+            tr!("No drafts", "Taslak yok")
+        } else if state.notes.files.is_empty() {
+            tr!("New note", "Yeni not")
+        } else {
+            tr!("No results", "Sonuç yok")
+        };
+        if notes && loaded && error.is_none() && state.notes.files.is_empty() {
+            ui.vertical_centered(|ui| {
+                ui.add_space(18.);
+                if ui.button(format!("+  {hint}")).clicked() {
+                    out.push(ExplorerCommand::NewNote);
+                }
+            });
+        } else {
+            crate::ui_style::fluent::empty_state(
+                ui,
+                if recent {
+                    menu::Symbol::Open
+                } else {
+                    menu::Symbol::Edit
+                },
+                hint,
+                None,
+            );
+        }
         return;
     }
     #[cfg(windows)]
@@ -1215,44 +1292,44 @@ pub(crate) fn file_list_panel(
     };
     ui.spacing_mut().item_spacing.y = 0.;
     egui::ScrollArea::vertical()
-        .id_salt(if drafts {
-            "drafts_panel"
-        } else {
-            "recent_files_panel"
-        })
+        .id_salt(("file_list", SidebarTab::Page(page).key()))
         .auto_shrink([false, false])
-        .show_rows(
-            ui,
-            layout.height,
-            files.len() + usize::from(!drafts),
-            |ui, range| {
-                for index in range {
-                    let Some(path) = files.get(index) else {
-                        ui.separator();
-                        ui.horizontal(|ui| {
-                            ui.add_space(ROW_INSET);
-                            if ui
-                                .button(tr!("Clear recent files", "Listeyi temizle"))
-                                .clicked()
-                            {
-                                out.push(ExplorerCommand::ClearRecent);
-                            }
-                        });
-                        continue;
-                    };
-                    #[cfg(windows)]
-                    let icon = state.icons.get(path);
-                    #[cfg(not(windows))]
-                    let icon = None;
-                    let selected = active.is_some_and(|current| {
-                        current == path
-                            || (cfg!(windows)
-                                && display_path(current).eq_ignore_ascii_case(&display_path(path)))
+        .show_rows(ui, layout.height, len + usize::from(recent), |ui, range| {
+            for index in range {
+                let entry = rows.get(index);
+                let Some(path) = entry.map(|e| &e.path).or_else(|| files.get(index)) else {
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.add_space(ROW_INSET);
+                        if ui
+                            .button(tr!("Clear recent files", "Listeyi temizle"))
+                            .clicked()
+                        {
+                            out.push(ExplorerCommand::ClearRecent);
+                        }
                     });
-                    file_list_row(ui, path, selected, icon, &layout, out);
-                }
-            },
-        );
+                    continue;
+                };
+                #[cfg(windows)]
+                let icon = if notes { None } else { state.icons.get(path) };
+                #[cfg(not(windows))]
+                let icon = None;
+                let selected = active.is_some_and(|current| {
+                    current == path
+                        || (cfg!(windows)
+                            && display_path(current).eq_ignore_ascii_case(&display_path(path)))
+                });
+                file_list_row(
+                    ui,
+                    path,
+                    selected,
+                    icon,
+                    &layout,
+                    out,
+                    entry.map(|e| e.preview.as_str()),
+                );
+            }
+        });
 }
 
 fn file_list_row(
@@ -1262,12 +1339,23 @@ fn file_list_row(
     icon: Option<egui::TextureId>,
     layout: &FileListLayout,
     out: &mut Vec<ExplorerCommand>,
+    snippet: Option<&str>,
 ) {
     let line = layout.line;
     let (rect, _) =
         ui.allocate_exact_size(vec2(ui.available_width(), layout.height), Sense::hover());
     let response = ui.interact(rect, ui.id().with(path), Sense::click());
-    let name = folder_display_name(path);
+    if response.clicked() || response.secondary_clicked() {
+        response.request_focus();
+    }
+    let name = if snippet.is_some() {
+        path.file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned()
+    } else {
+        folder_display_name(path)
+    };
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, &name)
     });
@@ -1289,7 +1377,9 @@ fn file_list_row(
         painter.rect_filled(highlight, CORNER, visuals.widgets.hovered.weak_bg_fill);
     }
     let center = highlight.left_center() + vec2(15.0, 0.0);
-    if let Some(texture) = icon {
+    if snippet.is_some() {
+        paint_note(painter, center, crate::ui_style::accent_fill(visuals));
+    } else if let Some(texture) = icon {
         painter.image(
             texture,
             Rect::from_center_size(center, Vec2::splat(16.0)),
@@ -1306,7 +1396,10 @@ fn file_list_row(
     }
     let x = center.x + 15.0;
     let top = rect.top() + FILE_LIST_PADDING;
-    let folder = path.parent().map_or_else(String::new, folder_display_name);
+    let folder = snippet.map_or_else(
+        || path.parent().map_or_else(String::new, folder_display_name),
+        str::to_owned,
+    );
     for (text, font, color, y) in [
         (name, &layout.body, visuals.text_color(), top),
         (folder, &layout.small, visuals.weak_text_color(), top + line),
@@ -1315,13 +1408,36 @@ fn file_list_row(
         job.wrap = TextWrapping::truncate_at_width((highlight.right() - x - 4.0).max(1.0));
         painter.galley(Pos2::new(x, y), painter.layout_job(job), color);
     }
-    file_click(&response, path, out, true);
+    if snippet.is_some() {
+        if response.clicked() {
+            out.push(ExplorerCommand::OpenFile(path.to_owned()));
+        }
+        if let Some(action) = file_key(&response) {
+            out.push(ExplorerCommand::FileAction(path.to_owned(), action));
+        }
+    } else {
+        file_click(&response, path, out, true);
+        if track_row_focus(&response) && rename_key(&response) {
+            out.push(ExplorerCommand::FileAction(
+                path.to_owned(),
+                FileAction::Rename,
+            ));
+        }
+    }
     menu::context_menu(&response, |ui| {
         if menu::Symbol::Open.row(ui, tr!("Open", "Aç")) {
             out.push(ExplorerCommand::OpenFile(path.to_path_buf()));
         }
         menu::separator(ui);
         path_items(ui, path, out);
+        if snippet.is_some() {
+            file_actions(ui, path, out);
+        } else if menu::Symbol::Rename.key(ui, FileAction::Rename.label(), "F2", true) {
+            out.push(ExplorerCommand::FileAction(
+                path.to_owned(),
+                FileAction::Rename,
+            ));
+        }
     });
     response.on_hover_text(display_path(path));
 }
@@ -1455,6 +1571,21 @@ pub(crate) fn track_row_focus(response: &egui::Response) -> bool {
     ctx.data_mut(|d| d.insert_temp(egui::Id::new("file_row_focus"), response.id));
     true
 }
+pub(crate) fn rename_key(row: &egui::Response) -> bool {
+    if row.clicked() || row.secondary_clicked() {
+        row.request_focus();
+    }
+    row.has_focus()
+        && !egui::Popup::is_any_open(&row.ctx)
+        && row.ctx.memory(|m| {
+            m.top_modal_layer()
+                .is_none_or(|layer| layer == row.layer_id)
+        })
+        && row.ctx.input_mut(|i| {
+            i.modifiers.is_none() && i.consume_key(egui::Modifiers::NONE, egui::Key::F2)
+        })
+}
+
 pub(crate) fn file_key(response: &egui::Response) -> Option<FileAction> {
     if !track_row_focus(response) {
         return None;
@@ -1503,6 +1634,14 @@ fn file_actions(ui: &mut egui::Ui, path: &Path, out: &mut Vec<ExplorerCommand>) 
     }
 }
 pub(crate) fn name_input(ui: &mut egui::Ui, name: &mut String, focus: bool) -> bool {
+    rename_input(ui, name, focus, true)
+}
+
+pub(crate) fn label_input(ui: &mut egui::Ui, name: &mut String, focus: bool) -> bool {
+    rename_input(ui, name, focus, false)
+}
+
+fn rename_input(ui: &mut egui::Ui, name: &mut String, focus: bool, file: bool) -> bool {
     let mut output = egui::TextEdit::singleline(name)
         .desired_width(f32::INFINITY)
         .show(ui);
@@ -1510,7 +1649,7 @@ pub(crate) fn name_input(ui: &mut egui::Ui, name: &mut String, focus: bool) -> b
         output.response.request_focus();
         let end = name
             .rsplit_once('.')
-            .filter(|(stem, _)| !stem.is_empty())
+            .filter(|(stem, _)| file && !stem.is_empty())
             .map_or(name.as_str(), |(stem, _)| stem)
             .chars()
             .count();

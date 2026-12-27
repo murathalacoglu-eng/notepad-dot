@@ -703,13 +703,14 @@ pub(super) fn target(ui: &Ui, rect: Rect, dir: &Path, out: &mut Vec<Cmd>) {
             }
         }
     } else if let Some(item) = DragAndDrop::payload::<RemoteItem>(ctx) {
-        let moving = !item.dir && ui.input(|i| i.modifiers.shift && !i.modifiers.ctrl);
+        let moving =
+            item.count() == 1 && !item.dir && ui.input(|i| i.modifiers.shift && !i.modifiers.ctrl);
         drag::hint(
             ui,
             rect,
             if moving { Kind::Move } else { Kind::Download },
             &dir.display().to_string(),
-            1,
+            item.count(),
         );
         if release {
             DragAndDrop::clear_payload(ctx);

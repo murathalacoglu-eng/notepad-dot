@@ -192,6 +192,7 @@ enum Action {
     Launch(Option<Object>, tabs::Launch),
     SelectObject(Object),
     Edit,
+    Rename,
     Remove,
     Copy,
     Favorite,
@@ -438,6 +439,9 @@ impl Workspace {
                 }
             }
             Action::Edit => self.edit(&p),
+            Action::Rename => {
+                self.rename = Some(crate::remote::rename::Prompt::new(&p.id, &p.name));
+            }
             Action::Copy => {
                 let mut item = p;
                 item.id = vault::unique();
@@ -499,6 +503,12 @@ fn context(ui: &mut Ui, p: &Profile, o: Option<&Object>, action: &mut Option<Act
             S::Edit,
             tr!("Edit connection", "Bağlantıyı düzenle"),
             Action::Edit,
+        );
+        item(
+            ui,
+            S::Rename,
+            tr!("Rename", "Yeniden adlandır"),
+            Action::Rename,
         );
         item(
             ui,
@@ -1052,6 +1062,13 @@ fn objects(
                     *action = Some(Action::Open(obj.clone()));
                 }
             }
+            if obj.kind == Kind::Table && !p.readonly && crate::remote::rename::key(&b) {
+                *action = Some(Action::Quick(
+                    Some(obj.clone()),
+                    designer::Task::Manage,
+                    "RENAME",
+                ));
+            }
             b.context_menu(|ui| context(ui, p, Some(obj), action));
             if open || container && !search.is_empty() {
                 objects(
@@ -1100,7 +1117,15 @@ impl Remote {
                     }
                     dialog::card(ui, |ui| {
                         ui.horizontal_wrapped(|ui| {
-                            ui.strong(&p.name);
+                            if crate::remote::rename::account_label(
+                                ui,
+                                &p.name,
+                                egui::RichText::new(&p.name).strong(),
+                            ) {
+                                self.manager = false;
+                                self.db.rename =
+                                    Some(crate::remote::rename::Prompt::new(&p.id, &p.name));
+                            }
                             ui.weak(format!("{:?} · {}", p.engine, p.environment.title()));
                             if ui.button(tr!("Edit", "Düzenle")).clicked() {
                                 self.manager = false;
@@ -1210,7 +1235,7 @@ impl Remote {
                     .button(RichText::new(tr!("＋ Group", "＋ Grup")).size(12.))
                     .clicked()
             {
-                db.dialog = Some(Dialog::Group(String::new(), String::new()));
+                db.dialog = Some(Dialog::Group(String::new(), String::new(), false));
             }
             if !book.recent.is_empty() {
                 egui::containers::menu::MenuButton::from_button(
@@ -1363,6 +1388,9 @@ impl Remote {
                         if let Some(a) = b.dnd_release_payload::<Drag>() {
                             moved = Some((a.0.clone(), group.clone()));
                         }
+                        if crate::remote::rename::key(&b) {
+                            db.dialog = Some(Dialog::Group(group.clone(), group.clone(), true));
+                        }
                         b.context_menu(|ui| {
                             if ui
                                 .button(tr!("＋ New connection", "＋ Yeni bağlantı"))
@@ -1373,11 +1401,12 @@ impl Remote {
                                 ui.close();
                             }
                             if ui.button(tr!("＋ Subgroup", "＋ Alt grup")).clicked() {
-                                db.dialog = Some(Dialog::Group(String::new(), format!("{group}/")));
+                                db.dialog =
+                                    Some(Dialog::Group(String::new(), format!("{group}/"), false));
                                 ui.close();
                             }
                             if ui.button(tr!("Edit group", "Grubu düzenle")).clicked() {
-                                db.dialog = Some(Dialog::Group(group.clone(), group.clone()));
+                                db.dialog = Some(Dialog::Group(group.clone(), group.clone(), true));
                                 ui.close();
                             }
                         });
@@ -1432,7 +1461,9 @@ impl Remote {
                             p.endpoint(),
                             p.notes
                         ));
-                        let mut a = if b.double_clicked() {
+                        let mut a = if crate::remote::rename::key(&b) {
+                            Some(Action::Rename)
+                        } else if b.double_clicked() {
                             Some(Action::Expand(None, true))
                         } else if b.clicked() {
                             let arrow = b.interact_pointer_pos().is_some_and(|pt| {

@@ -179,6 +179,13 @@ impl RustdownApp {
             {
                 continue;
             }
+            if cmd == AppCommand::Tool(crate::editing::Tool::Rename)
+                && self.tab().text_editor()
+                && !self.coding()
+            {
+                self.rename_document(ctx, self.tab().id);
+                continue;
+            }
             if cmd == AppCommand::Duplicate
                 && ctx.memory(|m| m.focused().is_some_and(|id| id != self.tab().editor_id()))
             {
@@ -413,6 +420,7 @@ impl RustdownApp {
             }
         } else if egui::DragAndDrop::has_payload_of_type::<crate::remote::RemoteItem>(&response.ctx)
             && let Some(remote) = response.dnd_release_payload::<crate::remote::RemoteItem>()
+            && remote.count() == 1
             && !self.insert_dropped_paths(&response.ctx, &[remote.path.clone().into()], false)
             && !remote.dir
         {
@@ -620,6 +628,10 @@ impl RustdownApp {
         let focus_editor = std::mem::take(&mut self.focus_editor) || focus_editor;
         let mut fold_click = None;
         let mut decorations = self.desk.prefs;
+        let mark_identifier = decorations.occurrences
+            && !self.search.visible
+            && self.desk.page != Some(crate::editing::Tool::Advanced)
+            && !self.tab().multi.active();
         if coding {
             decorations.numbers = !self.code.settings.hide_numbers;
         }
@@ -682,6 +694,7 @@ impl RustdownApp {
             let scroll_to = tab.nav.pending_editor_scroll_y.take();
             let mut scroll_area = egui::ScrollArea::both()
                 .id_salt(("editor_scroll", tab_id))
+                .animated(!ui.ctx().is_being_dragged(editor_id))
                 .auto_shrink([false; 2])
                 .wheel_scroll_multiplier(egui::vec2(1.0, SCROLL_WHEEL_MULTIPLIER));
             if let Some(y) = scroll_to {
@@ -753,7 +766,13 @@ impl RustdownApp {
                     if let Some(r) = &report
                         && std::sync::Arc::ptr_eq(&r.source, buffer.text)
                     {
-                        pointer = crate::code::input::paint(ui, &mut edit, r, &service_errors);
+                        pointer = crate::code::input::paint(
+                            ui,
+                            &mut edit,
+                            r,
+                            &service_errors,
+                            mark_identifier,
+                        );
                     }
                     if let Some(cursor) = edit.state.cursor.char_range() {
                         anchor = Some(
@@ -822,7 +841,9 @@ impl RustdownApp {
                 } else {
                     None
                 };
-                if scroll_to_cursor && let Some(range) = edit.state.cursor.char_range() {
+                if edit.response.dragged_by(egui::PointerButton::Primary) {
+                    crate::app_scroll::scroll_selection(ui, &edit.response);
+                } else if scroll_to_cursor && let Some(range) = edit.state.cursor.char_range() {
                     let caret = edit
                         .galley
                         .pos_from_cursor(range.primary)

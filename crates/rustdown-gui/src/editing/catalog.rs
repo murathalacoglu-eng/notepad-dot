@@ -444,7 +444,7 @@ pub(crate) fn bindings() -> Vec<(egui::KeyboardShortcut, AppCommand)> {
             AppCommand::Tool(Tool::Last),
         ),
         (
-            egui::KeyboardShortcut::new(M::COMMAND | M::SHIFT, Key::V),
+            egui::KeyboardShortcut::new(M::COMMAND | M::ALT | M::SHIFT, Key::V),
             AppCommand::Tool(Tool::Plain),
         ),
         (

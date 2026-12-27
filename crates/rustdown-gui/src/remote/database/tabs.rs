@@ -259,6 +259,7 @@ impl Console {
             .desired_rows(7)
             .hint_text("SELECT …     Ctrl+Enter   ·   Ctrl+Shift+Space")
             .show(ui);
+        crate::app_scroll::scroll_selection(ui, &state.response);
         if state.response.changed() {
             self.dirty = true;
         }
@@ -1528,6 +1529,7 @@ impl Page {
                 });
             egui::ScrollArea::vertical()
                 .id_salt(("sql_edit", id))
+                .animated(ui.ctx().dragged_id().is_none())
                 .show(ui, |ui| {
                     self.console
                         .editor(ui, id, &self.p, db.trees.get(&self.p.id));

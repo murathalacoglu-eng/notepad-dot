@@ -54,10 +54,13 @@ function waves(){
 }
 export function renderHome({t,home,guide,download,repo,v,exe,zip,profiles,icon}){
   const features=[
+    ['scan','desktop-tools',t('Ekran görüntüsü ve OCR','Screen capture and OCR'),t('Shift+F2 ile alan seçin, üzerine çizin ve tam boyutta kopyalayın. Alt+T ile ekrandaki metni alın.','Press Shift+F2 to select, annotate and copy an area at full resolution. Use Alt+T to extract text.')],
+    ['calendar-clock','tasks',t('Yedekler, Git ve CMD','Backups, Git and CMD'),t('Veritabanlarını zamanlayarak yedekleyin. Git projelerini güncelleyin, CMD çıktısını inceleyin.','Schedule database backups, update Git projects and review Windows command output.')],
+    ['notebook-pen','notes',t('Notlar ve taşıma','Notes and migration'),t('Notlarınızı yerel Markdown dosyalarında tutun. Ayarlarınızı şifreli bir yedekle başka bilgisayara taşıyın.','Keep local Markdown notes and move settings to another PC with an encrypted backup.')],
     ['database','database',t('Veritabanı yönetimi','Database workspace'),t('SQLite dosyalarını açın, MySQL, MariaDB ve PostgreSQL sunucularına bağlanın. SQL çalıştırın ve tablo verilerini düzenleyin.','Open SQLite files or connect to MySQL, MariaDB and PostgreSQL. Run SQL and edit table data.')],
     ['network','network',t('Yerel ağ envanteri','Local network inventory'),t('Cihazları kuruma göre ayırın. Yazıcıları veya bilgisayarları süzün, bakım notu ekleyin ve son değişiklikleri görün.','Organize devices by site. Filter printers or computers, add maintenance notes and review recent changes.')],
     ['copy','connections',t('Bağlantı bilgilerini kopyalayın','Copy connection details'),t('Adres, kullanıcı adı ve kayıtlı parola için ayrı kopyalama düğmelerini kullanın. SSH paneli pencereyi geri açtığınızda boyutunu korur.','Copy a host, username or saved password separately. SSH keeps its panel height when you restore the window.')],
-    ['layout-grid','quick-access',t('Hızlı Erişim','Quick Access'),t('Ctrl+Space ile aramaya geçin. Programları ve klasörleri gruplayın. Türe göre süzün, birden fazla kısayolu seçip birlikte taşıyın.','Press Ctrl+Space to search grouped apps and folders. Filter by type and move multiple shortcuts together.')],
+    ['layout-grid','quick-access',t('Hızlı Erişim','Quick Access'),t('Alt+Space ile aramaya geçin. Programları ve klasörleri gruplayın. Türe göre süzün, birden fazla kısayolu seçip birlikte taşıyın.','Press Alt+Space to search grouped apps and folders. Filter by type and move multiple shortcuts together.')],
     ['monitor','remote-desktop',t('RDP, VNC ve tarayıcı','RDP, VNC and browser'),t('Sunucuları ve web yönetim sayfalarını sekmelerde açın. Uzak masaüstünü F11 ile tam ekrana alın.','Open remote desktops and web consoles in tabs. Use F11 for full-screen desktop sessions.')],
     ['palette','appearance',t('Renkler ve hizalama','Colors and alignment'),t('Seçili metni vurgulayın veya yalnızca kendi panelinizin renklerini değiştirin.','Highlight a selection, align paragraphs or customize your panel colors without changing the document.')],
     ['braces','code',t('Kod düzenleme','Code editing'),t('PHP’de file_ yazıp Tab ile işlevi tamamlayın. Alt+F6 ile kodu biçimlendirin, F12 ile tanıma gidin.','Type file_ in PHP and press Tab to complete a function offline. Format code with Alt+F6 and jump to definitions with F12.')],
@@ -120,6 +123,36 @@ export function renderGuide({t,tr,docs,md,download,icon,repo,home}) {
       <li>${t('Ayarlar → Dil menüsünde Windows dilini izleyin veya 12 dilden birini seçin.','Use Settings → Language to follow Windows or select one of the 12 languages.')}</li>
       <li>${t('Ctrl+O ile dosya açın. Ctrl+S ile kaydedin. F1 ile kısayolları ve kısa kılavuzu görüntüleyin.','Open a file with Ctrl+O. Save with Ctrl+S. Press F1 to see the shortcuts and built-in help.')}</li></ol>
       <a href="${repo}/tree/main/docs/kod-ornekleri/">${t('Örnek projeyi inceleyin','Explore sample files')} ↗</a>`],
+    ['desktop-tools',t('Masaüstü araçları ve ekran görüntüsü','Desktop tools and screen capture'),md(t(docs.desktop,
+      `Open **Settings → Shortcuts and tools → Desktop Tools** to change or disable shortcuts. They work while Notepad. is running, including when minimized to the notification area.
+
+| Shortcut | Action |
+| --- | --- |
+| Shift+F2 | Select an area. Drag a handle to resize. Draw, highlight, add text, pixelate, read QR codes or pin the image. |
+| Ctrl+C in the capture editor | Copy the original pixels as PNG and bitmap with monitor density. The destination may fit the image to the page. |
+| Ctrl+S in the capture editor | Save to your chosen folder. Use the disk icon to pick another location or format. |
+| Shift+F1 | Save all displays. |
+| Alt+C / Alt+M | Pick a color or measure an area. |
+| Alt+T | Select text for local Windows OCR. Choose an installed OCR language in settings. |
+| Ctrl+Shift+V | Open clipboard history. |
+
+**Remember last area** is on by default. The editor reuses the coordinates in this session and captures fresh content. Press Esc to cancel. Captures are local.
+
+Clipboard history starts enabled and holds 10 entries for up to 60 minutes in memory by default. Items over 2 MB are skipped. Turn it off before copying sensitive information. Windows clipboard history is managed separately.`))+`<a href="/notepad-dot/capture-editor.png"><img class="capture-editor" src="/notepad-dot/capture-editor.png" width="1040" height="770" loading="lazy" alt="${t('Seçimin yanında çizim araçları ve altında kopyalama, kaydetme ve yazdırma düğmeleri','Drawing tools beside a selection, with copy, save and print actions below it')}"></a>`],
+    ['tasks',t('Görevler, Git ve CMD','Tasks, Git and CMD'),md(t(docs.tasks.split('## Programı başka bilgisayara taşıyın')[0],
+      `Choose **Tasks** in the status bar. Use the **+** menu to start a new task.
+
+1. **Backups** · Select a saved MySQL or MariaDB server, choose databases, a folder, retention and ZIP options. Review the last result for each database. ZIP and SQL files are unencrypted. Protect the output folder.
+2. **Git** · Import GitHub projects, review the branch and local folder, and schedule downloads. Git for Windows is required. Local edits or a repository lock can prevent an update. Inspect changes before pushing.
+3. **CMD** · Type trusted Windows commands directly. F5 runs the script in one session. F9 runs the current line separately. Ctrl+D duplicates a line. Right-click the single-line run button for row actions. Ctrl+S saves the script and schedule. Keep passwords out of scripts.
+
+Schedules use local time and run while the application is open. Missed runs are not replayed.`))],
+    ['notes',t('Notlar ve başka bilgisayara taşıma','Notes and moving to a new PC'),md(t(docs.tasks.split('## Programı başka bilgisayara taşıyın')[1],
+      `Open **Notes** below Drafts and choose **+**. Notes are saved locally as plain Markdown files. Search by title or the first line.
+
+In **Settings → Backup and restore**, create an encrypted application backup. Keep the password separately. Restore the file on the other PC, review what will change, then restart the application. Check paths before enabling restored tasks.
+
+The backup includes notes, preferences, saved connection profiles, vault passwords, Quick Access and tasks. Browser cookies and website logins, external SSH keys, Git credentials, projects and database dump files need separate transfer.`))],
     ['database',t('DB ile veritabanı yönetimi','Managing databases in DB'),md(t(
       `**İlk deneme** · Sağdaki **DB** sekmesine gidin. **Yeni SQLite oluştur** ile boş bir dosya oluşturun. Mevcut bir dosya için **SQLite dosyası aç** seçeneğini kullanın. MySQL, MariaDB veya PostgreSQL için **Sunucuya bağlan** ile sunucu bilgilerini girip bağlantıyı test edin.
 
@@ -143,7 +176,7 @@ Use the designer to define columns and indexes. On supported servers, select **A
     ['connections',t('Bağlantı bilgileri ve parolalar','Connection details and passwords'),md(t(
       'FTP/SFTP, SSH, RDP, VNC, Tarayıcı veya DB panelinde kaydı seçin. Altta adresi, kullanıcı adını veya kayıtlı parolayı ayrı kopyalayın. SQLite için adres, dosya yoludur. Maskeli parola panoda okunabilir. WebView2, web formu parolalarını ayrı bir profilde tutar. Bağlantı yedeği bunları içermez. SSH panelini üst kenarından boyutlandırın. Pencereyi simge durumundan geri getirince yükseklik korunur.',
       'Select a saved FTP/SFTP, SSH, RDP, VNC, browser or DB entry. Use the bottom controls to copy its address, username or saved password separately. SQLite uses the file path. Masked passwords are readable on the clipboard. WebView2 keeps web form passwords in a separate profile outside your connection export. Drag the upper edge of the SSH panel to resize it. Restoring the window preserves its height.'))],
-    ['quick-access',t('Hızlı Erişim','Quick Access'),md(t(part('Hızlı Erişim','Markdown araçları'),'Press **Ctrl+Space** to open **Quick Access** or focus its search box. You can also open it next to Transfers. Drop a group of shortcuts, apps, files or folders onto the tab or its status bar button. Click once to open an item. Use List for paths, or switch back to icons.\n\nChoose **Sort** to order the group by name, type or extension. Use **All types** to narrow the list. Select entries with Ctrl-click or Shift-click, then drag them onto a group or choose **Group from selection**. Select all and Invert act only on the visible results. Drag a group heading to change its position.\n\n**Delete** removes entries without touching the original files. **F2** renames a single label. **Ctrl+Z** and **Ctrl+Y** undo and redo up to 20 changes in the current session.'))],
+    ['quick-access',t('Hızlı Erişim','Quick Access'),md(t(part('Hızlı Erişim','Markdown araçları'),'Press **Alt+Space** to open **Quick Search**. If the shortcut is taken, automatic mode tries **Ctrl+Alt+Space**. Open Quick Access in the status bar to manage groups. Drop a group of shortcuts, apps, files or folders onto the tab or its status bar button. Click once to open an item. Use List for paths, or switch back to icons.\n\nChoose **Sort** to order the group by name, type or extension. Use **All types** to narrow the list. Select entries with Ctrl-click or Shift-click, then drag them onto a group or choose **Group from selection**. Select all and Invert act only on the visible results. Drag a group heading to change its position.\n\n**Delete** removes entries without touching the original files. **F2** renames a single label. **Ctrl+Z** and **Ctrl+Y** undo and redo up to 20 changes in the current session.'))],
     ['remote-desktop',t('RDP, VNC ve tarayıcı','RDP, VNC and browser'),md(t('RDP veya VNC paneline sunucu adresini yazıp Enter’a basın. Bağlantı kaydetmek için **+** ile bir ad ve grup seçin. **F11** uzak masaüstünü tam ekrana alır ve önceki görünüme döndürür. RDP’de üst çubuğu sürükleyebilir ve **Ctrl+Alt+Enter** ile pencereye dönebilirsiniz. TARAYICI paneli web yönetim adreslerini sekmelerde açar. Yerleşik tarayıcı için Windows WebView2 Runtime gerekir.','Enter a host or IP in the RDP or VNC panel and press Enter. Use **+** to save profiles by group. Toggle full-screen desktop sessions with **F11**. In RDP, drag the toolbar or press **Ctrl+Alt+Enter** to return to the window. To open a web console, paste its URL into the browser panel. Embedded browsing requires the Windows WebView2 Runtime.'))],
     ['appearance',t('Renk ve pencere ayarları','Colors and window settings'),md(t(part('Markdown araçları','PHP işlevlerini yazarken tamamla'),'Use the two **A** buttons on the Markdown toolbar to change text and background colors. **Selection** writes HTML into the document. **Panel** changes only your view. Check paragraph alignment in Preview or Split. The **+** menu appears when the insertion tools no longer fit.\n\nClosing the window hides it in the notification area by default. Click the tray icon or pinned taskbar shortcut to restore your current tab. Right-click the tray icon and choose Exit to quit, or disable this behavior in Settings.'))],
     ['files',t('Dosyalar ve taslaklar','Files and drafts'),md(t(

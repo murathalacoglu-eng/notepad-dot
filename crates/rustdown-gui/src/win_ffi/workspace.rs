@@ -882,6 +882,67 @@ mod tests {
         Ok(())
     }
     #[test]
+    #[ignore = "requires Explorer tray, simulates a busy then released hotkey"]
+    #[allow(unsafe_code)]
+    fn quick_access_tray_and_minimized_hotkey() -> Result<()> {
+        use crate::win_ffi::tray;
+        use windows::Win32::UI::WindowsAndMessaging::WINDOW_EX_STYLE;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SIZE_MINIMIZED, SIZE_RESTORED, SendMessageW, WM_HOTKEY, WM_SIZE,
+        };
+        let host = parent()?;
+        // SAFETY: only the test thread's hidden child receives synthetic window messages.
+        let child = Child(unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                w!("STATIC"),
+                w!("Quick test"),
+                WS_CHILD,
+                0,
+                0,
+                16,
+                16,
+                Some(host.0),
+                None,
+                None,
+                None,
+            )?
+        });
+        let hwnd = child.0.0;
+        let window = hwnd as isize;
+        tray::install_space_handler(window);
+        tray::TEST_REGISTRATION.set(Some(false));
+        // SAFETY: host and child stay alive until these synchronous calls return.
+        unsafe {
+            SendMessageW(hwnd, WM_SIZE, SIZE_MINIMIZED as usize, 0);
+            SendMessageW(hwnd, WM_HOTKEY, usize::from(tray::QUICK_ID), 0);
+            assert!(!tray::quick_requested());
+            tray::TEST_REGISTRATION.set(Some(true));
+            SendMessageW(
+                hwnd,
+                windows_sys::Win32::UI::WindowsAndMessaging::WM_TIMER,
+                tray::RETRY,
+                0,
+            );
+            SendMessageW(hwnd, WM_HOTKEY, usize::from(tray::QUICK_ID), 0);
+            assert!(tray::quick_requested());
+            assert!(!tray::quick_requested());
+            SendMessageW(hwnd, WM_SIZE, SIZE_RESTORED as usize, 0);
+            SendMessageW(hwnd, WM_HOTKEY, usize::from(tray::QUICK_ID), 0);
+            assert!(!tray::quick_requested());
+            assert!(tray::hide(window));
+            SendMessageW(hwnd, WM_HOTKEY, usize::from(tray::QUICK_ID), 0);
+            assert!(tray::quick_requested());
+            assert!(!tray::restore(window));
+            tray::reserve_alt_space(false);
+            tray::TEST_REGISTRATION.set(None);
+            SendMessageW(hwnd, WM_SIZE, SIZE_MINIMIZED as usize, 0);
+            SendMessageW(hwnd, WM_HOTKEY, usize::from(tray::QUICK_ID), 0);
+            assert!(!tray::quick_requested());
+        }
+        Ok(())
+    }
+    #[test]
     #[ignore = "requires Explorer notification area"]
     fn native_desktop_tray_lifetime() -> Result<()> {
         let host = parent()?;

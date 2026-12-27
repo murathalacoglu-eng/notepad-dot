@@ -1,7 +1,9 @@
-//! The launcher is a single non-document tab; only its groups and links persist.
+//! The launcher is a single non-document tab with local, per-shortcut usage.
 mod organize;
 mod panel;
+pub(crate) mod search;
 mod tools;
+mod usage;
 use crate::{
     RustdownApp,
     tab::{Tab, TabId},
@@ -17,7 +19,7 @@ use std::{
 };
 
 pub(crate) const SHORTCUT: egui::KeyboardShortcut =
-    egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, Key::Space);
+    egui::KeyboardShortcut::new(egui::Modifiers::ALT, Key::Space);
 
 pub(crate) fn title() -> &'static str {
     tr!("QUICK ACCESS", "HIZLI ERİŞİM")
@@ -27,6 +29,8 @@ pub(crate) fn title() -> &'static str {
 struct Link {
     path: PathBuf,
     label: String,
+    #[serde(default)]
+    usage: usage::Stats,
 }
 fn name(path: &Path) -> String {
     let file = path.file_name().unwrap_or(path.as_os_str());
@@ -54,6 +58,8 @@ fn key(path: &Path) -> String {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct Group {
+    #[serde(default)]
+    skip_search: bool,
     name: String,
     links: Vec<Link>,
 }
@@ -71,14 +77,20 @@ impl Group {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Board {
+    search: search::Settings,
     list: bool,
+    folded: bool,
+    frequent: bool,
     groups: Vec<Group>,
     current: usize,
 }
 impl Default for Board {
     fn default() -> Self {
         Self {
+            search: search::Settings::default(),
             list: false,
+            folded: false,
+            frequent: false,
             groups: vec![Group::default(), Group::default()],
             current: 0,
         }
@@ -123,6 +135,7 @@ impl Board {
             links.push(Link {
                 label: name(&path),
                 path,
+                usage: usage::Stats::default(),
             });
             count += 1;
         }
@@ -153,6 +166,7 @@ enum Action {
     Add(bool),
     Move(Slot, Slot),
     Select(usize),
+    Reveal(Slot),
     DropGroup(usize),
     Undo,
     Redo,
@@ -162,6 +176,8 @@ enum Action {
 }
 #[derive(Default)]
 pub(crate) struct Launcher {
+    pub(crate) search_host: search::Host,
+
     pub(crate) board: Board,
     tab: Option<TabId>,
     pub(crate) button: Option<Rect>,
@@ -181,7 +197,10 @@ pub(crate) struct Launcher {
     cached_list: Option<tools::VisibleList>,
     grid_focus: bool,
     icons: crate::shell_icons::Icons,
-    pending: Vec<mpsc::Receiver<(PathBuf, std::io::Result<()>)>>,
+    pending: Vec<mpsc::Receiver<(PathBuf, u64, std::io::Result<()>)>>,
+    serial: u64,
+    ranked: Option<Vec<Slot>>,
+    page: usize,
     missing: Option<PathBuf>,
     message: String,
 }
@@ -191,8 +210,14 @@ impl Launcher {
             board.groups.resize_with(2, Group::default);
         }
         board.current = board.current.min(board.groups.len() - 1);
+        let serial = board
+            .slots()
+            .map(|(_, link)| link.usage.last)
+            .max()
+            .unwrap_or_default();
         Self {
             board,
+            serial,
             ..Self::default()
         }
     }
@@ -241,6 +266,9 @@ impl Launcher {
             return;
         }
         let (tx, rx) = mpsc::channel();
+        // Preserve click order even if an earlier shell request finishes later.
+        self.serial = self.serial.saturating_add(1);
+        let serial = self.serial;
         let repaint = ctx.clone();
         self.missing = None;
         self.message.clear();
@@ -252,7 +280,7 @@ impl Launcher {
                 crate::win_ffi::icon_worker(|| {
                     let result =
                         crate::win_ffi::shell_open(&crate::explorer_fs::display_path(&path));
-                    let _ = tx.send((path, result));
+                    let _ = tx.send((path, serial, result));
                     repaint.request_repaint();
                 });
             });
@@ -260,17 +288,6 @@ impl Launcher {
             Ok(_) => self.pending.push(rx),
             Err(e) => self.message = e.to_string(),
         }
-    }
-    fn poll(&mut self) {
-        self.pending.retain(|rx| match rx.try_recv() {
-            Err(mpsc::TryRecvError::Empty) => true,
-            Ok((path, Err(e))) => {
-                self.message = e.to_string();
-                self.missing = Some(path);
-                false
-            }
-            _ => false,
-        });
     }
     fn rename(&mut self, what: Rename, text: &str) -> bool {
         let text = text.trim();
@@ -293,6 +310,7 @@ impl Launcher {
             } else {
                 self.board.current = self.board.groups.len();
                 self.board.groups.push(Group {
+                    skip_search: false,
                     name: text.to_owned(),
                     links: vec![],
                 });
@@ -347,8 +365,11 @@ impl Launcher {
                 self.filter = None;
                 self.query.clear();
             }
-            Action::Select(i) => {
+            Action::Select(i) | Action::Reveal(Slot(i, _)) => {
                 self.board.current = i;
+                if let Action::Reveal(slot) = action {
+                    self.highlight = Some(slot);
+                }
                 self.filter = None;
                 self.clear_selection();
                 self.query.clear();
@@ -461,7 +482,34 @@ impl RustdownApp {
     pub(crate) fn quick_access_shortcut(&mut self, ctx: &Context) -> bool {
         self.shortcuts.sync(ctx);
         let shortcut = self.shortcuts.binding(SHORTCUT);
-        if !ctx.input(|i| i.key_pressed(shortcut.logical_key))
+        let native =
+            self.quick_access.search_host.primary() && self.quick_access.board.search.use_card();
+        let default_key = shortcut == SHORTCUT;
+        if self.quick_access.search_host.primary()
+            && self.quick_access.search_host != search::Host::Active(default_key)
+        {
+            if self.quick_access.search_host == search::Host::Starting {
+                let ctx = ctx.clone();
+                notepad_search::on_change(move || ctx.request_repaint());
+            }
+            self.quick_access.search_host = search::Host::Active(default_key);
+            self.quick_access.sync_search();
+        }
+        crate::win_ffi::tray::reserve_alt_space(
+            !native && default_key && !self.dialog_open() && !self.remote.work.fullscreen(),
+        );
+        if crate::win_ffi::tray::quick_conflict() {
+            self.notify(
+                ctx,
+                "Alt+Space kullanılamıyor. Başka bir uygulama bu kısayolu kullanıyor olabilir.",
+            );
+        }
+        let wake = crate::win_ffi::tray::quick_requested() && shortcut == SHORTCUT;
+        if wake {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+        if (!wake && !ctx.input(|i| i.key_pressed(shortcut.logical_key)))
             || self.dialog_open()
             || self.rename_tab.is_some()
             || self.remote.work.fullscreen()
@@ -477,10 +525,17 @@ impl RustdownApp {
             ));
             before != i.events.len()
         });
-        if pressed {
+        if wake || pressed {
+            if native
+                && default_key
+                && self.quick_access.board.search.automatic()
+                && notepad_search::toggle(false)
+            {
+                return true;
+            }
             self.execute(crate::AppCommand::QuickAccess, ctx);
         }
-        pressed
+        wake || pressed
     }
 
     pub(crate) fn open_quick_access(&mut self) {
@@ -519,12 +574,14 @@ impl RustdownApp {
             if !paths.is_empty() {
                 self.open_quick_access();
                 self.quick_access.add(group, paths);
+                self.quick_access.sync_search();
                 self.save_preferences();
                 ctx.request_repaint();
                 return true;
             }
         }
         if active && !crate::explorer_ui::row_focused(ctx) && self.quick_access.keys(ctx) {
+            self.quick_access.sync_search();
             self.save_preferences();
             ctx.request_repaint();
             return true;
@@ -543,11 +600,24 @@ impl RustdownApp {
             })
     }
     pub(crate) fn quick_access_frame(&mut self, ctx: &Context) {
+        // A launch may complete after the user switches tabs.
+        let mut recorded = self.quick_access.poll();
+        if self.quick_access.search_host.primary() {
+            let paths = notepad_search::take_additions();
+            if !paths.is_empty() {
+                let group = self.quick_access.board.current;
+                self.quick_access.add(group, paths);
+                recorded = true;
+            }
+        }
         if !self.quick_access.active(self.tab().id) {
+            if recorded {
+                self.quick_access.sync_search();
+                self.save_preferences();
+            }
             self.quick_access.panel = None;
             return;
         }
-        self.quick_access.poll();
         self.quick_access
             .catalog
             .sync(ctx, &self.quick_access.board);
@@ -562,7 +632,8 @@ impl RustdownApp {
                 self.quick_access.draw(ui, pointer)
             })
             .inner;
-        if changed {
+        if changed || recorded {
+            self.quick_access.sync_search();
             self.save_preferences();
             ctx.request_repaint();
         }

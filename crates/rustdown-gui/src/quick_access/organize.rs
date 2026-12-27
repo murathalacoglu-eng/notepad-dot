@@ -246,12 +246,15 @@ impl Launcher {
         self.after_change();
     }
     fn after_change(&mut self) {
+        self.ranked = None;
+        self.page = 0;
         self.catalog.changed();
         self.clear_selection();
         self.edit = None;
     }
     pub(super) fn history(&mut self, redo: bool) -> bool {
         let list = self.board.list;
+        let (folded, frequent) = (self.board.folded, self.board.frequent);
         if redo {
             let Some(previous) = self.redo.pop() else {
                 return false;
@@ -265,6 +268,8 @@ impl Launcher {
             self.redo.push(std::mem::replace(&mut self.board, previous));
         }
         self.board.list = list;
+        self.board.folded = folded;
+        self.board.frequent = frequent;
         self.query.clear();
         self.filter = None;
         self.after_change();

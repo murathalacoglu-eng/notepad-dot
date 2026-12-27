@@ -411,6 +411,10 @@ impl Remote {
                         egui::FontId::proportional(12.),
                         vis.weak_text_color(),
                     );
+                    if crate::remote::rename::key(&r) {
+                        account_action =
+                            Some((a.id.clone(), super::super::accounts::AccountAction::Rename));
+                    }
                     if r.clicked() || r.secondary_clicked() {
                         w.selected = Some(a.id.clone());
                     }

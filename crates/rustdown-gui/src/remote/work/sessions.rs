@@ -1338,7 +1338,15 @@ impl RustdownApp {
         if self.remote.work.modal() && !self.remote.work.sessions.is_empty() {
             Web::focus_local_input(self.windows.parent_window());
         }
+        let renaming = self.remote.work.rename.is_some();
         let quit = self.remote.work.dialogs(ctx);
+        if renaming && self.remote.work.rename.is_none() {
+            for tab in &mut self.tabs {
+                if let Some(s) = self.remote.work.sessions.get(&tab.id) {
+                    tab.connection = Some(s.label());
+                }
+            }
+        }
         self.remote.desktop_upload_sheet(ctx);
         let blocked = self.dialog_open() || self.show_about || egui::Popup::is_any_open(ctx);
         let parent = self.windows.parent_window();

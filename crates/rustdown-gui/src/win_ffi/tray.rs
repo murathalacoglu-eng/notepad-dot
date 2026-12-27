@@ -22,8 +22,142 @@ const EVENT: u32 = WM_APP + 0x361;
 pub(super) const WAKE: u32 = WM_APP + 0x362;
 const ID: usize = 0x4e50;
 thread_local! {
+    #[cfg(test)]
+    pub(super) static TEST_REGISTRATION:Cell<Option<bool>>=const{Cell::new(None)};
+    static ALT_SPACE: Cell<bool> = const { Cell::new(true) };
+    static HOTKEY: Cell<isize> = const { Cell::new(0) };
+    static LISTENER: Cell<isize> = const { Cell::new(0) };
+    static QUICK_ACCESS: Cell<bool> = const { Cell::new(false) };
+    static CONFLICT: Cell<bool> = const { Cell::new(false) };
+    static BACKGROUND: Cell<bool> = const { Cell::new(false) };
     static HIDDEN: Cell<isize> = const { Cell::new(0) };
     static EXIT: Cell<isize> = const { Cell::new(0) };
+}
+
+pub(super) const QUICK_ID: u16 = 0x4e52;
+pub(super) const RETRY: usize = ID + 3;
+
+pub(crate) fn reserve_alt_space(enabled: bool) {
+    if ALT_SPACE.replace(enabled) != enabled {
+        update_hotkey(LISTENER.get(), BACKGROUND.get());
+    }
+}
+pub(crate) fn quick_requested() -> bool {
+    QUICK_ACCESS.replace(false)
+}
+pub(crate) fn quick_conflict() -> bool {
+    !BACKGROUND.get() && CONFLICT.replace(false)
+}
+
+#[allow(unsafe_code)]
+fn update_hotkey(window: isize, background: bool) {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        MOD_ALT, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_SPACE,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
+    if window == 0 || window != LISTENER.get() {
+        return;
+    }
+    BACKGROUND.set(background);
+    let wanted = background && ALT_SPACE.get();
+    let hwnd = window as HWND;
+    // SAFETY: the subclass on this thread tracks its live window through WM_NCDESTROY.
+    unsafe {
+        if CONFLICT.get() {
+            KillTimer(hwnd, RETRY);
+        }
+        if wanted && HOTKEY.get() != window {
+            let register = || {
+                RegisterHotKey(
+                    hwnd,
+                    i32::from(QUICK_ID),
+                    MOD_ALT | MOD_NOREPEAT,
+                    u32::from(VK_SPACE),
+                ) != 0
+            };
+            #[cfg(test)]
+            let registered = TEST_REGISTRATION.get().unwrap_or_else(register);
+            #[cfg(not(test))]
+            let registered = register();
+            if registered {
+                HOTKEY.set(window);
+                CONFLICT.set(false);
+            } else {
+                CONFLICT.set(true);
+                // Retry while hidden without waking the editor or polling the keyboard.
+                SetTimer(hwnd, RETRY, 4000, None);
+            }
+        } else if !wanted && HOTKEY.get() == window {
+            UnregisterHotKey(hwnd, i32::from(QUICK_ID));
+            HOTKEY.set(0);
+        }
+    }
+}
+
+#[allow(unsafe_code)]
+pub(crate) fn install_space_handler(window: isize) {
+    // SAFETY: installed once on the UI thread for its own live top-level HWND.
+    unsafe {
+        if SetWindowSubclass(window as HWND, Some(space_handler), ID + 1, 0) != 0 {
+            LISTENER.set(window);
+            update_hotkey(window, IsIconic(window as HWND) != 0);
+        }
+    }
+}
+
+#[allow(unsafe_code)]
+unsafe extern "system" fn space_handler(
+    hwnd: HWND,
+    msg: u32,
+    wp: usize,
+    lp: isize,
+    id: usize,
+    _data: usize,
+) -> isize {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SC_KEYMENU, SIZE_MINIMIZED, WM_HOTKEY, WM_SIZE, WM_SYSCOMMAND,
+    };
+    let window = hwnd as isize;
+    if msg == windows_sys::Win32::UI::WindowsAndMessaging::WM_TIMER
+        && wp == RETRY
+        && CONFLICT.get()
+        && BACKGROUND.get()
+    {
+        update_hotkey(window, true);
+        return 0;
+    }
+    if msg == WM_SIZE {
+        update_hotkey(
+            window,
+            wp == SIZE_MINIMIZED as usize || HIDDEN.get() == window,
+        );
+    }
+    if msg == WM_HOTKEY && wp == usize::from(QUICK_ID) && HOTKEY.get() == window {
+        update_hotkey(window, false);
+        QUICK_ACCESS.set(true);
+        if !restore(window) {
+            // SAFETY: WM_HOTKEY was delivered to the registered top-level HWND.
+            unsafe {
+                ShowWindow(hwnd, SW_RESTORE);
+                SetForegroundWindow(hwnd);
+            }
+        }
+        return 0;
+    }
+    // Leave winit's key and character events intact. Suppress only the resulting
+    // window menu command while this window uses Alt+Space for Quick Access.
+    if msg == WM_SYSCOMMAND && wp & 0xfff0 == SC_KEYMENU as usize && lp == 32 && ALT_SPACE.get() {
+        return 0;
+    }
+    // SAFETY: no borrowed state, and the subclass removes itself on destruction.
+    unsafe {
+        if msg == WM_NCDESTROY {
+            update_hotkey(window, false);
+            LISTENER.set(0);
+            RemoveWindowSubclass(hwnd, Some(space_handler), id);
+        }
+        DefSubclassProc(hwnd, msg, wp, lp)
+    }
 }
 fn data(hwnd: HWND) -> NOTIFYICONDATAW {
     NOTIFYICONDATAW {
@@ -71,6 +205,7 @@ pub(crate) fn hide(window: isize) -> bool {
             return false;
         }
         HIDDEN.set(window);
+        update_hotkey(window, true);
         ShowWindow(hwnd, SW_HIDE);
     }
     true
@@ -78,6 +213,7 @@ pub(crate) fn hide(window: isize) -> bool {
 #[allow(unsafe_code)]
 fn detach(hwnd: HWND) {
     HIDDEN.set(0);
+    update_hotkey(hwnd as isize, false);
     // SAFETY: the icon and subclass are paired with this live HWND.
     unsafe {
         Shell_NotifyIconW(NIM_DELETE, &data(hwnd));
@@ -119,6 +255,9 @@ fn context_menu(hwnd: HWND) -> i32 {
             return 0;
         }
         AppendMenuW(menu, MF_STRING, 1, wide(tr!("Open", "Aç")).as_ptr());
+        for (item, title) in super::desktop::menu() {
+            AppendMenuW(menu, MF_STRING, item, wide(&title).as_ptr());
+        }
         AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
         AppendMenuW(menu, MF_STRING, 2, wide(tr!("Exit", "Çıkış")).as_ptr());
         SetForegroundWindow(hwnd);
@@ -156,7 +295,9 @@ unsafe extern "system" fn callback(
             WM_RBUTTONUP => context_menu(hwnd),
             _ => 0,
         };
-        if action != 0 && restore(window) && action == 2 {
+        if (10..16).contains(&action) {
+            super::desktop::start((action - 10) as usize, true);
+        } else if action != 0 && restore(window) && action == 2 {
             EXIT.set(window);
             // SAFETY: route through the normal close flow, including save prompts.
             unsafe {

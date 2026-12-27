@@ -319,6 +319,7 @@ pub(crate) fn style_frameless_window(cc: &eframe::CreationContext<'_>) -> isize 
     ui_style::set_motion(crate::win_ffi::animation_effects_enabled());
     let hwnd = native_window_handle(cc);
     if hwnd != 0 {
+        crate::win_ffi::tray::install_space_handler(hwnd);
         crate::win_ffi::round_window_corners(hwnd);
         crate::win_ffi::enable_frame_shadow(hwnd);
         crate::win_ffi::set_window_icons_from_exe(hwnd);
@@ -361,7 +362,7 @@ impl RustdownApp {
 
     /// Windows integration items in the settings menu (disabled elsewhere).
     pub(crate) fn windows_help_menu_items(&mut self, ui: &mut egui::Ui) {
-        crate::menu::separator(ui);
+        crate::menu::settings_separator(ui);
         for (label, cmd) in WINDOWS_MENU_ITEMS {
             // Shared menu helper so the label lines up with the other items.
             ui.add_enabled_ui(win_file_assoc::SUPPORTED, |ui| {

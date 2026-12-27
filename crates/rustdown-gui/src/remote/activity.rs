@@ -75,7 +75,7 @@ impl Remote {
             Action::Take(dest) | Action::Download(dest) => (path.clone(), display(dest)),
             Action::DownloadTree(dir) => (
                 path.clone(),
-                display(&dir.join(path.rsplit('/').next().unwrap_or_default())),
+                display(&super::server::batch::folder_target(dir, path)),
             ),
             Action::DownloadMany(dir, names) => (format!("{path} ({})", names.len()), display(dir)),
             Action::Bridge(item) => {

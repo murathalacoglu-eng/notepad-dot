@@ -272,11 +272,12 @@ impl Search {
             .as_ref()
             .filter(|r| text.get((*r).clone()) == Some(self.query.as_str()))
         else {
-            ui.add(
+            let response = ui.add(
                 egui::Label::new(egui::RichText::new(text).monospace())
                     .wrap_mode(mode)
                     .selectable(true),
             );
+            crate::app_scroll::scroll_selection(ui, &response);
             return;
         };
         let mut job = egui::text::LayoutJob::default();
@@ -303,6 +304,7 @@ impl Search {
         };
         let galley = ui.painter().layout_job(job);
         let response = ui.add(egui::Label::new(galley.clone()).selectable(true));
+        crate::app_scroll::scroll_selection(ui, &response);
         if std::mem::take(&mut self.reveal) {
             let cursor = egui::text::CCursor::new(text[..range.start].chars().count());
             let rect = galley

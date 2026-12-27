@@ -34,6 +34,29 @@ use crate::{
     search::replace_all_occurrences,
 };
 
+pub(crate) fn valid_document_name(name: &str) -> bool {
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_ascii_uppercase();
+    let device = matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || ["COM", "LPT"].iter().any(|prefix| {
+        stem.strip_prefix(prefix).is_some_and(|s| {
+            matches!(s, "¹" | "²" | "³") || (s.len() == 1 && s.as_bytes()[0].is_ascii_digit())
+        })
+    });
+
+    !name.is_empty()
+        && !name.ends_with([' ', '.'])
+        && !device
+        && !name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+        && !name.chars().any(char::is_control)
+}
+
 pub(crate) fn draft_dir() -> PathBuf {
     std::env::temp_dir().join("NotepadDot").join("Drafts")
 }
@@ -276,7 +299,7 @@ impl Tab {
             self.auto_save_due_at = None;
             return;
         }
-        let draft = self.is_draft();
+        let draft = self.is_draft() || self.is_note();
         if !enabled && !draft {
             self.auto_save_due_at = None;
             return;
@@ -417,26 +440,7 @@ impl Tab {
     pub(crate) fn name_draft(&mut self, name: &str) -> io::Result<()> {
         use std::io::Write as _;
         let name = name.trim();
-        let stem = name
-            .split('.')
-            .next()
-            .unwrap_or_default()
-            .trim_end()
-            .to_ascii_uppercase();
-        let device = matches!(
-            stem.as_str(),
-            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-        ) || ["COM", "LPT"].iter().any(|prefix| {
-            stem.strip_prefix(prefix)
-                .is_some_and(|s| s.len() == 1 && s.as_bytes()[0].is_ascii_digit())
-        });
-        if self.doc.path.is_some()
-            || name.is_empty()
-            || name.ends_with('.')
-            || device
-            || name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
-            || name.chars().any(char::is_control)
-        {
+        if self.doc.path.is_some() || !valid_document_name(name) {
             return Err(io::Error::from(io::ErrorKind::InvalidInput));
         }
         let dir = draft_dir();
@@ -459,12 +463,16 @@ impl Tab {
 
     pub(crate) fn flush_draft(&mut self) {
         if self.doc.dirty
-            && self.is_draft()
+            && (self.is_draft() || self.is_note())
             && !self.disk.awaits_answer()
             && !self.disk.reload_in_flight
         {
             self.save_doc(false);
         }
+    }
+
+    pub(crate) fn is_note(&self) -> bool {
+        self.doc.path.as_deref().is_some_and(crate::notes::contains)
     }
 
     pub(crate) fn is_draft(&self) -> bool {

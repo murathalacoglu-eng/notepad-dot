@@ -31,8 +31,8 @@ fn cipher(pass: &str, salt: &[u8]) -> Result<XChaCha20Poly1305> {
         .map_err(|_| error())?;
     Ok(XChaCha20Poly1305::new((&*key).into()))
 }
-#[cfg(test)]
-fn seal(pass: &str, plain: &[u8]) -> Result<Vec<u8>> {
+#[cfg(any(test, windows))]
+pub(super) fn seal(pass: &str, plain: &[u8]) -> Result<Vec<u8>> {
     let mut out = vec![0; 45];
     out[..5].copy_from_slice(SIGN);
     OsRng.fill_bytes(&mut out[5..]);
@@ -42,7 +42,7 @@ fn seal(pass: &str, plain: &[u8]) -> Result<Vec<u8>> {
     out.extend(encrypted);
     Ok(out)
 }
-fn unseal(pass: &str, input: &[u8]) -> Result<Vec<u8>> {
+pub(super) fn unseal(pass: &str, input: &[u8]) -> Result<Vec<u8>> {
     if input.len() < 61 || !input.starts_with(SIGN) {
         return Err(error());
     }

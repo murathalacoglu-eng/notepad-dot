@@ -2747,6 +2747,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2bf50223579dc7cdcfb3bfcacf7069ff68243f8c363f62ffa99cf000a6b9c451"
 
 [[package]]
+name = "notepad-search"
+version = "0.1.0"
+dependencies = [
+ "windows-sys 0.61.2",
+ "winrust-common",
+]
+
+[[package]]
 name = "notify"
 version = "8.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2780,6 +2788,17 @@ checksum = "c89e69e7e0f03bea5ef08013795c25018e101932225a656383bd384495ecc367"
 dependencies = [
  "num-integer",
  "num-traits",
+]
+
+[[package]]
+name = "num-derive"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ed3955f1a9c7c0c15e092f9c887db08b1fc683305fdf6eb6684f22555355e202"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.117",
 ]
 
 [[package]]
@@ -3600,6 +3619,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "quircs"
+version = "0.10.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d71dee9e56835add6f9c26227e6c690b19eda9414f5affc666c3ec833ba140dc"
+dependencies = [
+ "num-derive",
+ "num-traits",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "quote"
 version = "1.0.45"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3883,7 +3913,7 @@ dependencies = [
 
 [[package]]
 name = "rustdown-app"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "argon2",
  "base64 0.22.1",
@@ -3907,12 +3937,14 @@ dependencies = [
  "memchr",
  "mysql",
  "native-tls",
+ "notepad-search",
  "notify",
  "png",
  "portable-pty",
  "postgres-native-tls",
  "pulldown-cmark",
  "quick-xml 0.41.0",
+ "quircs",
  "raw-window-handle",
  "regex",
  "rfd",
@@ -3957,6 +3989,7 @@ dependencies = [
  "windows-sys 0.61.2",
  "winreg 0.56.0",
  "zeroize",
+ "zip",
 ]
 
 [[package]]
@@ -5994,6 +6027,19 @@ checksum = "7d6f32a0ff4a9f6f01231eb2059cc85479330739333e0e58cadf03b6af2cca10"
 dependencies = [
  "cfg-if",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "winrust-common"
+version = "0.1.0"
+dependencies = [
+ "miniz_oxide",
+ "quick-xml 0.41.0",
+ "sha2 0.10.9",
+ "windows",
+ "windows-core",
+ "windows-sys 0.61.2",
+ "zip",
 ]
 
 [[package]]

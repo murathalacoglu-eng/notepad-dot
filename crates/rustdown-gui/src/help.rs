@@ -17,8 +17,8 @@ pub(crate) fn contextual() -> [(&'static str, &'static str); 13] {
         (
             "F2",
             tr!(
-                "Rename file or folder",
-                "Dosya veya klasörü yeniden adlandır"
+                "Rename selected file, folder, shortcut, group or connection",
+                "Seçili dosya, klasör, kısayol, grup veya bağlantıyı yeniden adlandır"
             ),
         ),
         (

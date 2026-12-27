@@ -45,6 +45,7 @@ pub(crate) enum ExplorerCommand {
     TogglePanel,
     ToggleTab(SidebarPage),
     ClearRecent,
+    NewNote,
     TogglePin,
     /// Show every file, not just Markdown.
     ToggleShowAllFiles,
@@ -84,6 +85,7 @@ pub(crate) enum SidebarPage {
     Folders,
     Recent,
     Drafts,
+    Notes,
     #[cfg(windows)]
     Ssh,
     #[cfg(windows)]
@@ -94,27 +96,32 @@ pub(crate) enum SidebarPage {
     Browser,
     #[cfg(windows)]
     Database,
+    #[cfg(windows)]
+    Git,
 }
 
 impl SidebarPage {
     #[cfg(not(windows))]
-    pub(crate) const ALL: [Self; 3] = [Self::Folders, Self::Recent, Self::Drafts];
+    pub(crate) const ALL: [Self; 4] = [Self::Folders, Self::Recent, Self::Drafts, Self::Notes];
     #[cfg(windows)]
-    pub(crate) const ALL: [Self; 8] = [
+    pub(crate) const ALL: [Self; 10] = [
         Self::Folders,
         Self::Recent,
         Self::Drafts,
+        Self::Notes,
         Self::Ssh,
         Self::Rdp,
         Self::Vnc,
         Self::Browser,
         Self::Database,
+        Self::Git,
     ];
 
     pub(crate) fn rail_title(self) -> &'static str {
         match self {
             Self::Recent => tr!("HISTORY", "GEÇMİŞ"),
             Self::Drafts => tr!("DRAFTS", "TASLAKLAR"),
+            Self::Notes => tr!("NOTES", "NOTLAR"),
             Self::Folders => tr!("FOLDERS", "KLASÖRLER"),
             #[cfg(windows)]
             Self::Database => "DB",
@@ -127,6 +134,7 @@ impl SidebarPage {
             Self::Folders => tr!("Folder tree", explorer_ui::PANEL_TITLE),
             Self::Recent => tr!("Recent files", "Son dosyalar"),
             Self::Drafts => tr!("Drafts", "Taslaklar"),
+            Self::Notes => tr!("Notes", "Notlar"),
             #[cfg(windows)]
             Self::Ssh => "SSH",
             #[cfg(windows)]
@@ -137,6 +145,8 @@ impl SidebarPage {
             Self::Browser => tr!("BROWSER", "TARAYICI"),
             #[cfg(windows)]
             Self::Database => tr!("DATABASE", "VERİTABANI"),
+            #[cfg(windows)]
+            Self::Git => "GIT",
         }
     }
 }
@@ -154,6 +164,7 @@ impl SidebarTab {
             Self::Page(SidebarPage::Folders) => "folders",
             Self::Page(SidebarPage::Recent) => "recent",
             Self::Page(SidebarPage::Drafts) => "drafts",
+            Self::Page(SidebarPage::Notes) => "notes",
             #[cfg(windows)]
             Self::Page(SidebarPage::Ssh) => "ssh",
             #[cfg(windows)]
@@ -164,6 +175,8 @@ impl SidebarTab {
             Self::Page(SidebarPage::Browser) => "browser",
             #[cfg(windows)]
             Self::Page(SidebarPage::Database) => "database",
+            #[cfg(windows)]
+            Self::Page(SidebarPage::Git) => "git",
             Self::Ftp => "ftp",
         }
     }
@@ -197,6 +210,7 @@ impl Default for SidebarOrder {
                 SidebarTab::Page(SidebarPage::Folders),
                 SidebarTab::Page(SidebarPage::Recent),
                 SidebarTab::Page(SidebarPage::Drafts),
+                SidebarTab::Page(SidebarPage::Notes),
             ],
             right: vec![
                 SidebarTab::Ftp,
@@ -210,6 +224,8 @@ impl Default for SidebarOrder {
                 SidebarTab::Page(SidebarPage::Browser),
                 #[cfg(windows)]
                 SidebarTab::Page(SidebarPage::Database),
+                #[cfg(windows)]
+                SidebarTab::Page(SidebarPage::Git),
             ],
         }
     }
@@ -233,7 +249,21 @@ impl From<StoredOrder> for SidebarOrder {
         };
         let mut left = take(saved.left);
         let mut right = take(saved.right);
+        let notes = SidebarTab::Page(SidebarPage::Notes);
+        let missing_notes = remaining.left.contains(&notes);
+        remaining.left.retain(|t| *t != notes);
         left.extend(remaining.left);
+        if missing_notes {
+            for tabs in [&mut left, &mut right] {
+                if let Some(pos) = tabs
+                    .iter()
+                    .position(|t| *t == SidebarTab::Page(SidebarPage::Drafts))
+                {
+                    tabs.insert(pos + 1, notes);
+                    break;
+                }
+            }
+        }
         right.extend(remaining.right);
         Self { left, right }
     }
@@ -387,7 +417,9 @@ pub(crate) struct ExplorerState {
     other_page: Option<SidebarPage>,
     panel_widths: [u16; 2],
     pub(crate) search: crate::folder_search::Search,
-    pub(crate) drafts: DraftList,
+    pub(crate) drafts: FileList<PathBuf>,
+    pub(crate) notes: FileList<crate::notes::Entry>,
+    pub(crate) note_query: String,
     collapsed: bool,
     hide_at: Option<f64>,
     /// Active tab (id and path) the tree last revealed; the tree re-syncs
@@ -398,21 +430,29 @@ pub(crate) struct ExplorerState {
 }
 
 #[derive(Default)]
-pub(crate) struct DraftList {
-    pub(crate) files: Vec<PathBuf>,
+pub(crate) struct FileList<T> {
+    pub(crate) files: std::sync::Arc<Vec<T>>,
     pub(crate) error: Option<std::io::Error>,
-    pending: Option<std::sync::mpsc::Receiver<std::io::Result<Vec<PathBuf>>>>,
+    pending: Option<std::sync::mpsc::Receiver<std::io::Result<Vec<T>>>>,
     pub(crate) loaded: bool,
     next_scan: Option<Instant>,
 }
 
-impl DraftList {
-    fn poll(&mut self, ctx: &egui::Context) {
+impl<T: Send + Sync + 'static> FileList<T> {
+    pub(crate) const fn refresh(&mut self) {
+        self.next_scan = None;
+    }
+
+    fn poll(
+        &mut self,
+        ctx: &egui::Context,
+        scan: impl FnOnce(&[T]) -> std::io::Result<Vec<T>> + Send + 'static,
+    ) {
         use std::{sync::mpsc, time::Duration};
         if let Some(rx) = &self.pending {
             match rx.try_recv() {
                 Ok(Ok(files)) => {
-                    self.files = files;
+                    self.files = std::sync::Arc::new(files);
                     self.error = None;
                 }
                 Ok(Err(err)) => self.error = Some(err),
@@ -435,8 +475,9 @@ impl DraftList {
         ctx.request_repaint_after(interval);
         let (tx, rx) = mpsc::channel();
         let repaint = ctx.clone();
+        let previous = self.files.clone();
         match std::thread::Builder::new().spawn(move || {
-            let _ = tx.send(list_drafts(&crate::tab::draft_dir()));
+            let _ = tx.send(scan(&previous));
             repaint.request_repaint();
         }) {
             Ok(_) => self.pending = Some(rx),
@@ -446,6 +487,15 @@ impl DraftList {
 }
 
 fn list_drafts(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
+    Ok(list_modified(dir)?
+        .into_iter()
+        .map(|(_, path)| path)
+        .collect())
+}
+
+type ModifiedPath = (std::cmp::Reverse<Option<std::time::SystemTime>>, PathBuf);
+
+pub(crate) fn list_modified(dir: &Path) -> std::io::Result<Vec<ModifiedPath>> {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -464,7 +514,7 @@ fn list_drafts(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
         }
     }
     files.sort_unstable();
-    Ok(files.into_iter().map(|(_, path)| path).collect())
+    Ok(files)
 }
 
 impl ExplorerState {
@@ -547,6 +597,19 @@ impl RustdownApp {
                 self.select_sidebar_page(SidebarPage::Folders);
             }
             ExplorerCommand::ClearRecent => self.execute(AppCommand::ClearRecentFiles, ctx),
+            ExplorerCommand::NewNote => match crate::notes::create() {
+                Ok(path) => {
+                    self.explorer.note_query.clear();
+                    self.explorer.notes.refresh();
+                    self.open_path(path);
+                    self.focus_editor = true;
+                    ctx.request_repaint();
+                }
+                Err(err) => self.notify(
+                    ctx,
+                    &tr_format!([err], "Save failed: {err}", "Kaydedilemedi: {err}"),
+                ),
+            },
             ExplorerCommand::TogglePin => {
                 self.explorer.pinned = !self.explorer.pinned;
                 self.explorer.expand_panel();
@@ -1034,7 +1097,9 @@ impl RustdownApp {
             self.show_sidebar_page(page);
         }
         if page == SidebarPage::Drafts {
-            self.explorer.drafts.next_scan = None;
+            self.explorer.drafts.refresh();
+        } else if page == SidebarPage::Notes {
+            self.explorer.notes.refresh();
         }
         self.save_preferences();
     }
@@ -1086,6 +1151,14 @@ impl RustdownApp {
                     &mut self.remote.desktop.places,
                     commands,
                 );
+            }
+            #[cfg(windows)]
+            SidebarTab::Page(SidebarPage::Git) => {
+                ui.horizontal(|ui| {
+                    explorer_ui::pin_button(ui, self.explorer.pinned, commands);
+                    ui.strong("GIT");
+                });
+                self.git_sidebar(ui);
             }
             #[cfg(windows)]
             SidebarTab::Page(SidebarPage::Database) => {
@@ -1286,7 +1359,15 @@ impl RustdownApp {
             self.sync_explorer_with_active_tab();
         }
         if self.page_open(SidebarPage::Drafts) {
-            self.explorer.drafts.poll(ctx);
+            self.explorer
+                .drafts
+                .poll(ctx, |_| list_drafts(&crate::tab::draft_dir()));
+        }
+        if self.page_open(SidebarPage::Notes) {
+            let dir = crate::notes::directory();
+            self.explorer
+                .notes
+                .poll(ctx, move |old| crate::notes::scan(&dir?, old));
         }
         let mut commands = Vec::new();
         let mut open = self.sidebar_tabs_open();
@@ -1504,7 +1585,21 @@ impl RustdownApp {
     }
     fn apply_file_action(&mut self, prompt: &FilePrompt) -> Result<(), String> {
         let path = &prompt.path;
-        let name = &prompt.name;
+        let note = crate::notes::contains(path);
+        let mut name = prompt.name.clone();
+        if note {
+            if !crate::is_markdown_path(Path::new(&name)) {
+                name.push_str(".md");
+            }
+            if prompt.action == FileAction::Rename && !crate::notes::valid_name(&name) {
+                return Err(tr!("Invalid file name", "Geçersiz dosya adı").into());
+            }
+            for tab in &mut self.tabs {
+                if tab.doc.path.as_ref() == Some(path) {
+                    tab.flush_draft();
+                }
+            }
+        }
         let target = if prompt.action == FileAction::Rename {
             if name.is_empty()
                 || name.ends_with([' ', '.'])
@@ -1565,6 +1660,9 @@ impl RustdownApp {
                 }
                 self.close_tab_now(idx);
             }
+        }
+        if note {
+            self.explorer.notes.refresh();
         }
         let recent_target = target.as_deref().map(crate::tab::canonical_path);
         self.recent_files.retain_mut(|file| {
@@ -1679,6 +1777,93 @@ mod tests {
     }
 
     #[test]
+    fn notes_panel_creates_edits_saves_and_reopens_without_history_pollution()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::test_harness::{Harness, find_text};
+        let mut h = Harness::with_sidebars();
+        let mut app = RustdownApp {
+            auto_save: false,
+            ..Default::default()
+        };
+        app.explorer.pinned = true;
+        app.show_sidebar_page(SidebarPage::Notes);
+        app.explorer.note_query = "test".to_owned();
+        let output = h.settle(&mut app);
+        let header =
+            find_text(&output, SidebarPage::Notes.title()).ok_or("missing notes header")?;
+        let plus = output
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t)
+                    if t.galley.text() == "+"
+                        && (t.visual_bounding_rect().center().y - header.center().y).abs() < 8. =>
+                {
+                    Some(t.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+            .ok_or("missing new note button")?;
+        h.click(&mut app, plus);
+        h.settle(&mut app);
+        assert!(app.explorer.note_query.is_empty());
+        assert!(app.tab().is_note());
+        let first = app.tab().doc.path.clone().ok_or("missing note")?;
+        assert!(app.focus_editor);
+        for events in [Vec::new(), vec![egui::Event::Text("İzmir çiçek".into())]] {
+            let _ = h.ctx.run(
+                egui::RawInput {
+                    events,
+                    screen_rect: Some(crate::test_harness::SCREEN),
+                    ..Default::default()
+                },
+                |ctx| {
+                    app.show_explorer_panel(ctx);
+                    app.show_content_panels(ctx);
+                },
+            );
+        }
+        assert_eq!(app.tab().doc.text.as_str(), "İzmir çiçek");
+        app.tab_mut().auto_save_due_at = Some(Instant::now());
+        app.tick_auto_save(&h.ctx);
+        assert_eq!(fs::read_to_string(&first)?, "İzmir çiçek");
+        run(&mut app, ExplorerCommand::NewNote);
+        let second = app.tab().doc.path.clone().ok_or("missing second note")?;
+        assert_ne!(first, second);
+        app.tab_mut().doc.text = "ikinci".to_owned().into();
+        app.tab_mut().note_text_changed(false);
+        app.request_close_tab(app.tab().id);
+        assert_eq!(fs::read_to_string(&second)?, "ikinci");
+        assert!(app.close_prompt.is_none());
+        let dir = crate::notes::directory()?;
+        let entries = crate::notes::scan(&dir, &[])?;
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries.iter().filter(|e| e.matches("izmir")).count(), 1);
+        let mut restored = RustdownApp::default();
+        run(&mut restored, ExplorerCommand::OpenFile(first.clone()));
+        run(&mut restored, ExplorerCommand::OpenFile(first.clone()));
+        assert_eq!(restored.tabs.len(), 1);
+        assert_eq!(restored.tab().doc.text.as_str(), "İzmir çiçek");
+        assert!(restored.recent_files.is_empty());
+        #[cfg(windows)]
+        {
+            restored.apply_file_action(&FilePrompt {
+                path: first,
+                name: "Toplantı".into(),
+                action: FileAction::Rename,
+                error: String::new(),
+                focus: false,
+            })?;
+            assert_eq!(
+                restored.tab().doc.path.as_ref(),
+                Some(&dir.join("Toplantı.md"))
+            );
+            assert_eq!(fs::read_to_string(dir.join("Toplantı.md"))?, "İzmir çiçek");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn drafts_include_all_files_without_a_recent_history_limit() -> std::io::Result<()> {
         let dir = test_temp_dir("all-drafts");
         assert!(list_drafts(&dir.join("absent"))?.is_empty());
@@ -1755,10 +1940,12 @@ mod tests {
             let prior: SidebarOrder = toml::from_str(r#"left = ["browser","ftp"]"#)?;
             assert_eq!(
                 prior.right.last(),
-                Some(&SidebarTab::Page(SidebarPage::Database))
+                Some(&SidebarTab::Page(SidebarPage::Git))
             );
             assert_eq!(prior.left[0], SidebarTab::Page(SidebarPage::Browser));
         }
+        let moved: SidebarOrder = toml::from_str(r#"right = ["drafts","ftp"]"#)?;
+        assert_eq!(moved.right[1], SidebarTab::Page(SidebarPage::Notes));
         let custom: SidebarOrder = toml::from_str(
             r#"left = ["ftp", "drafts"]
                right = ["folders", "ftp"]"#,
@@ -1768,6 +1955,7 @@ mod tests {
             [
                 SidebarTab::Ftp,
                 SidebarTab::Page(SidebarPage::Drafts),
+                SidebarTab::Page(SidebarPage::Notes),
                 SidebarTab::Page(SidebarPage::Recent),
             ]
         );
@@ -1785,7 +1973,7 @@ mod tests {
         let mut app = RustdownApp::default();
         // Exercise the original all-left layout and a drop on an empty edge.
         app.explorer.tab_order = toml::from_str(
-            r#"left = ["folders", "recent", "drafts", "ssh", "ftp", "rdp", "vnc", "browser", "database"]"#,
+            r#"left = ["folders", "recent", "drafts", "ssh", "ftp", "rdp", "vnc", "browser", "database", "git"]"#,
         )?;
         app.explorer.pinned = true;
         app.show_sidebar_page(SidebarPage::Folders);

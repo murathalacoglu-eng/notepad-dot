@@ -8,6 +8,7 @@ mod forms;
 pub(crate) mod glyph;
 mod grid;
 mod panel;
+mod scheduled;
 mod sql;
 mod tabs;
 mod transfer;
@@ -35,6 +36,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
+pub(super) use transfer::DUMP_OPTIONS;
 use zeroize::Zeroize as _;
 fn ssh(accounts: &[Account], p: &Profile) -> Option<Account> {
     accounts
@@ -431,6 +433,7 @@ pub(crate) struct Workspace {
     selected: String,
     group: String,
     dialog: Option<Dialog>,
+    rename: Option<super::rename::Prompt>,
     open: Option<Open>,
     notice: String,
     dirty: bool,
@@ -456,7 +459,7 @@ impl Workspace {
         self.trust = None;
     }
     pub(crate) const fn modal(&self) -> bool {
-        self.dialog.is_some() || self.close.is_some()
+        self.dialog.is_some() || self.rename.is_some() || self.close.is_some()
     }
     pub(crate) fn confirm(&mut self, id: Option<u64>) -> bool {
         if self.approved == Some(id) {

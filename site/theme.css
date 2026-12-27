@@ -230,3 +230,5 @@ th{background:var(--pale)}
 .db-sample input:focus{outline:2px solid var(--blue);outline-offset:-2px}
 .db-sample output{display:block;color:var(--sub);font-size:13px;line-height:1.6;padding:12px 16px}
 @media(max-width:800px){.db-preview{grid-template-columns:100%;gap:28px;padding:44px 0}.db-sample th,.db-sample td{padding:7px 8px}}
+
+.capture-editor{display:block;width:100%;max-width:1040px;height:auto;border-radius:12px;margin:1rem 0}

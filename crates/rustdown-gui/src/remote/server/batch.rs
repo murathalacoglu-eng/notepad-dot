@@ -177,6 +177,85 @@ pub(in crate::remote) fn local_hash(path: &Path, progress: &Progress) -> Result<
     progress.copy(fs::File::open(path).map_err(err)?, std::io::sink())
 }
 
+#[derive(Default)]
+struct DownloadPlan {
+    dirs: Vec<(String, PathBuf)>,
+    files: Vec<(String, PathBuf, super::Entry)>,
+}
+impl DownloadPlan {
+    fn expand(&mut self, client: &mut Server, index: usize, progress: &Progress) -> Result<()> {
+        progress.check()?;
+        let (dir, local) = self.dirs[index].clone();
+        if dir.len() > 32_768
+            || dir.matches('/').count() > 512
+            || dir.contains(['*', '?', '[', ']'])
+        {
+            return Err(invalid());
+        }
+        for entry in client
+            .entries(&dir, true)
+            .map_err(|e| format!("{dir} · {e}"))?
+        {
+            let name = join(&dir, &entry.name);
+            let path = local_child(&local, &entry.name)?;
+            if entry.dir {
+                self.dirs.push((name, path));
+            } else {
+                self.files.push((name, path, entry));
+                progress.discovered.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        Ok(())
+    }
+
+    fn prepare(&self, progress: &Progress) -> Result<()> {
+        // Validate the entire forest before writing. Two selected roots with
+        // the same Windows name must never race for the same destination.
+        let mut seen = std::collections::HashSet::new();
+        for path in self
+            .dirs
+            .iter()
+            .map(|d| &d.1)
+            .chain(self.files.iter().map(|f| &f.1))
+        {
+            if !seen.insert(path.to_string_lossy().to_lowercase()) {
+                return Err(format!(
+                    "{} · {}",
+                    path.display(),
+                    tr!("Duplicate destination", "Yinelenen hedef")
+                ));
+            }
+        }
+        for (_, dir) in &self.dirs {
+            progress.check()?;
+            if !existing_local(dir, true)? {
+                fs::create_dir(dir).map_err(|e| format!("{} · {e}", dir.display()))?;
+            }
+        }
+        let mut count = 0;
+        for (_, path, _) in &self.files {
+            progress.check()?;
+            if existing_local(path, false)? {
+                count += 1;
+            }
+        }
+        progress.conflicts.count.store(count, Ordering::Relaxed);
+        Ok(())
+    }
+}
+
+pub(in crate::remote) fn folder_target(dest: &Path, remote: &str) -> PathBuf {
+    let name = remote.rsplit('/').next().unwrap_or_default();
+    if dest
+        .file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case(std::ffi::OsStr::new(name)))
+    {
+        dest.to_owned()
+    } else {
+        dest.join(name)
+    }
+}
+
 struct Tree {
     directories: Vec<String>,
     files: Vec<String>,
@@ -468,61 +547,95 @@ impl Server {
         dest: &Path,
         progress: &Progress,
     ) -> Result<()> {
-        let plan = self.walk(root, progress)?;
-        let prefix = parent_dir(root).trim_end_matches('/');
-        let path = |remote: &str| local_child(dest, &remote[prefix.len() + 1..]);
-        let dirs = plan
-            .directories
-            .iter()
-            .map(|s| path(s))
-            .collect::<Result<Vec<_>>>()?;
-        let files = plan
-            .files
-            .iter()
-            .map(|s| path(s))
-            .collect::<Result<Vec<_>>>()?;
-        // Visit parents first. Refuse aliases, junctions and type changes.
-        if !existing_local(dest, true)? {
+        self.download_roots(account, &[(root.to_owned(), true)], dest, progress)
+    }
+
+    pub(in crate::remote) fn download_roots(
+        &mut self,
+        account: &Account,
+        roots: &[(String, bool)],
+        dest: &Path,
+        progress: &Progress,
+    ) -> Result<()> {
+        progress.check()?;
+        if roots.is_empty() || !existing_local(dest, true)? {
             return Err(invalid());
         }
-        let mut seen = std::collections::HashSet::new();
-        for path in dirs.iter().chain(&files) {
-            if !seen.insert(path.to_string_lossy().to_lowercase()) {
-                return Err(format!("{} · {}", path.display(), invalid()));
-            }
-        }
-        for dir in dirs {
-            progress.check()?;
-            if !existing_local(&dir, true)? {
-                fs::create_dir(&dir).map_err(|e| format!("{} · {e}", dir.display()))?;
-            }
-        }
-        let pairs: Vec<_> = plan.files.into_iter().zip(files).collect();
+        progress.preparing.store(true, Ordering::Relaxed);
+        progress.discovered.store(0, Ordering::Relaxed);
         progress.conflicts.bulk.store(true, Ordering::Relaxed);
-        let mut metadata = std::collections::HashMap::new();
-        let mut visited = std::collections::HashSet::new();
-        let mut count = 0;
-        for (remote, path) in &pairs {
+        let mut plan = DownloadPlan::default();
+        let mut parents = std::collections::HashMap::new();
+        for (path, folder) in roots {
             progress.check()?;
-            if existing_local(path, false)? {
-                count += 1;
-                let parent = parent_dir(remote);
-                if visited.insert(parent) {
-                    for entry in self.list(parent)? {
-                        metadata.insert(join(parent, &entry.name), entry);
-                    }
+            if !valid_path(path) || path.contains("//") || path.ends_with('/') {
+                return Err(invalid());
+            }
+            let parent = parent_dir(path);
+            if let std::collections::hash_map::Entry::Vacant(v) = parents.entry(parent) {
+                v.insert(
+                    self.list(parent)?
+                        .into_iter()
+                        .map(|e| (e.name.clone(), e))
+                        .collect::<std::collections::HashMap<_, _>>(),
+                );
+            }
+            let name = path.rsplit('/').next().ok_or_else(invalid)?;
+            let entry = parents
+                .get_mut(parent)
+                .and_then(|entries| entries.remove(name))
+                .filter(|e| e.dir == *folder)
+                .ok_or_else(|| format!("{path} · {}", invalid()))?;
+            let mut target = local_child(dest, name)?;
+            if *folder {
+                if roots.len() == 1 {
+                    target = folder_target(dest, path);
                 }
+                plan.dirs.push((path.clone(), target));
+            } else {
+                plan.files.push((path.clone(), target, entry));
+                progress.discovered.fetch_add(1, Ordering::Relaxed);
             }
         }
-        progress.conflicts.count.store(count, Ordering::Relaxed);
+        drop(parents);
+        // Follow a single chain on the current connection. Split independent
+        // branches once, bounded by the account's existing connection limit.
+        let mut cursor = 0;
+        while cursor < plan.dirs.len() {
+            if parallelism(account, plan.dirs.len() - cursor) > 1 {
+                let branches = plan.dirs.split_off(cursor);
+                let shared = Mutex::new(&mut plan);
+                transfer(self, account, progress, &branches, |client, root| {
+                    let mut part = DownloadPlan {
+                        dirs: vec![root.clone()],
+                        ..Default::default()
+                    };
+                    let mut i = 0;
+                    while i < part.dirs.len() {
+                        part.expand(client, i, progress)?;
+                        i += 1;
+                    }
+                    let mut plan = shared.lock().map_err(err)?;
+                    plan.dirs.extend(part.dirs);
+                    plan.files.extend(part.files);
+                    drop(plan);
+                    Ok(())
+                })?;
+                break;
+            }
+            plan.expand(self, cursor, progress)?;
+            cursor += 1;
+        }
+        plan.prepare(progress)?;
+        progress.preparing.store(false, Ordering::Relaxed);
         transfer(
             self,
             account,
             progress,
-            &pairs,
-            |client, (remote, local)| {
+            &plan.files,
+            |client, (remote, local, entry)| {
                 client
-                    .download_known(remote, local, progress, metadata.get(remote))
+                    .download_known(remote, local, progress, Some(entry))
                     .map_err(|e| format!("{remote} · {e}"))
             },
         )

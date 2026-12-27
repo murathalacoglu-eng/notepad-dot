@@ -609,11 +609,15 @@ mod tests {
 
     #[test]
     #[cfg(windows)]
-    fn ctrl_space_reuses_quick_access_and_leaves_completion_on_shift() {
+    fn alt_space_reuses_quick_access_and_leaves_completion_on_shift() {
         let mut app = RustdownApp::default();
         let ctx = egui::Context::default();
         let ctrl = CMD | Modifiers::CTRL;
-        assert_eq!(consumed(press(Key::Space, ctrl)), [AppCommand::QuickAccess]);
+        assert!(consumed(press(Key::Space, ctrl)).is_empty());
+        assert_eq!(
+            consumed(press(Key::Space, Modifiers::ALT)),
+            [AppCommand::QuickAccess]
+        );
         let _ = ctx.run(press(Key::Space, ctrl | Modifiers::SHIFT), |ctx| {
             assert!(!app.quick_access_shortcut(ctx));
             assert_eq!(
@@ -622,14 +626,14 @@ mod tests {
             );
         });
         app.shortcuts.open = true;
-        let _ = ctx.run(press(Key::Space, ctrl), |ctx| {
+        let _ = ctx.run(press(Key::Space, Modifiers::ALT), |ctx| {
             assert!(!app.quick_access_shortcut(ctx));
         });
         app.shortcuts.open = false;
         let original = app.tab().id;
         for index in [0, 0, 1] {
             app.activate_tab(index);
-            let _ = ctx.run(press(Key::Space, ctrl), |ctx| {
+            let _ = ctx.run(press(Key::Space, Modifiers::ALT), |ctx| {
                 assert!(app.quick_access_shortcut(ctx));
                 assert!(RustdownApp::consume_shortcuts(ctx).is_empty());
                 app.quick_access_frame(ctx);

@@ -95,6 +95,9 @@ rfd = { version = "0.17", default-features = false, features = ["gtk3"] }
 embed-resource = "3"
 
 [target.'cfg(windows)'.dependencies]
+quircs = "0.10"
+notepad-search = { path = "../../vendor/winrust/search" }
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2"] }
 socket2 = "0.6"
 rusqlite = { version = "0.41.1", features = ["bundled", "backup", "hooks", "column_decltype", "limits"] }
 mysql = { version = "28.0.4", default-features = false, features = ["minimal-rust", "native-tls"] }
@@ -106,7 +109,7 @@ native-tls = "0.2"
 schannel = "0.1"
 calamine = "0.40"
 rust_xlsxwriter = "0.107"
-windows = { version = "0.62", features = ["Win32_UI_Shell", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Ole", "Win32_System_Variant", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader", "Win32_UI_Input_KeyboardAndMouse"] }
+windows = { version = "0.62", features = ["Media_Ocr", "Globalization", "Graphics_Imaging", "Storage_Streams", "Win32_System_WinRT", "Win32_UI_Shell", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Ole", "Win32_System_Variant", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader", "Win32_UI_Input_KeyboardAndMouse"] }
 webview2-com = "0.39.1"
 vnc-rs = "0.6.1"
 tokio = { version = "1", features = ["rt", "time", "net", "macros", "sync"] }
@@ -129,6 +132,8 @@ windows-sys = { version = "0.61", features = [
   "Win32_System_Ole",
   "Win32_Security",
   "Win32_Storage_FileSystem",
+  "Win32_Storage_Xps",
+  "Win32_UI_Controls_Dialogs",
   "Win32_System_IO",
   "Win32_Security_Cryptography",
   "Win32_System_LibraryLoader",

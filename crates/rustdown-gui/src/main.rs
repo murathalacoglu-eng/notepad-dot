@@ -54,6 +54,8 @@ mod commands;
 #[cfg(windows)]
 mod connection_icon;
 mod crash_report;
+#[cfg(windows)]
+mod desktop_tools;
 mod diagnostics;
 mod dialog;
 mod disk;
@@ -91,6 +93,7 @@ mod multi;
 mod nav;
 #[cfg(windows)]
 mod network;
+mod notes;
 mod preferences;
 mod print;
 #[cfg(windows)]
@@ -153,6 +156,10 @@ const AUTO_SAVE_RETRY: Duration = Duration::from_secs(5);
 use cli::{DiagnosticsMode, parse_launch_options};
 
 fn main() -> eframe::Result {
+    #[cfg(windows)]
+    if notepad_search::serve_filter() {
+        return Ok(());
+    }
     let mut startup = startup_timing::StartupTiming::start();
     crash_report::install();
     let mut launch_options = parse_launch_options(std::env::args_os().skip(1));
@@ -204,9 +211,15 @@ fn main() -> eframe::Result {
         windows_integration::Startup::Forwarded => return Ok(()),
         windows_integration::Startup::Run(inbox) => inbox,
     };
+    #[cfg(windows)]
+    let restoration = inbox
+        .as_ref()
+        .and_then(|_| remote::jobs::restore_on_start());
     let extra_paths = std::mem::take(&mut launch_options.extra_paths);
     startup.set_opens_file(launch_options.path.is_some() || !extra_paths.is_empty());
     let mut app = RustdownApp::from_launch_options(launch_options);
+    #[cfg(windows)]
+    app.jobs.initialize(inbox.is_some(), restoration);
     for path in extra_paths {
         app.open_path_or_folder(path);
     }
@@ -247,6 +260,11 @@ fn main() -> eframe::Result {
                 .options_mut(|options| options.zoom_factor = app.zoom);
             let hwnd = windows_integration::style_frameless_window(cc);
             app.windows.set_window(hwnd);
+            #[cfg(windows)]
+            if inbox.is_some() && hwnd != 0 {
+                app.quick_access.search_host = quick_access::search::Host::Starting;
+                crate::win_ffi::desktop::install(hwnd, &app.desktop.settings);
+            }
             app.attach_single_instance(inbox, cc);
             app.startup = Some(startup);
             Ok(Box::new(app))
@@ -440,7 +458,11 @@ struct RustdownApp {
     #[cfg(windows)]
     quick_access: quick_access::Launcher,
     #[cfg(windows)]
+    desktop: desktop_tools::Panel,
+    #[cfg(windows)]
     network: network::Center,
+    #[cfg(windows)]
+    jobs: remote::jobs::Center,
     #[cfg(windows)]
     close_to_tray: bool,
     quick_open: Option<quick_open::QuickOpen>,
@@ -532,7 +554,11 @@ impl Default for RustdownApp {
             #[cfg(windows)]
             quick_access: quick_access::Launcher::default(),
             #[cfg(windows)]
+            desktop: desktop_tools::Panel::default(),
+            #[cfg(windows)]
             network: network::Center::default(),
+            #[cfg(windows)]
+            jobs: remote::jobs::Center::default(),
             #[cfg(windows)]
             close_to_tray: true,
             quick_open: None,
@@ -736,6 +762,7 @@ impl eframe::App for RustdownApp {
         #[cfg(windows)]
         let work_keys = self.quick_access_shortcut(ctx)
             || self.network_input(ctx)
+            || self.jobs.input(ctx, self.tab().id)
             || self.database_keys(ctx)
             || self.quick_access_input(ctx)
             || self.workspace_keys(ctx);
@@ -783,6 +810,8 @@ impl eframe::App for RustdownApp {
         self.quick_access_frame(ctx);
         #[cfg(windows)]
         self.network_frame(ctx);
+        #[cfg(windows)]
+        self.jobs_frame(ctx);
         if self.tab().connection.is_none() {
             self.show_content_panels(ctx);
         }
@@ -803,6 +832,8 @@ impl eframe::App for RustdownApp {
         self.show_disk_change_dialog(ctx);
         self.show_about_window(ctx);
         self.show_shortcuts(ctx);
+        #[cfg(windows)]
+        self.desktop_settings(ctx);
         self.spell_options(ctx);
         self.show_desk(ctx);
         self.code_windows(ctx);

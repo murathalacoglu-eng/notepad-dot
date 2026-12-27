@@ -129,6 +129,7 @@ impl Workspace {
             k,
             String::new(),
             sub(group, "") + if group.is_empty() { "" } else { "/" },
+            false,
         ));
     }
     pub(in crate::remote) fn group_actions(&mut self, ui: &mut Ui, k: Kind) {
@@ -350,6 +351,10 @@ impl Workspace {
                         r.dnd_set_drag_payload(Drag::Folder(k, g.clone()));
                     }
                     self.drop_at(k, &g, &r);
+                    if crate::remote::rename::key(&r) {
+                        self.dialog =
+                            Some(Dialog::Folder(k, g.clone(), group_name(&g).into(), true));
+                    }
                     crate::menu::context_menu(&r, |ui| {
                         use crate::menu::{Symbol, separator};
                         if Symbol::Add.row(ui, tr!("New connection", "Yeni bağlantı")) {
@@ -361,8 +366,9 @@ impl Workspace {
                             self.new_folder(k);
                         }
                         separator(ui);
-                        if Symbol::Rename.row(ui, tr!("Rename", "Yeniden adlandır")) {
-                            self.dialog = Some(Dialog::Folder(k, g.clone(), g.clone()));
+                        if crate::remote::rename::menu(ui) {
+                            self.dialog =
+                                Some(Dialog::Folder(k, g.clone(), group_name(&g).into(), true));
                         }
                         separator(ui);
                         if Symbol::Delete.row(ui, tr!("Delete", "Sil")) {
@@ -523,6 +529,10 @@ impl Workspace {
             self.panels[i].selected = id.into();
             self.panels[i].group.clone_from(&p.group);
         }
+        if crate::remote::rename::key(&r) {
+            self.rename = Some(crate::remote::rename::Prompt::new(id, &p.name));
+            return;
+        }
         if !hit && !r.has_focus() && !r.context_menu_opened() && !r.hovered() {
             return;
         }
@@ -531,9 +541,6 @@ impl Workspace {
             || r.has_focus() && ui.input(|v| v.key_pressed(egui::Key::Enter))
         {
             self.open(p.clone());
-        }
-        if r.has_focus() && ui.input(|v| v.key_pressed(egui::Key::F2)) {
-            self.dialog = Some(Dialog::Edit(p.clone()));
         }
         if r.has_focus() && ui.input(|v| v.key_pressed(egui::Key::Delete)) {
             self.dialog = Some(Dialog::Remove(p.clone(), recent));
@@ -550,7 +557,10 @@ impl Workspace {
                 self.error = e;
             }
             separator(ui);
-            if Symbol::Edit.key(ui, tr!("Edit connection", "Bağlantıyı düzenle"), "F2", true) {
+            if crate::remote::rename::menu(ui) {
+                self.rename = Some(crate::remote::rename::Prompt::new(id, &p.name));
+            }
+            if Symbol::Edit.row(ui, tr!("Edit connection", "Bağlantıyı düzenle")) {
                 self.dialog = Some(Dialog::Edit(p.clone()));
             }
             if Symbol::Duplicate.row(ui, tr!("Duplicate", "Çoğalt")) {
@@ -642,6 +652,24 @@ impl Workspace {
     }
 
     pub(super) fn dialogs(&mut self, ctx: &egui::Context) -> bool {
+        if self.rename.is_some() {
+            if let Some((id, name)) = crate::remote::rename::Prompt::show(ctx, &mut self.rename) {
+                for p in self
+                    .book
+                    .items
+                    .iter_mut()
+                    .chain(&mut self.book.recent)
+                    .filter(|p| p.id == id)
+                {
+                    p.name.clone_from(&name);
+                    self.dirty = true;
+                }
+                for session in self.sessions.values_mut().filter(|s| s.profile.id == id) {
+                    session.profile.name.clone_from(&name);
+                }
+            }
+            return false;
+        }
         let mut quit = false;
         if !self.error.is_empty() {
             egui::Modal::new("workspace-error".into()).show(ctx, |ui| {
@@ -1003,14 +1031,21 @@ impl Workspace {
                             keep = false;
                         }
                     }
-                    Dialog::Folder(k, old, value) => {
-                        field(ui, tr!("Group", "Grup"), value, false);
-                        ui.weak("A / B / C");
-                        if primary(ui, tr!("Save", "Kaydet"))
-                            || ui.input(|v| v.key_pressed(egui::Key::Enter))
-                        {
-                            let name = clean_group(value);
+                    Dialog::Folder(k, old, value, first) => {
+                        let enter =
+                            crate::explorer_ui::label_input(ui, value, std::mem::take(first));
+                        if old.is_empty() {
+                            ui.weak("A / B / C");
+                        }
+                        if primary(ui, tr!("Save", "Kaydet")) || enter {
+                            let name = if old.is_empty() {
+                                clean_group(value)
+                            } else {
+                                sub(old.rsplit_once('/').map_or("", |(parent, _)| parent), value)
+                            };
                             if !name.is_empty()
+                                && !value.trim().is_empty()
+                                && (old.is_empty() || !value.contains(['/', '\\']))
                                 && (old.is_empty() || self.book.move_group(*k, old, &name))
                             {
                                 self.panels[k.index()].group.clone_from(&name);
@@ -1191,8 +1226,15 @@ impl crate::remote::Remote {
                         let (rect, _) =
                             ui.allocate_exact_size(egui::vec2(19., 18.), egui::Sense::hover());
                         k.paint(ui.painter(), rect.center(), ui.visuals().dark_mode);
-                        ui.add(egui::Label::new(egui::RichText::new(&p.name).strong()).truncate())
-                            .on_hover_text(&p.name);
+                        if crate::remote::rename::account_label(
+                            ui,
+                            &p.name,
+                            egui::RichText::new(&p.name).strong(),
+                        ) {
+                            self.work.rename =
+                                Some(crate::remote::rename::Prompt::new(&p.id, &p.name));
+                            leave = true;
+                        }
                     });
                     ui.add(
                         egui::Label::new(

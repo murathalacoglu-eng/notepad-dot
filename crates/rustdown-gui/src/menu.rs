@@ -765,12 +765,27 @@ impl RustdownApp {
             AppCommand::QuickAccess,
         );
         #[cfg(windows)]
+        if self.quick_access.search_host.primary()
+            && plain_row(ui, tr!("Quick search…", "Hızlı ara…"), Mark::None)
+        {
+            notepad_search::toggle(false);
+            ui.close();
+        }
+        #[cfg(windows)]
         if plain_row(
             ui,
             crate::network::title(),
             Mark::Check(self.network.active(self.tab().id)),
         ) {
             self.open_network();
+        }
+        #[cfg(windows)]
+        if plain_row(
+            ui,
+            crate::remote::jobs::title(),
+            Mark::Check(self.jobs.active(self.tab().id)),
+        ) {
+            self.open_jobs();
         }
         for (label, checked, cmd) in [
             (
@@ -886,15 +901,37 @@ impl RustdownApp {
         let tool = crate::editing::Tool::Settings;
         self.menu_item(ui, tool.label(), AppCommand::Tool(tool));
         self.format_settings_item(ui);
+        #[cfg(windows)]
         if menu_row(
             ui,
-            tr!("Keyboard shortcuts", "Klavye kısayolları"),
+            tr!("Backup and restore", "Yedekleme ve geri yükleme"),
             Mark::None,
             &Trailing::Nothing,
             true,
         )
         .clicked()
         {
+            self.open_backup();
+            ui.close();
+        }
+        let shortcuts = tr!("Keyboard shortcuts", "Klavye kısayolları");
+        #[cfg(windows)]
+        submenu(
+            ui,
+            tr!("Shortcuts and tools", "Kısayollar ve araçlar"),
+            |ui| {
+                if plain_row(ui, tr!("Desktop tools", "Masaüstü Araçları"), Mark::None) {
+                    self.desktop.open = true;
+                    ui.close();
+                }
+                if plain_row(ui, shortcuts, Mark::None) {
+                    self.open_help();
+                    ui.close();
+                }
+            },
+        );
+        #[cfg(not(windows))]
+        if plain_row(ui, shortcuts, Mark::None) {
             self.open_help();
             ui.close();
         }
@@ -926,7 +963,7 @@ impl RustdownApp {
             self.menu_entry(ui, label, mark, true, AppCommand::SetNewFilesMode(mode));
         }
         self.zoom_slider(ui);
-        separator(ui);
+        settings_separator(ui);
         self.menu_toggle(
             ui,
             tr!("Close window with last tab", "Son sekmeyle pencereyi kapat"),
@@ -947,11 +984,11 @@ impl RustdownApp {
             self.save_preferences();
         }
         self.windows_help_menu_items(ui);
-        separator(ui);
+        settings_separator(ui);
         for (label, cmd) in SETTINGS_DOCUMENT_ITEMS {
             self.menu_item(ui, crate::i18n::menu_label(label), cmd);
         }
-        separator(ui);
+        settings_separator(ui);
         let (label, cmd) = SETTINGS_ABOUT_ITEM;
         self.menu_item(ui, crate::i18n::menu_label(label), cmd);
     }
@@ -1191,7 +1228,23 @@ pub(crate) fn lead_icon_rect(response: &egui::Response) -> Rect {
 /// A thin line across the popup with [`MENU_SEPARATOR_MARGIN`] above and
 /// below it.
 pub(crate) fn separator(ui: &mut egui::Ui) {
-    let height = 2.0f32.mul_add(MENU_SEPARATOR_MARGIN, 1.0);
+    separator_with_margin(ui, MENU_SEPARATOR_MARGIN);
+}
+
+// Leave room for the last settings command on a 768-point display.
+pub(crate) fn settings_separator(ui: &mut egui::Ui) {
+    separator_with_margin(
+        ui,
+        if ui.ctx().content_rect().height() < 820. {
+            0.
+        } else {
+            MENU_SEPARATOR_MARGIN
+        },
+    );
+}
+
+fn separator_with_margin(ui: &mut egui::Ui, margin: f32) {
+    let height = 2.0f32.mul_add(margin, 1.0);
     let (_, rect) = ui.allocate_space(vec2(0.0, height));
     if ui.is_rect_visible(rect) {
         let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
@@ -1631,6 +1684,41 @@ mod tests {
             let output = open_popup(&mut ui, &mut app, Opener::Button(SETTINGS_BUTTON_ID));
             assert!(find_text(&output, about).is_some(), "{about}");
         }
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn backup_opens_from_settings_and_returns_to_tasks() {
+        let mut ui = Harness::new();
+        let mut app = RustdownApp::default();
+        let _ = open(&mut ui, &mut app, egui::Id::new(SETTINGS_BUTTON_ID));
+        let _ = ui.click_text(&mut app, "Yedekleme ve geri yükleme");
+        assert!(app.jobs.active(app.tab().id));
+        assert_eq!(
+            app.tab().connection.as_deref(),
+            Some("Yedekleme ve geri yükleme")
+        );
+        app.open_jobs();
+        assert_eq!(
+            app.tab().connection.as_deref(),
+            Some(crate::remote::jobs::title())
+        );
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn desktop_tools_open_from_settings() {
+        let mut ui = Harness::new();
+        let mut app = RustdownApp::default();
+        let output = open_popup(&mut ui, &mut app, Opener::Button(SETTINGS_BUTTON_ID));
+        let _ = ui.hover(
+            &mut app,
+            text_box(&output, "Kısayollar ve araçlar").center(),
+        );
+        let output = ui.settle(&mut app);
+        assert!(find_text(&output, "Klavye kısayolları").is_some());
+        let _ = ui.click(&mut app, text_box(&output, "Masaüstü Araçları").center());
+        assert!(app.desktop.open);
     }
 
     #[test]

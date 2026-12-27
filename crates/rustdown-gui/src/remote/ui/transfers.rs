@@ -81,7 +81,13 @@ impl Remote {
                 return;
             }
             let total = progress.total.load(Ordering::Relaxed);
-            if total > 1 {
+            if progress.preparing.load(Ordering::Relaxed) {
+                ui.strong(format!(
+                    "{} · {}",
+                    tr!("Preparing download", "İndirme hazırlanıyor"),
+                    progress.discovered.load(Ordering::Relaxed)
+                ));
+            } else if total > 1 {
                 let done = progress.completed.load(Ordering::Relaxed);
                 if done > 0 && done < total && !paused {
                     let eta = run

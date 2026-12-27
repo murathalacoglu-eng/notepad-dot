@@ -218,12 +218,30 @@ fn cancel(ui: &mut egui::Ui) -> bool {
     ui.button(tr!("Cancel", "İptal")).clicked()
 }
 impl Remote {
+    pub(crate) fn rename_document(&mut self, origin: &super::Origin) {
+        if self.get(&origin.account).is_some_and(|a| !a.readonly) {
+            self.rename = Some((
+                origin.account.clone(),
+                origin.path.clone(),
+                NameMode::Rename,
+            ));
+            origin
+                .path
+                .rsplit('/')
+                .next()
+                .unwrap_or_default()
+                .clone_into(&mut self.new_name);
+            self.focus_name = true;
+        }
+    }
+
     pub(crate) fn dialog_open(&self) -> bool {
         #[cfg(windows)]
         if self.ssh.modal() {
             return true;
         }
         self.desktop.modal()
+            || self.rename_account.is_some()
             || self.manager
             || self.running.as_ref().is_some_and(|run| {
                 run.progress
@@ -748,7 +766,11 @@ impl Remote {
             ui.push_id(egui::Id::new(&a.id), |ui| {
                 card(ui, |ui| {
                     let mut visible = a.visible;
-                    let details = |ui: &mut egui::Ui| identity(ui, a);
+                    let mut details = |ui: &mut egui::Ui| {
+                        if dialog::account_details(ui, a, true) {
+                            self.rename_account = Some(super::rename::Prompt::new(&a.id, &a.name));
+                        }
+                    };
                     let mut controls = |ui: &mut egui::Ui| {
                         ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
                             ui.horizontal_wrapped(|ui| {
@@ -1148,6 +1170,27 @@ impl RustdownApp {
         }
         let r = &mut self.remote;
         if r.conflict_dialog(ctx) {
+            return;
+        }
+        if r.rename_account.is_some() {
+            if let Some((id, name)) = super::rename::Prompt::show(ctx, &mut r.rename_account)
+                && let Some(index) = r.accounts.iter().position(|a| a.id == id)
+            {
+                let old = std::mem::replace(&mut r.accounts[index].name, name.clone());
+                if !cfg!(test) && !r.save() {
+                    r.accounts[index].name = old;
+                } else {
+                    #[cfg(windows)]
+                    r.ssh.update_titles(&r.accounts[index]);
+                    for tab in &mut self.tabs {
+                        if let Some(origin) = &mut tab.remote
+                            && origin.account == id
+                        {
+                            origin.label.clone_from(&name);
+                        }
+                    }
+                }
+            }
             return;
         }
         if !r.dialog_open() {

@@ -11,7 +11,14 @@
 
 ## Hızlı Erişim
 
-**Ctrl+Space** tuşlarına bas veya alt çubukta Aktarımlar’ın yanındaki dört kareye tıkla. Hızlı Erişim tek sekmede açılır. Kısayola tekrar basınca arama kutusuna geçersin. PROGRAMLAR veya KLASÖRLER grubunu seçip masaüstünden bir ya da birkaç kısayol, dosya veya klasör bırak. Alt çubuktaki simgeye de bırakabilirsin. Ekleme sırasında program çalıştırılmaz.
+Alt çubukta Aktarımlar’ın yanındaki dört kareye tıkla. Hızlı Erişim tek sekmede açılır. PROGRAMLAR veya KLASÖRLER grubunu seçip masaüstünden bir ya da birkaç kısayol, dosya veya klasör bırak. Alt çubuktaki simgeye de bırakabilirsin. Ekleme sırasında program çalıştırılmaz.
+
+**Alt+Space** ile Hızlı ara penceresini aç. Bu tuşu başka bir program kullanıyorsa otomatik ayar **Ctrl+Alt+Space** tuşunu dener. Etkin kısayol Hızlı Erişim’deki **Hızlı ara** düğmesinde görünür.
+
+- Bir ad veya grup yaz. Hızlı Erişim eşleşmeleri yıldız ve grup adıyla en üstte çıkar. **Enter** açar, **Ctrl+Enter** klasörde gösterir, **Esc** kapatır. Dosya sonucuna sağ tıklayarak etkin gruba ekleyebilirsin.
+- **Hızlı ara → ⚙** altında grupları, kısayolu, dosya geçmişini ve kapsamı seç. İstersen yalnızca Hızlı Erişim’de ara. **Çalıştır** ile bir program adı veya komut gir.
+- Standart klasörler Masaüstü, Belgeler ve İndirilenler’dir. **Dosyalar ve klasörler → + Klasör** ile başka yerel klasörler ekle. **Yenile** ile dizini yeniden oluştur. Yerel dizin 200.000 öğeyle sınırlıdır. Çalışan WinRust disk dizinleri varsa onların sonuçları da eklenir.
+- İçerik araması için `text:teklif *.txt` yaz. Dosya adlarını veya yollarını sonuçlardan çıkarmak için ayarlardaki listeye satır başına bir tane yaz.
 
 - **Aç ve bul** — Tek tıkla aç. Ad, grup veya yol aramak için arama alanını kullan. **Liste** görünümü uzun adları ve konumları gösterir. **Simgeler** ile ızgaraya dön.
 - **Sırala** — Geçerli grubun tamamını ada, türe veya uzantıya göre sırala. Örneğin Dosya2, Dosya10’dan önce gelir. İstersen sırayı ters çevir. Sıralama bir kez uygulanır, sonrasında elle düzenleyebilirsin.
@@ -37,7 +44,7 @@ Windows’ta **X** veya **Alt+F4** pencereyi gizler. Saatin yanındaki Notepad. 
 
 PHP dosyasında `file_` yaz. İlk üç öneri `file_get_contents`, `file_put_contents` ve `file_exists` olur. `file_p` yazıp **Tab** tuşuna basarsan `file_put_contents($filename, $data)` eklenir. Seçili ilk alanın yerine `'rapor.txt'` yaz, **Tab** ile ikinci alana geç, `$icerik` yaz ve son **Tab** ile parantezin dışına çık. Var olan parantezler korunur.
 
-- **Ctrl+Space** Hızlı Erişim sekmesini açar. Sekme zaten açıksa arama kutusuna odaklanır.
+- **Alt+Space** Hızlı ara penceresini açar. Grupları düzenlemek için alt çubuktan Hızlı Erişim’i aç.
 - **Ctrl+Shift+Space** önerileri elle açar. Oklarla veya fare tekerleğiyle gez. **Esc** listeyi kapatır. **Ctrl+Z** eklenen şablonu geri alır.
 - PHP 8.4 kataloğu çevrimdışı çalışır. Sunucundaki PHP sürümü ve etkin eklentiler farklı olabilir. `PDO::` yazarken sınıfa ait sabitler ve statik yöntemler önerilir. Yakında `$db = new PDO(...)` gibi bir atama varsa `$db->prep` yazınca `prepare` da önerilir. Tür çıkarımı basit atamalarla sınırlıdır.
 - **Ctrl+Alt+O** ile dosyadaki, **Ctrl+Alt+T** ile projedeki simgeleri ara. İlk proje araması dizini arka planda hazırlar. PHP önerileri bu taramayı beklemez.
@@ -50,7 +57,9 @@ Yeni bir sekme aç. `{"ürün":"Çay","adet":2}` yapıştır ve **Alt+F6** tuşl
 - **Ayarlar → Kod biçimlendirme** bölümünde tüm diller veya açık dosyanın dili için girintiyi belirle. Destekleyen biçimlendiricilerde hedef satır genişliğini ayarla. Projede bulunan `.editorconfig` ve JSON biçimindeki `.prettierrc` veya `.prettierrc.json` dosyalarının girinti ve genişlik seçenekleri okunabilir. Sekmede açıkça seçilen girinti önceliklidir.
 - **Kaydederken biçimlendir** başlangıçta kapalıdır. Açtığında desteklenen kod dosyalarında **Ctrl+S** önce belgenin tamamını düzenler. İşlem başarısız olursa kaydetmeden önce uyarıyı kontrol et. Biçimlendirmeden kaydetmek için ayarı kapat. Uzak dosyalar da normal kaydetme ve çakışma denetimlerinden geçer.
 - **Tab** ile HTML’de `ul.menu>li*3>a`, CSS’te `p20` gibi kısaltmaları aç. **Kod parçacıklarım** bölümüne ad ve şablon yaz. Örneğin JavaScript’te `yazdir` adına `console.log(«değer»);` kaydet. İsmi yazmaya başlayıp öneriyi seç, Tab ile alanlar arasında ilerle.
-- **Shift+F12** sözcüğün geçtiği satırları arar. Yorumlar ve aynı adlı başka değişkenler de eşleşebilir. **F12** tanıma gider. **Alt+F12** tanım önizlemesini, **Ctrl+Shift+M** sorun listesini açar.
+- **Tek tık** imleci yerleştirir ve görünür satırlarda aynı adlı değişkenleri veya fonksiyonları sarıyla vurgular. **Çift tık** adı seçer. PHP’de `$ip` ve `$ip_adresi` ayrı değerlendirilir.
+- **Ctrl** basılıyken adın üzerine gel. Fare işaretçisi ele dönüşür ve adın altı çizilir. **Ctrl+tık** veya **F12** ile tanıma git. Tek tanım başka bir proje dosyasındaysa o dosya açılır. Birden fazla aday varsa listeden seç. Doğrudan tanıma Ctrl+tık yaparak kullanımları görebilirsin.
+- **Shift+F12** sözcüğün geçtiği satırları arar. Yorumlar ve aynı adlı başka değişkenler de eşleşebilir. **Alt+F12** tanım önizlemesini, **Ctrl+Shift+M** sorun listesini açar.
 - **</> → Böl** menüsünden sağa veya aşağıya ikinci görünüm aç. Listeden bir sekme seç. Bir satıra tıklayınca o dosyada düzenlemeye geçersin. **×** yalnızca ek görünümü kapatır.
 
 ### Hangi diller nasıl düzenlenir?
@@ -173,11 +182,11 @@ Geçmiş pencere başına 20 sekmeyle sınırlıdır. Kayıtlı dosyalar diskten
 | Ctrl+Alt+B | Bloğu katla veya aç |
 | Alt+F6 / Shift+Alt+F / Ctrl+Alt+F | Kodu biçimlendir |
 | Ctrl+Alt+O / Ctrl+Alt+T | Dosyada veya projede simge ara |
-| Ctrl+Shift+V / Ctrl+Alt+V | Girintiyi değiştirmeden yapıştır / pano geçmişini aç |
+| Ctrl+Alt+Shift+V / Ctrl+Alt+V | Girintiyi değiştirmeden yapıştır / pano geçmişini aç |
 | Ctrl+Shift+P / Ctrl+Alt+P | Komut paleti / Markdown paragrafı |
 | Ctrl+Alt+F3 | Gelişmiş arama |
 | Ctrl+Shift+F | Dosya ve klasörleri ada göre ara |
-| Ctrl+Space | Hızlı Erişim’de ara |
+| Alt+Space | Hızlı ara |
 | Ctrl+Shift+Space | Kod veya SQL önerilerini aç |
 | F5 | Klasörü veya DB’de etkin tabloyu yenile, metin editöründe tarih ve saat ekle |
 | Ctrl+H | Açık belgede değiştir |
@@ -248,7 +257,7 @@ Taşıma sunucuda yapılır. Kopyalama sırasında dosyalar geçici olarak bilgi
 
 **Ctrl+"** ile komut satırını aç. Klasörler panelinde bir klasör seçiliyse CMD orada başlar. Aksi durumda açık dosyanın klasörünü kullanır. Gizlediğin bir oturumu yeniden açarsan o oturum kaldığı yerden devam eder.
 
-Metni fareyle seçip **Ctrl+C**, **Ctrl+Shift+C** veya sağ tıkla kopyala. Seçim yokken **Ctrl+C** çalışan komutu keser, sağ tık panodakini yapıştırır. Yapıştırmak için **Ctrl+V**, **Ctrl+Shift+V** ya da **Shift+Insert** de kullanabilirsin. Tek satır, Enter tuşuna basana kadar komut satırında kalır.
+Metni fareyle seçip **Ctrl+C**, **Ctrl+Shift+C** veya sağ tıkla kopyala. Seçim yokken **Ctrl+C** çalışan komutu keser, sağ tık panodakini yapıştırır. Yapıştırmak için **Ctrl+V** ya da **Shift+Insert** de kullanabilirsin. Tek satır, Enter tuşuna basana kadar komut satırında kalır.
 
 Birden fazla satır veya sonu satır sonuyla biten bir komut yapıştırırsan önizleme açılır. Komutları düzenleyebilir, **İptal** veya **Esc** ile vazgeçebilirsin. **Çalıştır** tüm satırları açık CMD oturumuna sırayla iletir. Bir komut hata verirse sonraki komutlar yine çalışabilir.
 

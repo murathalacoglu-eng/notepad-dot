@@ -347,6 +347,22 @@ pub(crate) fn paint_inactive_selection(
     galley_pos: egui::Pos2,
     range: CCursorRange,
 ) {
+    paint_range(
+        ui,
+        galley,
+        galley_pos,
+        range,
+        ui.visuals().selection.bg_fill.gamma_multiply(0.35),
+    );
+}
+
+pub(crate) fn paint_range(
+    ui: &egui::Ui,
+    galley: &egui::Galley,
+    galley_pos: egui::Pos2,
+    range: CCursorRange,
+    color: egui::Color32,
+) {
     if range.is_empty() {
         return;
     }
@@ -366,7 +382,6 @@ pub(crate) fn paint_inactive_selection(
         }
         rects.push(egui::Rect::from_min_max(egui::pos2(left, b.min.y), b.max));
     }
-    let color = ui.visuals().selection.bg_fill.gamma_multiply(0.35);
     for rect in rects {
         ui.painter()
             .rect_filled(rect.translate(galley_pos.to_vec2()), 0.0, color);

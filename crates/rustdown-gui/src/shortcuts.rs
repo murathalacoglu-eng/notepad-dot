@@ -214,7 +214,7 @@ impl Shortcuts {
                 // Older profiles used Ctrl+Shift+L as the task-list identifier.
                 let base = match a.as_str() {
                     "Ctrl+Space" => "Ctrl+Shift+Space",
-                    "quick_access" => "Ctrl+Space",
+                    "quick_access" => "Alt+Space",
                     "Ctrl+Shift+P" => "Ctrl+Alt+P",
                     "command_palette" => "Ctrl+Shift+P",
                     "Ctrl+Shift+L" => "Alt+Shift+L",
@@ -279,7 +279,7 @@ impl Shortcuts {
             .iter()
             .map(|&(a, b)| {
                 let mut base = encode(a);
-                if base == "Ctrl+Space" {
+                if base == "Alt+Space" {
                     "quick_access".clone_into(&mut base);
                 }
                 if base == "Ctrl+Shift+P" {
@@ -428,7 +428,7 @@ mod tests {
         let mut keys = Shortcuts::load(&saved);
         assert_eq!(
             keys.shortcut_for(&AppCommand::QuickAccess),
-            decode("Ctrl+Space")
+            decode("Alt+Space")
         );
         assert!(
             keys.bindings

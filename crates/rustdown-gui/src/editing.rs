@@ -44,7 +44,7 @@ pub(crate) struct Options {
     spaces: bool,
     highlight: bool,
     brackets: bool,
-    occurrences: bool,
+    pub(crate) occurrences: bool,
     pub(crate) minimap: bool,
     column: usize,
 }

@@ -341,6 +341,9 @@ pub(super) fn badge(ui: &mut Ui, text: &str, mark: Mark) {
         });
 }
 pub(super) fn identity(ui: &mut Ui, a: &Account) {
+    account_details(ui, a, false);
+}
+pub(super) fn account_details(ui: &mut Ui, a: &Account, editable: bool) -> bool {
     ui.vertical(|ui| {
         ui.spacing_mut().interact_size.y = 20.;
         ui.spacing_mut().item_spacing.y = 3.;
@@ -358,12 +361,19 @@ pub(super) fn identity(ui: &mut Ui, a: &Account) {
                 badge(ui, tr!("Read only", "Salt okunur"), Mark::File);
             }
         });
-        ui.add(Label::new(emphasis(ui, &a.name, 16.)).truncate())
-            .on_hover_text(&a.name);
+        let text = emphasis(ui, &a.name, 16.);
+        let rename = if editable {
+            crate::remote::rename::account_label(ui, &a.name, text)
+        } else {
+            ui.add(Label::new(text).truncate()).on_hover_text(&a.name);
+            false
+        };
         let host = format!("{}:{}", a.host, a.port);
         ui.add(Label::new(RichText::new(&host).weak()).truncate())
             .on_hover_text(host);
-    });
+        rename
+    })
+    .inner
 }
 pub(super) fn detail(ui: &mut Ui, text: &str) {
     ui.add(Label::new(RichText::new(text).monospace()).wrap());

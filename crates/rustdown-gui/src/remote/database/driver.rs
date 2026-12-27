@@ -316,7 +316,7 @@ pub(super) struct Db {
     _tunnel: Option<tunnel::Tunnel>,
     _cert: Option<tempfile::NamedTempFile>,
 }
-fn my_options(p: &Profile, port: u16, tunnel: bool) -> Result<mysql::OptsBuilder> {
+pub(super) fn my_options(p: &Profile, port: u16, tunnel: bool) -> Result<mysql::OptsBuilder> {
     let timeout = Duration::from_secs(p.timeout.into());
     if tunnel && p.tls {
         return Err(tr!("MySQL over SSH requires a driver supporting a separate TLS name. Use a direct TLS connection.","SSH üzerinden MySQL için ayrı TLS sunucu adı gerekiyor. Doğrudan TLS bağlantısı kullanın.").into());

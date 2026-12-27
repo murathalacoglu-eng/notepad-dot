@@ -50,7 +50,16 @@ impl Harness {
 
     /// One frame of the chrome over an empty document area.
     pub(crate) fn frame(&mut self, app: &mut RustdownApp, events: Vec<Event>) -> egui::FullOutput {
+        self.frame_modified(app, events, egui::Modifiers::NONE)
+    }
+    pub(crate) fn frame_modified(
+        &mut self,
+        app: &mut RustdownApp,
+        events: Vec<Event>,
+        modifiers: egui::Modifiers,
+    ) -> egui::FullOutput {
         let mut input = egui::RawInput {
+            modifiers,
             screen_rect: Some(self.screen),
             time: Some(self.time),
             events,

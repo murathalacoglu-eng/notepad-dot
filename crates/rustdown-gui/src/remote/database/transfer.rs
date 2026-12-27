@@ -332,7 +332,24 @@ fn save(
     temp.persist_noclobber(path).map_err(err)?;
     Ok(format!("✓ {start} · {}", path.display()))
 }
+pub(in crate::remote) const DUMP_OPTIONS: &[&str] = &[
+    "--single-transaction",
+    "--quick",
+    "--hex-blob",
+    "--routines",
+    "--events",
+    "--triggers",
+];
 pub fn dump(p: &Profile, path: &Path, restore: bool, stop: &AtomicBool) -> Result<String> {
+    dump_with_options(p, path, restore, stop, DUMP_OPTIONS)
+}
+pub(super) fn dump_with_options(
+    p: &Profile,
+    path: &Path,
+    restore: bool,
+    stop: &AtomicBool,
+    flags: &[&str],
+) -> Result<String> {
     if !p.ssh.is_empty()
         || !p.identity.is_empty()
         || p.database.is_empty()
@@ -376,12 +393,7 @@ pub fn dump(p: &Profile, path: &Path, restore: bool, stop: &AtomicBool) -> Resul
         if restore {
             cmd.arg("--binary-mode");
         } else {
-            cmd.args([
-                "--single-transaction",
-                "--routines",
-                "--events",
-                "--triggers",
-            ]);
+            cmd.args(flags);
         }
         cmd.arg(&p.database);
     } else {
@@ -448,5 +460,34 @@ fn client_executable(name: &str) -> Result<PathBuf> {
                 .map(|p| p.join(format!("{name}.exe")))
                 .find(|p| p.is_file())
         })
+        .or_else(|| installed_mariadb(name))
         .ok_or_else(|| format!("{name}.exe · PATH"))
+}
+
+// MariaDB's Windows installer can leave bin out of the user PATH.
+pub(super) fn installed_mariadb(name: &str) -> Option<PathBuf> {
+    if !matches!(name, "mariadb" | "mariadb-dump") {
+        return None;
+    }
+    let root = PathBuf::from(std::env::var_os("ProgramFiles")?);
+    if !root.is_absolute() {
+        return None;
+    }
+    std::fs::read_dir(root)
+        .ok()?
+        .flatten()
+        .filter_map(|entry| {
+            let folder = entry.file_name();
+            let version = folder
+                .to_str()?
+                .strip_prefix("MariaDB ")?
+                .split('.')
+                .map(str::parse::<u32>)
+                .collect::<std::result::Result<Vec<_>, _>>()
+                .ok()?;
+            let file = entry.path().join("bin").join(format!("{name}.exe"));
+            file.is_file().then_some((version, file))
+        })
+        .max()
+        .map(|(_, file)| file)
 }

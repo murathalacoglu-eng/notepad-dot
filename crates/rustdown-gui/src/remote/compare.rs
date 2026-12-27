@@ -313,7 +313,7 @@ fn comparison_ui(
         let down: Vec<_> = shown
             .iter()
             .filter(|r| r.selected && r.remote.is_some())
-            .map(|r| r.name.clone())
+            .map(|r| (join(&c.dir, &r.name), false))
             .collect();
         if ui
             .add_enabled(

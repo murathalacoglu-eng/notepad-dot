@@ -51,6 +51,8 @@ pub(crate) fn description() -> &'static str {
 pub(crate) const LICENSE_TEXT: &str = include_str!("../../../LICENSE");
 pub(crate) const THIRD_PARTY_NOTICES: &str = concat!(
     include_str!("../../../THIRD-PARTY-NOTICES.md"),
+    "\n\nNotepad. Search · adapted from WinRust v0.9.0 (rust-search and winrust-common)\nhttps://github.com/HuhDept/WinRust/tree/v0.9.0\n",
+    include_str!("../../../vendor/winrust/LICENSE-MIT"),
     "\n\n",
     include_str!("../../../assets/formatter/LICENSES.txt"),
     "\n\nPHP 8.4.13 stub declarations\nThis product includes PHP software, freely available from <http://www.php.net/software/>.\n",

@@ -84,6 +84,7 @@ const fn close_slot(active: bool, dirty: bool, hovered: bool) -> CloseSlot {
 struct TabVisual {
     /// The tab's id, and where the pointer is while the tab is dragged.
     id: TabId,
+    rename: bool,
     dragged_to: Option<f32>,
     /// Where in the tab the drag took hold of it (from its left edge).
     grab: f32,
@@ -109,6 +110,25 @@ struct TabVisual {
 }
 
 impl RustdownApp {
+    pub(crate) fn rename_document(&mut self, ctx: &egui::Context, id: TabId) {
+        use crate::explorer::{ExplorerCommand, FileAction};
+        let Some(tab) = self.tabs.iter().find(|tab| tab.id == id) else {
+            return;
+        };
+        if tab.connection.is_some() {
+            #[cfg(windows)]
+            self.remote.work.rename_tab(id);
+        } else if let Some(origin) = &tab.remote {
+            self.remote.rename_document(origin);
+        } else if let Some(path) = tab.doc.path.clone() {
+            self.execute_explorer(ExplorerCommand::FileAction(path, FileAction::Rename), ctx);
+        } else {
+            self.rename_tab = Some((id, String::new()));
+            self.focus_editor = false;
+            self.scroll_to_active_tab = id == self.tab().id;
+        }
+    }
+
     fn rename_input(&mut self, ui: &mut egui::Ui, views: &[TabVisual]) {
         let mut started = false;
         for (tab, view) in self.tabs.iter().zip(views) {
@@ -137,14 +157,16 @@ impl RustdownApp {
         };
         let mut area = view.paint.shrink2(vec2(5.0, 3.0));
         area.max.x = view.close_paint.left() - 2.0;
+        let field_id = egui::Id::new(("rename", *id));
+        let fresh = ui.ctx().read_response(field_id).is_none();
         let field = ui.place(
             area,
             egui::TextEdit::singleline(name)
-                .id(egui::Id::new(("rename", *id)))
+                .id(field_id)
                 .hint_text(tr!("Untitled", "Adsız"))
                 .desired_width(area.width()),
         );
-        if started {
+        if started || fresh {
             field.request_focus();
             return;
         }
@@ -208,6 +230,9 @@ impl RustdownApp {
                     }
                     place_tabs(ui, &mut tabs);
                     paint_tabs(ui, &tabs);
+                    if let Some(tab) = tabs.iter().find(|tab| tab.rename) {
+                        self.rename_document(ui.ctx(), tab.id);
+                    }
                     self.rename_input(ui, &tabs);
                     queue_tab_move(&tabs, cmds);
                     ui.add_space(TAB_ROW_PADDING - TAB_GAP);
@@ -335,8 +360,19 @@ fn tab_button(
         }
     });
     let reveal = || AppCommand::Explorer(crate::explorer::ExplorerCommand::RevealTab(tab.id));
+    #[cfg(windows)]
+    let session = heading.is_some();
+    #[cfg(not(windows))]
+    let session = false;
+    let can_rename = session || tab.text_editor();
+    let mut rename = can_rename
+        && (session || response.has_focus())
+        && crate::explorer_ui::rename_key(&response);
     crate::menu::context_menu(&response, |ui| {
         use crate::menu::{Mark, Symbol, Trailing, menu_row, separator};
+        if can_rename && Symbol::Rename.key(ui, tr!("Rename", "Yeniden adlandır"), "F2", true) {
+            rename = true;
+        }
         if tab.connection.is_none() {
             if tab.remote.is_some() || tab.doc.path.is_some() {
                 if Symbol::Folder.row(
@@ -424,6 +460,7 @@ fn tab_button(
     }
     TabVisual {
         id: tab.id,
+        rename,
         dragged_to,
         grab,
         rect,
@@ -872,6 +909,34 @@ fn context_reveal(tab: &crate::tab::Tab) -> Option<crate::explorer::ExplorerComm
 #[cfg(test)]
 mod draft_tests {
     use super::*;
+    #[test]
+    fn f2_names_an_untitled_tab_and_escape_leaves_it_untouched() {
+        let mut app = RustdownApp::default();
+        let mut driver = crate::test_harness::Harness::new();
+        driver.settle(&mut app);
+        let key = |key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut input = crate::diagnostics::diagnostics_raw_input();
+        input.events = vec![key(egui::Key::F2)];
+        let _ = driver
+            .ctx
+            .run(input, |ctx| app.handle_keyboard_shortcuts(ctx));
+        driver.frame(&mut app, vec![]);
+        driver.frame(&mut app, vec![egui::Event::Text("draft".into())]);
+        assert!(
+            app.rename_tab
+                .as_ref()
+                .is_some_and(|(_, name)| name == "draft")
+        );
+        driver.frame(&mut app, vec![key(egui::Key::Escape)]);
+        assert!(app.rename_tab.is_none() && app.tab().doc.path.is_none());
+    }
+
     #[test]
     fn right_clicking_a_background_tab_offers_reveal_without_switching() {
         let mut app = RustdownApp::default();

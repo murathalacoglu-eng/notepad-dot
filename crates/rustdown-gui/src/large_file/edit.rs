@@ -197,6 +197,7 @@ impl Edit {
                 line_ending: self.eol,
             };
             egui::ScrollArea::vertical()
+                .animated(!ctx.is_being_dragged(editor_id))
                 .max_height(size.y * 0.6)
                 .show(ui, |ui| {
                     let mut edit = egui::TextEdit::multiline(&mut buffer)
@@ -206,6 +207,7 @@ impl Edit {
                         .desired_width(f32::INFINITY)
                         .show(ui);
                     edit.state.clear_undoer();
+                    crate::app_scroll::scroll_selection(ui, &edit.response);
                     if edit.response.changed() {
                         self.history.record_input(
                             ctx,

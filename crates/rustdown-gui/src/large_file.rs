@@ -244,6 +244,7 @@ impl Reader {
                 egui::ScrollArea::both()
             };
             area.id_salt(("large_file", id, chunk.number))
+                .animated(ui.ctx().dragged_id().is_none())
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     let mode = if wrap {

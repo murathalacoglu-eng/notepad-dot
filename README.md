@@ -12,33 +12,33 @@ Edit PHP, JavaScript, Python, SQL and Markdown in one native Windows app. Manage
 
 **Windows 10 / 11 x64** · **12 languages** · **Portable ZIP or installer** · **MIT**
 
-| Download 2.2.0 | Choose this if you want to… |
+| Download 2.3.0 | Choose this if you want to… |
 | --- | --- |
-| **[Windows installer · Kurulum EXE](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v2.2.0/NotepadDot-2.2.0-setup.exe)** | Add a Start menu entry, register file types or enable Markdown preview in File Explorer. |
-| **[Portable edition · Taşınabilir ZIP](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v2.2.0/NotepadDot-2.2.0-portable.zip)** | Extract the ZIP and run `NotepadDot.exe`. Settings stay in the adjacent `data` folder. |
+| **[Windows installer · Kurulum EXE](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v2.3.0/NotepadDot-2.3.0-setup.exe)** | Add a Start menu entry, register file types or enable Markdown preview in File Explorer. |
+| **[Portable edition · Taşınabilir ZIP](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v2.3.0/NotepadDot-2.3.0-portable.zip)** | Extract the ZIP and run `NotepadDot.exe`. Settings stay in the adjacent `data` folder. |
 
 **Verify your download · İndirmeyi doğrulayın** — [GitHub Artifact Attestations](https://github.com/murathalacoglu-eng/notepad-dot/attestations) link the packages to the release workflow and source revision. Windows Authenticode signatures are not included. Run the matching [GitHub CLI](https://cli.github.com/) command in your download folder.
 
 ```powershell
-gh attestation verify .\NotepadDot-2.2.0-setup.exe --repo murathalacoglu-eng/notepad-dot --source-ref refs/tags/v2.2.0 --signer-workflow murathalacoglu-eng/notepad-dot/.github/workflows/release.yml
-gh attestation verify .\NotepadDot-2.2.0-portable.zip --repo murathalacoglu-eng/notepad-dot --source-ref refs/tags/v2.2.0 --signer-workflow murathalacoglu-eng/notepad-dot/.github/workflows/release.yml
+gh attestation verify .\NotepadDot-2.3.0-setup.exe --repo murathalacoglu-eng/notepad-dot --source-ref refs/tags/v2.3.0 --signer-workflow murathalacoglu-eng/notepad-dot/.github/workflows/release.yml
+gh attestation verify .\NotepadDot-2.3.0-portable.zip --repo murathalacoglu-eng/notepad-dot --source-ref refs/tags/v2.3.0 --signer-workflow murathalacoglu-eng/notepad-dot/.github/workflows/release.yml
 ```
 
-İndirdiğiniz dosyaya uygun komutu PowerShell’de çalıştırın. GitHub kaydı dosyanın hangi kaynak koddan ve iş akışından üretildiğini doğrular. Windows yayıncı imzası (Authenticode) bulunmadığı için Windows yayıncı uyarısı gösterebilir. [Sürüm sayfasında](https://github.com/murathalacoglu-eng/notepad-dot/releases/tag/v2.2.0) SHA-256 dosyaları da bulunur.
+İndirdiğiniz dosyaya uygun komutu PowerShell’de çalıştırın. GitHub kaydı dosyanın hangi kaynak koddan ve iş akışından üretildiğini doğrular. Windows yayıncı imzası (Authenticode) bulunmadığı için Windows yayıncı uyarısı gösterebilir. [Sürüm sayfasında](https://github.com/murathalacoglu-eng/notepad-dot/releases/tag/v2.3.0) SHA-256 dosyaları da bulunur.
 
-**[What’s new in 2.2.0 · Yenilikler](docs/releases/2.2.0.md)** · [Code](#code-editor) · [Large files](#large-file-editor-for-windows) · [File transfers](#ftp-ftps-and-sftp-editor-for-windows) · [SSH](#ssh-terminal--ssh-terminali) · [Markdown](#markdown-logs-and-everyday-text) · [Build](#build-from-source)
+**[What’s new in 2.3.0 · Yenilikler](docs/releases/2.3.0.md)** · [Code](#code-editor) · [Large files](#large-file-editor-for-windows) · [File transfers](#ftp-ftps-and-sftp-editor-for-windows) · [SSH](#ssh-terminal--ssh-terminali) · [Markdown](#markdown-logs-and-everyday-text) · [Build](#build-from-source)
 
-## New in 2.2.0 · Yenilikler
+## New in 2.3.0 · Yenilikler
 
 | Workspace | English | Türkçe |
 | --- | --- | --- |
-| **DB** | Edit existing cells with F2. Leaving the cell saves that field automatically. Review schema changes, inserts, deletes and bulk pastes separately. | F2 ile mevcut hücreyi değiştirin. Hücreden çıkınca yalnızca o alan kaydedilir. Yapı değişikliklerini, ekleme, silme ve toplu yapıştırmayı ayrıca inceleyin. |
-| **SQL** | Filter by a selected value with Ctrl+Q. Use F5 to refresh the focused catalog or table. Manage indexes and object privileges where supported. | Ctrl+Q ile seçili değere göre süzün. F5 ile etkin listeyi veya tabloyu yenileyin. Desteklenen sunucularda indeksleri ve nesne yetkilerini yönetin. |
-| **Network · AĞ** | Keep an inventory for each private network you manage. Add notes, compare device history and import CSV reports. | Yönettiğiniz yerel ağlarda cihazları kuruma göre ayırın, not alın, değişiklik geçmişini inceleyin ve CSV raporlarını içeri aktarın. |
-| **Ctrl+Space** | Open Quick Access or focus its search box. Code and SQL suggestions use Ctrl+Shift+Space. | Hızlı Erişim’i açın veya arama kutusuna geçin. Kod ve SQL önerileri için Ctrl+Shift+Space kullanın. |
-| **Connections** | Copy an address, username or saved password separately. The SSH panel keeps its height when you restore the window. | Adresi, kullanıcı adını veya kayıtlı parolayı ayrı ayrı kopyalayın. SSH paneli pencereyi geri getirdiğinizde yüksekliğini korur. |
+| **Shift+F2** | Annotate a screen area and copy it at native resolution with Ctrl+C. | Ekranda bir alan seçin, işaretleyin ve Ctrl+C ile özgün boyutta kopyalayın. |
+| **[Tasks · Görevler](docs/gorev-merkezi-kilavuzu.md)** | Schedule database backups, update Git projects and run Windows CMD commands. | Veritabanı yedeklerini zamanlayın, Git projelerini güncelleyin ve Windows CMD komutları çalıştırın. |
+| **Alt+Space** | Open Quick Search, including when minimized. | Program küçükken de Hızlı ara penceresini açın. |
+| **[Desktop tools · Masaüstü araçları](docs/masaustu-araclari.md)** | Alt+C picks a color, Alt+M measures, Alt+T reads text and Ctrl+Shift+V opens clipboard history. | Alt+C renk seçer, Alt+M ölçer, Alt+T metni okur ve Ctrl+Shift+V pano geçmişini açar. |
+| **Notes · Notlar** | Save local Markdown notes and include them in encrypted application backups. | Yerel Markdown notlarını şifreli uygulama yedeğiyle taşıyın. |
 
-[Veritabanı kılavuzu](docs/veritabani-kullanim.md) · [Ağ envanteri](docs/ag-envanteri.md) · [User guide](https://murathalacoglu-eng.github.io/notepad-dot/en/guide/) · [2.2.0 release notes](docs/releases/2.2.0.md)
+[Veritabanı kılavuzu](docs/veritabani-kullanim.md) · [Ağ envanteri](docs/ag-envanteri.md) · [User guide](https://murathalacoglu-eng.github.io/notepad-dot/en/guide/) · [2.3.0 release notes](docs/releases/2.3.0.md)
 
 ### 2.1.0
 
@@ -188,7 +188,7 @@ Use **.. Parent folder** above the file list to go up one level. Expand the arro
 
 **Compare and copy.** Right-click the remote path to compare the current directory with a local folder. Review the differences and choose a direction. To copy between two accounts, right-click another account and open it in the second panel. Data passes through your PC.
 
-**Folders.** Right-click a folder and choose **Download**, then pick its parent folder on your PC. The app creates a new folder with the original name and keeps empty subfolders. Existing folders merge. Choose whether to overwrite, skip or keep both versions when file names conflict. You can apply one decision to the remaining conflicts. Confirming **Delete** permanently removes the folder and all its contents, including hidden files. Cancelling a batch leaves completed changes in place. Cancelling a new upload keeps the expanded folders open.
+**Folders.** Ctrl-click individual items or Shift-click a range in the FTP/SFTP tree. Drag the selection to a local folder or right-click and choose **Download**. The selection shares one conflict policy. Selecting a folder includes its descendants once. Drop a single folder onto a folder of the same name to merge their contents directly. Empty subfolders and unrelated local files are kept. Choose whether to overwrite, skip or keep both versions when file names conflict. You can apply one decision to the remaining conflicts. Confirming **Delete** permanently removes the folder and all its contents, including hidden files. Cancelling a batch leaves completed changes in place. Cancelling a new upload keeps the expanded folders open.
 
 **Transfer speed.** In the account’s **Advanced settings → Parallel transfers**, choose 1–8 simultaneous connections for multi-file operations (default 3). If the server refuses extra connections, the remaining ones continue. This setting does not split individual files or guarantee a particular speed.
 
@@ -244,7 +244,7 @@ Dosya listesindeki **.. Üst klasör** satırına tıklayarak bir seviye yukarı
 
 **Karşılaştırma ve kopyalama.** Sunucu yoluna sağ tıklayarak açık dizini yerel bir klasörle karşılaştırın. Farkları inceleyip aktarım yönünü seçin. İki hesap arasında kopyalamak için diğer hesaba sağ tıklayıp ikinci panelde açın. Veri bilgisayarınız üzerinden geçer.
 
-**Klasörler.** Klasöre sağ tıklayıp **İndir** seçeneğini kullanın. Bilgisayarınızda hedef olarak bir üst klasörü seçin. Uygulama aynı adla yeni bir klasör oluşturur ve boş alt klasörleri de korur. Aynı adlı klasörler birleştirilir. Çakışan dosyaların üzerine yazabilir, bu dosyaları atlayabilir veya iki kopyayı da saklayabilirsiniz. Kararınızı kalan çakışmalara uygulayabilirsiniz. Silmeyi onaylarsanız gizli dosyalar dahil tüm içerik kalıcı olarak silinir. Toplu işlemi iptal etmek tamamlanan adımları geri almaz. Yeni bir yüklemeyi iptal ederseniz açık klasörler korunur.
+**Klasörler.** FTP/SFTP ağacında Ctrl ile tek tek, Shift ile aralıktaki öğeleri seçin. Seçimi yerel klasöre sürükleyin veya sağ tıklayıp **İndir** seçeneğini kullanın. Üst klasörle birlikte seçilen alt öğeler bir kez indirilir. Tek bir klasörü aynı adlı yerel klasöre bırakırsanız içerikleri doğrudan birleştirilir. Boş alt klasörler ve yalnızca yerelde bulunan dosyalar korunur. Çakışan dosyaların üzerine yazabilir, bu dosyaları atlayabilir veya iki kopyayı da saklayabilirsiniz. Kararınızı kalan çakışmalara uygulayabilirsiniz. Silmeyi onaylarsanız gizli dosyalar dahil tüm içerik kalıcı olarak silinir. Toplu işlemi iptal etmek tamamlanan adımları geri almaz. Yeni bir yüklemeyi iptal ederseniz açık klasörler korunur.
 
 **Önizleme sınırları.** Uzak dosya önce geçici klasöre indirilir. PDF için üst sınır 128 MiB, PNG, JPEG, WebP, GIF, BMP, ICO ve TIFF için 48 megapiksel ve çözülen veride 256 MiB’dir. Yalnızca ilk kare gösterilir. SVG dosyaları kaynak metin olarak açılır.
 
@@ -275,13 +275,13 @@ parallel = 3
 **EN**  Open **SSH → New connection**, enter the host and user, and select password or private key authentication. Check the first server fingerprint with the administrator before trusting it. Saved writable SFTP accounts also appear in the SSH sidebar. The server must allow interactive shells.
 
 - Double-click an account to open or resume a terminal. Use **+** for a separate shell with its own working directory. **Ctrl+Shift+J** hides or restores the terminal. **×** disconnects it. Reconnecting starts a fresh shell.
-- Drag the panel edge or use **□** to expand. Select output with the mouse, copy with **Ctrl+Shift+C**, paste with **Ctrl+Shift+V** and interrupt a command with **Ctrl+C**. Check the destination and contents of a multiline paste before confirming.
+- Drag the panel edge or use **□** to expand. Select output with the mouse, copy with **Ctrl+Shift+C**, paste with **Ctrl+V** and interrupt a command with **Ctrl+C**. Check the destination and contents of a multiline paste before confirming.
 - Right-click an SFTP folder or remote editor tab and select **Open SSH terminal**. For a POSIX shell, **Insert command** prepares a quoted directory change. Check it before pressing Enter. SFTP and SSH may use different root paths. The **SFTP** button returns to the account’s file browser.
 
 **TR**  **SSH → Yeni bağlantı** menüsünde sunucu ve kullanıcı adını yazın. Parola veya özel anahtar seçin. İlk bağlantıda sunucu parmak izini yöneticiyle doğrulayın. Yazma izni açık SFTP hesapları da SSH panelinde görünür. Sunucunun etkileşimli kabuk erişimine izin vermesi gerekir.
 
 - Hesaba çift tıklayarak terminali açın veya mevcut oturuma dönün. **+** ile aynı sunucuda bağımsız bir kabuk açabilirsiniz. **Ctrl+Shift+J** terminali gizler ya da geri getirir. **×** bağlantıyı kapatır. Yeniden bağlanmak yeni bir oturum açar.
-- Panelin kenarını sürükleyin veya **□** ile büyütün. Çıktıyı fareyle seçip **Ctrl+Shift+C** ile kopyalayın. **Ctrl+Shift+V** yapıştırır, **Ctrl+C** çalışan komutu keser. Birden fazla satır yapıştırırken hedefi ve metni kontrol edin.
+- Panelin kenarını sürükleyin veya **□** ile büyütün. Çıktıyı fareyle seçip **Ctrl+Shift+C** ile kopyalayın. **Ctrl+V** yapıştırır, **Ctrl+C** çalışan komutu keser. Birden fazla satır yapıştırırken hedefi ve metni kontrol edin.
 - Bir SFTP klasörüne veya uzak dosya sekmesine sağ tıklayıp **SSH terminali aç** seçeneğini kullanın. POSIX uyumlu kabuklar için **Komutu ekle** klasör değiştirme komutunu hazırlar. SFTP ve SSH kök dizinleri farklı olabileceğinden Enter’a basmadan önce yolu kontrol edin. **SFTP** düğmesi aynı hesabın dosya gezginini açar.
 
 **SSH → Edit as text / Metin olarak düzenle**
@@ -387,7 +387,7 @@ Choose Light, Dark, Paper or Neon, or follow Windows. Use **Settings → Keyboar
 |-|-|-|-|
 | Ctrl+N, Ctrl+T | New tab | Ctrl+F | Find |
 | F1 | Shortcuts and quick guide | Ctrl+Shift+P | Command palette |
-| Ctrl+Space | Quick Access | Ctrl+Shift+Space | Code and SQL suggestions |
+| Alt+Space | Quick Search | Ctrl+Shift+Space | Code and SQL suggestions |
 | Ctrl+F2, Ctrl+Shift+L | Select all matches | Ctrl+Shift+J | Toggle SSH terminal |
 | F12 | Go to definition | Alt+F12 | Peek definition |
 | Alt+F6, Shift+Alt+F, Ctrl+Alt+F | Format code | Ctrl+Alt+O, Ctrl+Alt+T | Search file or project symbols |

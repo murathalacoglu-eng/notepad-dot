@@ -19,6 +19,84 @@ use crate::remote::FileRow;
 use std::sync::Arc;
 
 impl View {
+    fn marked(&self, path: &str) -> bool {
+        self.selected == path || self.marked.contains(path)
+    }
+
+    fn select_row(&mut self, path: String, ctrl: bool, shift: bool) {
+        if shift {
+            let anchor = if self.anchor.is_empty() {
+                &self.selected
+            } else {
+                &self.anchor
+            };
+            let rows = self.visible.get_or_init(|| self.visible_rows());
+            let position = |p: &str| {
+                rows.iter().position(|row| {
+                    row.parent.as_ref() == parent_dir(p)
+                        && row
+                            .get(self)
+                            .is_some_and(|entry| p.rsplit('/').next() == Some(&entry.name))
+                })
+            };
+            if let (Some(a), Some(b)) = (position(anchor), position(&path)) {
+                let range = rows[a.min(b)..=a.max(b)]
+                    .iter()
+                    .filter_map(|row| row.get(self).map(|e| join(&row.parent, &e.name)))
+                    .collect::<Vec<_>>();
+                if self.anchor.is_empty() {
+                    self.anchor.clone_from(&self.selected);
+                }
+                if !ctrl {
+                    self.marked.clear();
+                }
+                self.marked.extend(range);
+                self.selected = path;
+                return;
+            }
+        }
+        self.anchor.clone_from(&path);
+        if ctrl {
+            if !self.selected.is_empty() {
+                self.marked.insert(self.selected.clone());
+            }
+            if self.marked.remove(&path) {
+                if self.selected == path {
+                    self.selected = self.marked.iter().min().cloned().unwrap_or_default();
+                }
+                return;
+            }
+            self.marked.insert(path.clone());
+        } else {
+            self.marked.clear();
+        }
+        self.selected = path;
+    }
+
+    // Use the displayed order and omit descendants of a selected directory.
+    // Never include hidden rows left over from a refresh or collapsed branch.
+    fn group_for(&self, path: &str) -> Option<crate::remote::DownloadItems> {
+        if self.marked.len() < 2 || !self.marked(path) {
+            return None;
+        }
+        let mut items = Vec::new();
+        let mut skip_depth = None;
+        for row in self.visible.get_or_init(|| self.visible_rows()) {
+            if skip_depth.is_some_and(|depth| row.depth > depth) {
+                continue;
+            }
+            skip_depth = None;
+            if let Some(e) = row.get(self) {
+                let name = join(&row.parent, &e.name);
+                if self.marked(&name) {
+                    skip_depth = e.dir.then_some(row.depth);
+                    items.push((name, e.dir));
+                }
+            }
+        }
+        (!items.is_empty()).then(|| Arc::new(items))
+    }
+
     fn favorite_dir(&self) -> &str {
         if self.selected.is_empty() {
             return &self.dir;
@@ -106,6 +184,8 @@ impl View {
             Some(&mut self.hidden),
         );
         if edit.changed() || hidden != self.hidden {
+            self.marked.clear();
+            self.anchor.clear();
             self.visible.take();
             self.scroll_to_selection = self.filter.is_empty();
         }
@@ -396,6 +476,10 @@ fn drop_into(
             });
         }
     } else if let Some(item) = response.dnd_hover_payload::<RemoteItem>() {
+        if item.group.is_some() {
+            drag::hint(ui, response.rect, Kind::Invalid, dir, item.count());
+            return;
+        }
         let bridge = item.account != id;
         let copy = bridge || ui.input(|i| i.modifiers.ctrl);
         let kind = if !bridge && destination(&item.path, dir).is_none() {
@@ -583,6 +667,9 @@ impl Remote {
                         if let Some(Command::Request(p, op)) = action {
                             self.enqueue(&id, p, op);
                         }
+                    }
+                    if crate::remote::rename::key(&response) {
+                        self.rename_account = Some(crate::remote::rename::Prompt::new(&id, &name));
                     }
                     menu::context_menu(&response, |ui| {
                         use menu::Symbol;
@@ -1010,7 +1097,7 @@ impl Remote {
                             let (response, _) = explorer_ui::paint_row(
                                 ui,
                                 &row,
-                                view.selected == path,
+                                view.marked(&path),
                                 true,
                                 &font,
                                 icon,
@@ -1041,8 +1128,15 @@ impl Remote {
                                     .circle_filled(center, 7.5, ui.visuals().panel_fill);
                                 egui::Spinner::new().paint_at(ui, rect);
                             }
-                            if response.clicked() || response.secondary_clicked() {
-                                selection = Some(path.clone());
+                            let modifiers = ui.input(|i| i.modifiers);
+                            let ctrl = modifiers.ctrl || modifiers.command;
+                            let modified = ctrl || modifiers.shift;
+                            if response.clicked() {
+                                selection = Some((path.clone(), ctrl, modifiers.shift));
+                            } else if (response.secondary_clicked() || response.drag_started())
+                                && !view.marked(&path)
+                            {
+                                selection = Some((path.clone(), false, false));
                             }
                             if e.dir {
                                 explorer_ui::folder_widget(
@@ -1052,12 +1146,14 @@ impl Remote {
                             }
                             let key = explorer_ui::file_key(&response);
                             if let Some(op) = key
+                                && view.marked.len() < 2
                                 && !readonly
                             {
                                 command = Some(modify(op, &path, e));
                             }
                             if response.drag_started() {
                                 response.dnd_set_drag_payload(RemoteItem {
+                                    group: view.group_for(&path),
                                     account: id.clone(),
                                     path: path.clone(),
                                     dir: e.dir,
@@ -1082,12 +1178,12 @@ impl Remote {
                                     );
                                 }
                             }
-                            if response.double_clicked()
+                            if (response.double_clicked() && !modified)
                                 || (response.has_focus()
                                     && ui.input(|i| i.key_pressed(egui::Key::Enter)))
                             {
                                 command = Some(open(&path, e.dir));
-                            } else if e.dir && response.clicked() && !loading {
+                            } else if e.dir && response.clicked() && !modified && !loading {
                                 command = Some(if expanded {
                                     Command::Collapse(path.clone())
                                 } else {
@@ -1113,6 +1209,19 @@ impl Remote {
                                 };
                             }
                             menu::context_menu(&response, |ui| {
+                                if let Some(items) = view.group_for(&path) {
+                                    let label =
+                                        format!("{} ({})", tr!("Download", "İndir"), items.len());
+                                    if menu::Symbol::Download.row(ui, &label)
+                                        && let Some(folder) = rfd::FileDialog::new().pick_folder()
+                                    {
+                                        command = Some(Command::Request(
+                                            dir.clone(),
+                                            Action::DownloadMany(folder, items),
+                                        ));
+                                    }
+                                    return;
+                                }
                                 let dest = local.as_ref().and_then(|p| {
                                     Path::new(&path).strip_prefix(&root).ok().map(|s| p.join(s))
                                 });
@@ -1139,8 +1248,8 @@ impl Remote {
                     },
                 );
             view.offset = output.state.offset.y;
-            if let Some(path) = selection {
-                view.selected = path;
+            if let Some((path, ctrl, shift)) = selection {
+                view.select_row(path, ctrl, shift);
             }
         } else if busy {
             ui.weak(tr!("Loading…", "Yükleniyor…"));
@@ -1323,6 +1432,41 @@ mod toolbar_tests {
             dir,
             size: 0,
         }
+    }
+
+    #[test]
+    fn range_skips_empty_placeholders_and_selected_descendants() -> Result<(), &'static str> {
+        let mut v = View {
+            dir: "/".into(),
+            rows: vec![
+                entry("a", true),
+                entry("b", true),
+                entry("c", true),
+                entry("d", false),
+            ],
+            ..Default::default()
+        };
+        v.expanded("/a", vec![entry("file", false)]);
+        v.expanded("/b", Vec::new());
+        v.select_row("/c".into(), false, false);
+        v.select_row("/a".into(), false, true);
+        assert!(v.marked("/a/file"));
+        let roots = v.group_for("/a/file").ok_or("no roots")?;
+        assert_eq!(
+            &*roots,
+            &vec![
+                ("/a".to_owned(), true),
+                ("/b".to_owned(), true),
+                ("/c".to_owned(), true)
+            ]
+        );
+        v.select_row("/b".into(), true, false);
+        assert!(!v.marked("/b"));
+        v.select_row("/d".into(), true, false);
+        assert_eq!(v.group_for("/d").ok_or("no group")?.len(), 3);
+        v.select_row("/c".into(), false, false);
+        assert!(!v.marked("/a") && v.group_for("/c").is_none());
+        Ok(())
     }
 
     #[test]

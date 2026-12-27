@@ -3,6 +3,38 @@ use eframe::egui;
 use super::{Mode, SIDE_BY_SIDE_SCROLL_LERP, SideBySideScrollSource};
 use crate::{editor, nav, scroll_math, tab::Tab};
 
+/// Keep the text moving under a held pointer. `TextEdit` itself extends the
+/// selection from the original anchor using the new galley position each frame.
+pub(crate) fn scroll_selection(ui: &egui::Ui, response: &egui::Response) {
+    if !response.dragged_by(egui::PointerButton::Primary) {
+        return;
+    }
+    let Some(pos) = response.interact_pointer_pos() else {
+        return;
+    };
+    let clip = ui.clip_rect();
+    let content = response.rect;
+    let dt = ui.input(|i| i.stable_dt.min(0.05));
+    let mut delta = egui::Vec2::ZERO;
+    for axis in 0..2 {
+        // Ease in over the last few pixels, then accelerate outside the
+        // viewport. Bound the step even after a slow frame or a long pause.
+        let edge = 16.0_f32.min(clip.size()[axis] * 0.2);
+        let top = clip.min[axis] + edge - pos[axis];
+        let bottom = pos[axis] - (clip.max[axis] - edge);
+        let distance = top.max(0.) - bottom.max(0.);
+        let step = (distance * 18.).clamp(-1800., 1800.) * dt;
+        delta[axis] = step.clamp(
+            (clip.max[axis] - content.max[axis]).min(0.),
+            (clip.min[axis] - content.min[axis]).max(0.),
+        );
+    }
+    if delta != egui::Vec2::ZERO {
+        ui.scroll_with_delta_animation(delta, egui::style::ScrollAnimation::none());
+        ui.ctx().request_repaint();
+    }
+}
+
 impl Tab {
     /// Convert a heading byte offset to a preview scroll-y value.
     ///

@@ -7,11 +7,14 @@ mod credentials;
 pub(crate) mod database;
 pub(crate) mod desktop;
 pub(crate) mod drag;
+#[cfg(windows)]
+pub(crate) mod jobs;
 pub(crate) mod links;
 pub(crate) mod preview;
 mod profiles_text;
 #[cfg(windows)]
 mod recovery;
+mod rename;
 mod server;
 mod ui;
 mod vault;
@@ -231,7 +234,7 @@ enum Action {
     Take(PathBuf),
     SendMove(PathBuf),
     DownloadTree(PathBuf),
-    DownloadMany(PathBuf, Arc<Vec<String>>),
+    DownloadMany(PathBuf, DownloadItems),
     Compare(PathBuf, bool),
     UploadMany(Arc<Vec<PathBuf>>),
     Bridge(Arc<RemoteItem>),
@@ -356,6 +359,8 @@ struct View {
     filter: String,
     hidden: bool,
     selected: String,
+    marked: std::collections::HashSet<String>,
+    anchor: String,
     scroll_to_selection: bool,
     clipboard: Option<RemoteClipboard>,
 }
@@ -378,11 +383,19 @@ pub(crate) const fn clipboard_event(event: &egui::Event) -> bool {
     }
 }
 
+type DownloadItems = Arc<Vec<(String, bool)>>;
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct RemoteItem {
     pub(crate) account: String,
     pub(crate) path: String,
     pub(crate) dir: bool,
+    group: Option<DownloadItems>,
+}
+impl RemoteItem {
+    pub(crate) fn count(&self) -> usize {
+        self.group.as_ref().map_or(1, |items| items.len())
+    }
 }
 impl View {
     fn expanded(&mut self, path: &str, rows: Vec<Entry>) {
@@ -408,6 +421,8 @@ impl View {
         self.filter.clear();
         self.visible.take();
         self.hidden |= path.split('/').any(|part| part.starts_with('.'));
+        self.marked.clear();
+        self.anchor.clear();
         path.clone_into(&mut self.selected);
         self.scroll_to_selection = true;
         true
@@ -445,6 +460,7 @@ pub(crate) struct Remote {
     pub(crate) ssh: ui::ssh::Workspace,
     accounts: Vec<Account>,
     store_error: Option<String>,
+    rename_account: Option<rename::Prompt>,
     checked: bool,
     pub(crate) show_queue: bool,
     pub(crate) hide_transfers: bool,
@@ -665,11 +681,27 @@ impl Remote {
             self.message = tr!("Transfer in progress", "Aktarım sürüyor").into();
             return;
         }
-        self.queue.push_back(Job {
+        let job = Job {
             account: id.to_string(),
             path,
             action,
-        });
+        };
+        // Restoring expanded folders can queue a long tail of directory reads.
+        // A user download can pass those reads, but never a pending write.
+        if matches!(
+            job.action,
+            Action::Download(_) | Action::DownloadTree(_) | Action::DownloadMany(..)
+        ) {
+            let trailing = self
+                .queue
+                .iter()
+                .rev()
+                .take_while(|j| matches!(j.action, Action::Expand))
+                .count();
+            self.queue.insert(self.queue.len() - trailing, job);
+        } else {
+            self.queue.push_back(job);
+        }
     }
     pub(crate) fn reveal_file(&mut self, id: &str, path: &str) -> bool {
         if self.get(id).is_none() {
@@ -989,18 +1021,7 @@ fn execute(account: &Account, job: &Job, progress: &Progress) -> Result<Outcome>
             .map(Outcome::Compared);
         }
         Action::DownloadMany(dir, items) => {
-            progress.total.store(items.len(), Ordering::Relaxed);
-            progress.conflicts.count.store(
-                items.iter().filter(|n| dir.join(n).exists()).count(),
-                Ordering::Relaxed,
-            );
-            for name in items.iter() {
-                if !server::windows_component(name) {
-                    return Err(name.clone());
-                }
-                server.download_file(&join(remote_path, name), &dir.join(name), progress)?;
-                progress.completed.fetch_add(1, Ordering::Relaxed);
-            }
+            server.download_roots(account, items, dir, progress)?;
         }
         Action::DownloadTree(parent) => {
             server.download_tree(account, remote_path, parent, progress)?;
@@ -1275,6 +1296,8 @@ impl RustdownApp {
                                 v.dir.clone_from(path);
                                 v.rows = rows;
                                 v.branches.clear();
+                                v.marked.clear();
+                                v.anchor.clear();
                                 v.selected.clear();
                                 v.scroll_to_selection = false;
                                 if let Action::Reveal(file) = &j.action
@@ -1558,7 +1581,9 @@ impl Remote {
             self.failed = None;
             return;
         };
-        let action = if item.dir {
+        let action = if let Some(items) = &item.group {
+            Action::DownloadMany(dir.to_path_buf(), items.clone())
+        } else if item.dir {
             Action::DownloadTree(dir.to_path_buf())
         } else if moving {
             Action::Take(dir.join(name))
@@ -1831,6 +1856,81 @@ mod tests {
             }
         }
         assert!(app.remote.queue.is_empty() && file.exists());
+        let view = app.remote.views.get_mut(&id).ok_or("no panel")?;
+        view.rows.insert(
+            1,
+            Entry {
+                name: "images".into(),
+                dir: true,
+                size: 0,
+                modified: None,
+            },
+        );
+        view.rows.insert(
+            2,
+            Entry {
+                name: "scripts".into(),
+                dir: true,
+                size: 0,
+                modified: None,
+            },
+        );
+        view.visible.take();
+        for (modifier, names) in [
+            (egui::Modifiers::CTRL, vec!["/www/inbox", "/www/scripts"]),
+            (
+                egui::Modifiers::SHIFT,
+                vec!["/www/inbox", "/www/images", "/www/scripts"],
+            ),
+        ] {
+            let view = app.remote.views.get_mut(&id).ok_or("no panel")?;
+            view.selected.clear();
+            view.marked.clear();
+            view.anchor.clear();
+            h.settle(&mut app);
+            for (name, modifiers) in [
+                ("/www/inbox", egui::Modifiers::CTRL),
+                ("/www/scripts", modifier),
+            ] {
+                let pos = center(&h, remote(name))?;
+                h.wait(0.6);
+                h.hover(&mut app, pos);
+                for pressed in [true, false] {
+                    h.frame_modified(
+                        &mut app,
+                        vec![egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers,
+                        }],
+                        modifiers,
+                    );
+                }
+                assert!(
+                    app.remote.queue.is_empty(),
+                    "Selection must not expand folders"
+                );
+            }
+            h.settle(&mut app);
+            let from = center(&h, remote("/www/inbox"))?;
+            let to = center(&h, local(&dest))?;
+            h.drag(&mut app, from, to - from);
+            let job = app.remote.queue.pop_front().ok_or("missing group")?;
+            let Action::DownloadMany(folder, items) = job.action else {
+                return Err("expected group".into());
+            };
+            assert_eq!(folder, dest);
+            assert_eq!(
+                items
+                    .iter()
+                    .filter(|t| t.1)
+                    .map(|t| t.0.as_str())
+                    .collect::<Vec<_>>(),
+                names
+            );
+            assert!(app.remote.queue.is_empty());
+        }
         // Dwell without releasing the mouse, then drop onto a nested child.
         let from = center(&h, remote("/www/out.txt"))?;
         let to = center(&h, local(&dest))?;
@@ -1866,6 +1966,22 @@ mod tests {
         assert!(matches!(j.action, Action::Expand) && j.path == "/www/inbox");
         h.button(&mut app, to, egui::PointerButton::Primary, false);
         Ok(())
+    }
+
+    #[test]
+    fn downloads_can_pass_pending_expansions_but_not_writes() {
+        let mut remote = Remote::default();
+        let a = Account::new();
+        let id = a.id.clone();
+        remote.accounts.push(a);
+        remote.enqueue(&id, "/dir".into(), Action::Expand);
+        remote.enqueue(&id, "/note".into(), Action::Upload("test.txt".into()));
+        remote.enqueue(&id, "/dir/sub".into(), Action::Expand);
+        remote.enqueue(&id, "/dir/sub/child".into(), Action::Expand);
+        remote.enqueue(&id, "/dir".into(), Action::DownloadTree("dest".into()));
+        assert!(matches!(remote.queue[1].action, Action::Upload(_)));
+        assert!(matches!(remote.queue[2].action, Action::DownloadTree(_)));
+        assert_eq!(remote.queue[3].path, "/dir/sub");
     }
 
     #[test]
@@ -2920,6 +3036,41 @@ mod tests {
                     .relocate(&a, &nested, &join(&sub, "upload"), true, &progress)
                     .is_err()
             );
+            let grouped = tempfile::tempdir().map_err(err)?;
+            let selected = vec![
+                (nested.clone(), true),
+                (dest_dir.clone(), true),
+                (file.clone(), false),
+            ];
+            client.download_roots(&a, &selected, grouped.path(), &progress)?;
+            let local_root = grouped.path().join("upload");
+            assert!(local_root.join("child/empty").is_dir());
+            assert_eq!(
+                fs::read(grouped.path().join("dest/upload/child/.hidden")).map_err(err)?,
+                b"sample"
+            );
+            assert_eq!(
+                fs::read(grouped.path().join("Şirket.txt")).map_err(err)?,
+                b"edited"
+            );
+            fs::write(local_root.join("note.txt"), b"local").map_err(err)?;
+            fs::write(local_root.join("keep.txt"), b"keep").map_err(err)?;
+            *progress.conflicts.policy.lock().map_err(err)? = Some(server::Decision::Replace);
+            client.download_tree(&a, &nested, &local_root, &progress)?;
+            assert!(!local_root.join("upload").exists());
+            assert_eq!(
+                fs::read(local_root.join("note.txt")).map_err(err)?,
+                bytes.as_ref()
+            );
+            assert_eq!(fs::read(local_root.join("keep.txt")).map_err(err)?, b"keep");
+            fs::write(local_root.join("note.txt"), b"local").map_err(err)?;
+            client.download_roots(&a, &selected, grouped.path(), &progress)?;
+            assert_eq!(
+                fs::read(local_root.join("note.txt")).map_err(err)?,
+                bytes.as_ref()
+            );
+            assert_eq!(fs::read(local_root.join("keep.txt")).map_err(err)?, b"keep");
+            *progress.conflicts.policy.lock().map_err(err)? = None;
             let copy_file = join(&dest_dir, "Şirket.txt");
             client.relocate(&a, &file, &copy_file, true, &progress)?;
             assert_eq!(
@@ -3032,6 +3183,7 @@ mod tests {
                         account: origin.id.clone(),
                         path: note.clone(),
                         dir: false,
+                        group: None,
                     })),
                 };
                 let mut stage = Progress::default();

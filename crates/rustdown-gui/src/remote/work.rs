@@ -483,7 +483,7 @@ enum Dialog {
         focus: bool,
     },
     Remove(Profile, bool),
-    Folder(Kind, String, String),
+    Folder(Kind, String, String, bool),
     RemoveFolder(Kind, String),
     Import(Vec<Profile>, usize),
     Close,
@@ -493,6 +493,7 @@ enum Dialog {
 pub(crate) struct Workspace {
     pub(super) book: Book,
     panels: [Panel; 3],
+    rename: Option<super::rename::Prompt>,
     dialog: Option<Dialog>,
     editing_profile: Option<String>,
     editing_port: String,
@@ -522,6 +523,13 @@ pub(crate) struct Workspace {
     expand: Option<u64>,
 }
 impl Workspace {
+    pub(crate) fn rename_tab(&mut self, id: u64) {
+        if let Some(session) = self.sessions.get(&id) {
+            let p = &session.profile;
+            self.rename = Some(super::rename::Prompt::new(&p.id, &p.name));
+        }
+    }
+
     pub(crate) fn tab_heading(&self, id: u64) -> Option<(Kind, &str)> {
         self.sessions
             .get(&id)
@@ -542,7 +550,10 @@ impl Workspace {
         }
     }
     pub(crate) const fn modal(&self) -> bool {
-        self.dialog.is_some() || self.upload.is_some() || !self.error.is_empty()
+        self.dialog.is_some()
+            || self.rename.is_some()
+            || self.upload.is_some()
+            || !self.error.is_empty()
     }
     fn save(&mut self, mut p: Profile) {
         if !p.remember {
@@ -721,6 +732,49 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn f2_renames_only_the_focused_profile_without_reconnecting() -> Result<()> {
+        use crate::test_harness::Harness;
+        let key = |key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for page in [SidebarPage::Rdp, SidebarPage::Vnc, SidebarPage::Browser] {
+            let mut app = RustdownApp::default();
+            let mut h = Harness::with_sidebars();
+            let kind = Kind::page(page);
+            let mut p = Profile::quick(kind, "lab.example")?;
+            p.group = "Test/Lab".into();
+            p.remember = true;
+            p.password = "fixture".into();
+            app.remote.work.save(p.clone());
+            app.show_sidebar_page(page);
+            h.click_text(&mut app, &tree::label(&p));
+            h.frame(&mut app, vec![key(egui::Key::F2)]);
+            assert!(app.remote.work.rename.is_some());
+            let mut frame = |events| {
+                let mut input = crate::diagnostics::diagnostics_raw_input();
+                input.events = events;
+                let _ = h.ctx.run(input, |ctx| app.workspace_finish(ctx));
+            };
+            frame(vec![]);
+            frame(vec![]);
+            frame(vec![egui::Event::Text("Çalışma".into())]);
+            frame(vec![key(egui::Key::Enter)]);
+            let work = &app.remote.work;
+            let saved = &work.book.items[0];
+            assert_eq!(saved.name, "Çalışma");
+            assert_eq!(saved.id, p.id);
+            assert_eq!(saved.group, p.group);
+            assert_eq!(saved.address(), p.address());
+            assert!(saved.password == p.password);
+            assert!(work.sessions.is_empty() && !work.modal());
+        }
+        Ok(())
+    }
     #[test]
     fn workspace_panels_and_connection_tabs_preserve_documents() -> Result<()> {
         let mut app = RustdownApp::default();
