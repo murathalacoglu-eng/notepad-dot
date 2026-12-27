@@ -33,7 +33,26 @@ pub(crate) fn contains(path: &Path) -> bool {
             parent == dir
                 || crate::explorer_fs::display_path(parent)
                     .eq_ignore_ascii_case(&crate::explorer_fs::display_path(&dir))
+                // The recent-files list receives canonical paths. On Windows TEMP
+                // and portable roots can use an 8.3 alias for the same directory.
+                || dir.canonicalize().is_ok_and(|root| {
+                    parent == root || parent.canonicalize().is_ok_and(|p| p == root)
+                })
         })
+}
+
+#[test]
+fn only_the_real_notes_directory_is_excluded_from_history() -> io::Result<()> {
+    let note = create()?;
+    let dir = directory()?;
+    let other = tempfile::tempdir()?;
+    let unrelated = other.path().join("Notes");
+    fs::create_dir(&unrelated)?;
+    assert!(contains(&note.canonicalize()?));
+    assert!(contains(&dir.join("..").join("Notes").join("example.md")));
+    assert!(!contains(&unrelated.join("example.md")));
+    assert!(!contains(&dir.join("example.txt")));
+    Ok(())
 }
 
 pub(crate) fn valid_name(name: &str) -> bool {
