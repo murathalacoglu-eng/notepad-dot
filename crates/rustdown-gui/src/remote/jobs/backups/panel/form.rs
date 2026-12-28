@@ -1,5 +1,5 @@
 use super::{Batch, Book, Center, DANGER, Database, ScrollArea, Ui, block, save_button};
-use crate::remote::jobs::{Result, backups::files, runner};
+use crate::remote::jobs::{Result, backups::files, runner, ui::pick_folder};
 use crate::ui_style::controls::Controls as _;
 use std::{collections::BTreeSet, path::Path, sync::mpsc};
 
@@ -224,7 +224,7 @@ impl Form {
                         .desired_width((ui.available_width() - 248.).clamp(156., 455.)),
                 );
                 if ui.button("Klasör seç").clicked()
-                    && let Some(dir) = rfd::FileDialog::new().pick_folder()
+                    && let Some(dir) = pick_folder(&b.folder)
                 {
                     b.folder = dir.display().to_string();
                 }

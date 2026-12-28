@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs,
     io::{self, Write as _},
-    path::Path,
+    path::{Path, PathBuf},
     time::SystemTime,
 };
 
@@ -17,16 +17,17 @@ pub(super) struct Saved {
     modified: Option<SystemTime>,
 }
 
-fn check_dir(dir: &Path) -> Result<bool> {
+pub(super) fn check_dir(dir: &Path) -> Result<bool> {
+    use std::os::windows::fs::MetadataExt as _;
     match dir.symlink_metadata() {
-        Ok(m) if m.is_dir() && !m.is_symlink() => Ok(true),
+        Ok(m) if m.is_dir() && m.file_attributes() & 0x400 == 0 => Ok(true),
         Ok(_) => Err("Notlar için gerçek bir klasör gerekli.".into()),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(err(e)),
     }
 }
 
-pub(super) fn collect(dir: &Path) -> Result<Vec<Saved>> {
+pub(super) fn collect(dir: &Path, drafts: bool) -> Result<Vec<Saved>> {
     let mut notes = Vec::new();
     if !check_dir(dir)? {
         return Ok(notes);
@@ -35,7 +36,7 @@ pub(super) fn collect(dir: &Path) -> Result<Vec<Saved>> {
     for entry in fs::read_dir(dir).map_err(err)? {
         let entry = entry.map_err(err)?;
         let file = entry.path();
-        if !crate::is_markdown_path(&file) {
+        if !drafts && !crate::is_markdown_path(&file) {
             continue;
         }
         let m = file.symlink_metadata().map_err(err)?;
@@ -63,10 +64,13 @@ pub(super) fn collect(dir: &Path) -> Result<Vec<Saved>> {
     Ok(notes)
 }
 
-pub(super) fn validate(notes: &[Saved]) -> Result<()> {
+pub(super) fn validate(notes: &[Saved], drafts: bool) -> Result<()> {
     let mut seen = std::collections::HashSet::new();
     for note in notes {
-        if !crate::notes::valid_name(&note.name) || !seen.insert(note.name.to_lowercase()) {
+        if !crate::tab::valid_document_name(&note.name)
+            || (!drafts && !crate::notes::valid_name(&note.name))
+            || !seen.insert(note.name.to_lowercase())
+        {
             return Err("Geçersiz veya yinelenen not adı.".into());
         }
         STANDARD
@@ -76,9 +80,10 @@ pub(super) fn validate(notes: &[Saved]) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn merge(dir: &Path, notes: &[Saved]) -> Result<()> {
+pub(super) fn merge(dir: &Path, notes: &[Saved]) -> Result<Vec<(String, PathBuf)>> {
+    let mut targets = Vec::new();
     if notes.is_empty() {
-        return Ok(());
+        return Ok(targets);
     }
     if !check_dir(dir)? {
         fs::create_dir_all(dir).map_err(err)?;
@@ -95,8 +100,12 @@ pub(super) fn merge(dir: &Path, notes: &[Saved]) -> Result<()> {
             let target = if number == 1 {
                 dir.join(&note.name)
             } else {
+                let suffix = Path::new(&note.name)
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .map_or_else(String::new, |s| format!(".{s}"));
                 let name = format!(
-                    "{} ({number}).md",
+                    "{} ({number}){suffix}",
                     stem.chars().take(110).collect::<String>()
                 );
                 if names.contains(&name.to_lowercase()) {
@@ -108,6 +117,7 @@ pub(super) fn merge(dir: &Path, notes: &[Saved]) -> Result<()> {
             match target.symlink_metadata() {
                 Ok(m) => {
                     if m.is_file() && m.len() == data.len() as u64 && read(&target)? == data {
+                        targets.push((note.name.clone(), target));
                         break;
                     }
                     number += 1;
@@ -122,9 +132,10 @@ pub(super) fn merge(dir: &Path, notes: &[Saved]) -> Result<()> {
             if let Some(t) = note.modified {
                 file.as_file().set_modified(t).map_err(err)?;
             }
-            file.persist_noclobber(target).map_err(err)?;
+            file.persist_noclobber(&target).map_err(err)?;
+            targets.push((note.name.clone(), target));
             break;
         }
     }
-    Ok(())
+    Ok(targets)
 }

@@ -541,6 +541,67 @@ fn single_click_then_copy_targets_the_file_and_double_click_opens_it() -> std::i
     Ok(())
 }
 
+#[test]
+fn right_click_copies_mouse_selection() -> Result<(), &'static str> {
+    use egui::{
+        PointerButton::{Primary, Secondary},
+        vec2,
+    };
+    for mode in [Mode::Raw, Mode::Edit] {
+        let mut window = Window::new("copy-selection");
+        let mut app = window.app(&UserPreferences::default());
+        app.mode = mode;
+        let line = "abcçdefgğhiıjklmnoöprsştuüvyz";
+        app.tab_mut().doc.text = Arc::new(line.to_owned());
+        let output = window.frames(&mut app, vec![]);
+        let rect = crate::test_harness::find_text(&output, line).ok_or("editor")?;
+        let start = rect.left_center() + vec2(8., 0.);
+        let end = start + vec2(87., 0.);
+        let button = |pos, button, pressed| Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let _ = window.frame(&mut app, vec![Event::PointerMoved(start)]);
+        let _ = window.frame(&mut app, vec![button(start, Primary, true)]);
+        let _ = window.frame(&mut app, vec![Event::PointerMoved(end)]);
+        let _ = window.frame(&mut app, vec![button(end, Primary, false)]);
+        let selected = app.editor_selection(&window.ctx);
+        assert!(selected.len() > 2);
+        let expected: String = line
+            .chars()
+            .skip(selected.start)
+            .take(selected.len())
+            .collect();
+        let menu = window.click_with(&mut app, start.lerp(end, 0.5), Secondary);
+        assert_eq!(app.editor_selection(&window.ctx), selected);
+        let copy = crate::test_harness::find_text(&menu, crate::shortcuts::name(&AppCommand::Copy))
+            .ok_or("Copy")?
+            .center();
+        let _ = window.frame(&mut app, vec![Event::PointerMoved(copy)]);
+        let _ = window.frame_after(&mut app, vec![button(copy, Primary, true)], 0.05);
+        let mut commands = window
+            .frame_after(&mut app, vec![button(copy, Primary, false)], 0.05)
+            .platform_output
+            .commands;
+        // The popup dismisses first. The editor may need another frame
+        // to regain focus before it can consume the queued Copy command.
+        for _ in 0..3 {
+            commands.extend(window.frame(&mut app, vec![]).platform_output.commands);
+        }
+        assert!(
+            commands
+                .iter()
+                .any(|c| matches!(c,egui::OutputCommand::CopyText(text) if text==&expected)),
+            "expected {expected:?}, got {commands:?}, selection {:?}",
+            app.editor_selection(&window.ctx)
+        );
+        assert_eq!(app.tab().doc.text.as_str(), line);
+    }
+    Ok(())
+}
+
 /// The explorer's context menus are drawn like the other popups: items
 /// 30 apart at the shared text column, after the lead column only in the
 /// root's menu (its "Show all files" check item).

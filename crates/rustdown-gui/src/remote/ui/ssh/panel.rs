@@ -64,21 +64,19 @@ impl RustdownApp {
             return;
         };
         let available = ctx.available_rect().height();
-        if ctx.input(|i| i.viewport().minimized == Some(true)) || available < 100. {
+        if crate::split::hidden(ctx) {
             return;
         }
         // egui persists the clamped size even when only the window shrank.
         // Keep the user's normal split separate from a maximized console.
-        let normal = egui::Id::new("ssh_console");
+        let normal = crate::split::remember(ctx, "ssh_console");
         let large = self.remote.ssh.large;
-        let clipped = egui::containers::panel::PanelState::load(ctx, normal)
-            .filter(|s| !large && s.rect.height() > available);
         let panel = if large {
             egui::TopBottomPanel::bottom("ssh_console_max")
                 .exact_height((available - 4.).max(100.))
                 .resizable(false)
         } else {
-            egui::TopBottomPanel::bottom(normal)
+            egui::TopBottomPanel::bottom(normal.id)
                 .resizable(true)
                 .default_height(265.)
                 .min_height(138.)
@@ -86,7 +84,7 @@ impl RustdownApp {
         let mut cmd = false;
         let mut files = false;
         let mut edit = None;
-        let output = panel.show(ctx, |ui| {
+        panel.show(ctx, |ui| {
             let w = &mut self.remote.ssh;
             ui.horizontal(|ui| {
                 cmd = ui
@@ -239,11 +237,6 @@ impl RustdownApp {
                 ctx.request_repaint();
             }
         });
-        if let Some(state) = clipped
-            && output.response.rect.height() >= available - 1.
-        {
-            ctx.data_mut(|data| data.insert_persisted(normal, state));
-        }
         if let Some(key) = edit {
             self.remote.ssh_edit(&key);
         }

@@ -25,6 +25,8 @@ use crate::{
 };
 
 const SESSION_FILE: &str = "session.toml";
+#[cfg(windows)]
+pub(crate) mod backup;
 /// How long after a change the session is written (typing goes on).
 const SAVE_DELAY_SECONDS: f64 = 2.0;
 
@@ -38,7 +40,7 @@ struct SessionFile {
 }
 
 /// One tab of the session.
-#[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 struct SessionTab {
     codec: String,
@@ -84,22 +86,30 @@ fn write_session(dir: &Path, tabs: &[Tab], active: usize) -> std::io::Result<()>
             fs::write(dir.join(name), doc.text.as_bytes())?;
             kept.insert(name.clone());
         }
-        session.tabs.push(SessionTab {
-            codec: tab.encoding.label().to_string(),
-            source_codec: tab
-                .original_encoding
-                .map_or_else(String::new, |c| c.label().to_string()),
-            path: doc
-                .path
-                .as_deref()
-                .map(|path| path.to_string_lossy().into_owned()),
-            base_hash: (doc.dirty && doc.path.is_some()).then(|| simple_hash(&doc.base_text)),
-            unsaved,
-            crlf: doc.line_ending == EndOfLine::CrLf,
-            mode: tab.mode.as_str().to_owned(),
-        });
+        session.tabs.push(describe(tab, unsaved));
     }
     let text = toml::to_string_pretty(&session).map_err(std::io::Error::other)?;
+    save_manifest(dir, &text, &kept)
+}
+
+fn describe(tab: &Tab, unsaved: Option<String>) -> SessionTab {
+    let doc = &tab.doc;
+    SessionTab {
+        codec: tab.encoding.label().to_string(),
+        source_codec: tab
+            .original_encoding
+            .map_or_else(String::new, |c| c.label().to_string()),
+        path: doc
+            .path
+            .as_deref()
+            .map(|path| path.to_string_lossy().into_owned()),
+        base_hash: (doc.dirty && doc.path.is_some()).then(|| simple_hash(&doc.base_text)),
+        unsaved,
+        crlf: doc.line_ending == EndOfLine::CrLf,
+        mode: tab.mode.as_str().to_owned(),
+    }
+}
+fn save_manifest(dir: &Path, text: &str, kept: &HashSet<String>) -> std::io::Result<()> {
     // Whole or not at all: a new file, then renamed over the old one.
     let file = dir.join(SESSION_FILE);
     let temporary = dir.join(format!("{SESSION_FILE}.new"));
@@ -191,7 +201,15 @@ fn restore_tab(entry: SessionTab, unsaved: Option<String>) -> Option<Tab> {
     if let Some(text) = unsaved
         && text != *tab.doc.text
     {
-        if tab.reader.is_some() {
+        if tab.reader.is_some()
+            || (entry
+                .unsaved
+                .as_deref()
+                .is_some_and(|s| s.starts_with("tab-portable-"))
+                && entry
+                    .base_hash
+                    .is_none_or(|hash| hash != simple_hash(&tab.doc.base_text)))
+        {
             // Preserve unsaved edits separately if the backing file has grown.
             let mut recovered = Tab::default();
             recovered.init_document(None, text, None);

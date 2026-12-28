@@ -686,7 +686,7 @@ _=>format!("CREATE TYPE {name} AS ENUM ({});",self.input.other)}}
 Task::Check=>"PRAGMA integrity_check;\nPRAGMA foreign_key_check;\nPRAGMA encoding;\nPRAGMA journal_mode;".into(),
 Task::View=>{
 
-ui.add(TextEdit::multiline(&mut self.input.body).code_editor().hint_text("SELECT …").desired_width(f32::INFINITY));
+crate::ui_style::paste::literal(&ui.add(TextEdit::multiline(&mut self.input.body).code_editor().hint_text("SELECT …").desired_width(f32::INFINITY)));
 format!("CREATE {}VIEW {target} AS\n{};",["","OR REPLACE ","MATERIALIZED "][self.input.mode],self.input.body.trim_end_matches(';'))
 }
 Task::Manage=>{
@@ -745,7 +745,7 @@ _=>"SHOW ENGINES;\nSHOW CHARACTER SET;\nSHOW COLLATION;".into()
 }}
 Task::Code=>{
 
-if self.input.mode<3{ui.add(TextEdit::multiline(&mut self.input.body).code_editor().hint_text("RETURNS … / BEGIN … END / AFTER INSERT ON …").desired_width(f32::INFINITY));}
+if self.input.mode<3{crate::ui_style::paste::literal(&ui.add(TextEdit::multiline(&mut self.input.body).code_editor().hint_text("RETURNS … / BEGIN … END / AFTER INSERT ON …").desired_width(f32::INFINITY)));}
 let kind=ops[self.input.mode];
 let args=if self.input.mode==0{String::new()}else{format!("({})",self.input.other)};
 if self.input.mode>=3{return format!("{kind} {target}{args};")}

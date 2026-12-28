@@ -281,7 +281,7 @@ impl RustdownApp {
     }
     pub(super) fn transfer_panel(&mut self, ctx: &egui::Context) {
         let r = &mut self.remote;
-        if !r.panel_visible() || self.focus_mode {
+        if !r.panel_visible() || self.focus_mode || crate::split::hidden(ctx) {
             return;
         }
         let expanded = r.show_queue;
@@ -289,8 +289,9 @@ impl RustdownApp {
         let mut expand = false;
         let mut retry = false;
         let height = (ctx.available_rect().height() * 0.6).max(78.);
+        let split = crate::split::remember(ctx, "transfer_details");
         let panel = if expanded {
-            egui::TopBottomPanel::bottom("transfer_details")
+            egui::TopBottomPanel::bottom(split.id)
                 .resizable(true)
                 .default_height(168.)
                 .height_range(78.0..=height)

@@ -282,13 +282,14 @@ impl RustdownApp {
                                 .hint_text(tr!("Name", "Ad"))
                                 .char_limit(64),
                         );
-                        ui.add(
+                        let content = ui.add(
                             egui::TextEdit::multiline(body)
                                 .hint_text("Tab → «1» → «2»")
                                 .code_editor()
                                 .desired_rows(4)
                                 .char_limit(16384),
                         );
+                        crate::ui_style::paste::literal(&content);
                         ui.horizontal(|ui| {
                             let ok = !body.trim().is_empty()
                                 && !name.is_empty()

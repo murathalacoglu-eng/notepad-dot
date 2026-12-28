@@ -394,7 +394,8 @@ impl Browser {
         {
             return;
         }
-        egui::SidePanel::right(ui.id().with(("inspector", self.view)))
+        let split = crate::split::remember(ui.ctx(), ui.id().with(("inspector", self.view)));
+        egui::SidePanel::right(split.id)
             .default_width(286.)
             .min_width(205.)
             .max_width(415.)

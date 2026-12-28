@@ -668,7 +668,9 @@ impl Page {
         }
         let closed = self.studio.closed;
         let height = ui.available_height().max(90.);
-        let panel = egui::TopBottomPanel::bottom(egui::Id::new(("db_sql_inspector", id, closed)))
+        let split =
+            crate::split::remember(ui.ctx(), egui::Id::new(("db_sql_inspector", id, closed)));
+        let panel = egui::TopBottomPanel::bottom(split.id)
             .resizable(!closed)
             .default_height(if closed { 30. } else { height * 0.36 })
             .min_height(34.)

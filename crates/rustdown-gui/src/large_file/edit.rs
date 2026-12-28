@@ -206,6 +206,7 @@ impl Edit {
                         .desired_rows(15)
                         .desired_width(f32::INFINITY)
                         .show(ui);
+                    crate::ui_style::paste::literal(&edit.response);
                     edit.state.clear_undoer();
                     crate::app_scroll::scroll_selection(ui, &edit.response);
                     if edit.response.changed() {

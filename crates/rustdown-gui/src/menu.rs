@@ -144,6 +144,7 @@ pub(crate) enum Mark {
 /// Stable action identities, independent of the active translation.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Symbol {
+    SiteKey,
     Settings,
     Keyboard,
     Language,
@@ -201,6 +202,19 @@ impl Symbol {
     pub(crate) fn draw(self, painter: &Painter, center: Pos2, color: Color32) {
         // Segoe Fluent Icons and MDL2, with a text fallback for older systems.
         let (code, fallback) = match self {
+            Self::SiteKey => {
+                let stroke = Stroke::new(1.65, color);
+                let at = |x, y| center + egui::vec2(x, y);
+                painter.circle_stroke(at(-4., 0.), 3.3, stroke);
+                for (a, b) in [
+                    ((-0.7, 0.), (7., 0.)),
+                    ((4., 0.), (4., 2.5)),
+                    ((7., 0.), (7., 3.5)),
+                ] {
+                    painter.line_segment([at(a.0, a.1), at(b.0, b.1)], stroke);
+                }
+                return;
+            }
             Self::Settings => ('\u{e713}', "⚙"),
             Self::Keyboard => ('\u{e765}', "⌨"),
             Self::Language => ('\u{e774}', "A"),
@@ -1130,6 +1144,31 @@ impl RustdownApp {
         ) {
             self.close_to_tray = !self.close_to_tray;
             self.save_preferences();
+        }
+        #[cfg(windows)]
+        {
+            let label = tr!("Enhance Windows CMD", "Windows CMD özelliklerini geliştir");
+            if matches(label) {
+                let current = crate::terminal::integration::enabled();
+                let enabled = matches!(current, Ok(true));
+                if plain_row(ui, label, Mark::Check(enabled)) {
+                    let result =
+                        current.and_then(|on| crate::terminal::integration::configure(!on));
+                    let text = match result {
+                        Ok(()) if enabled => tr!(
+                            "Windows CMD integration disabled.",
+                            "Windows CMD özellikleri kapatıldı."
+                        ),
+                        Ok(()) => tr!(
+                            "Open a new CMD window to use the features.",
+                            "Yeni CMD pencerelerinde özellikler etkin."
+                        ),
+                        Err(error) => crate::terminal::integration::message(&error),
+                    };
+                    self.notify(ui.ctx(), text);
+                    ui.close();
+                }
+            }
         }
         self.windows_help_menu_items(ui, matches, query.is_empty());
         if query.is_empty() {

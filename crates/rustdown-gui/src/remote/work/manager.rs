@@ -12,7 +12,12 @@ fn group_name(g: &str) -> &str {
 fn sub(g: &str, name: &str) -> String {
     clean_group(&format!("{g}/{name}"))
 }
-fn field(ui: &mut Ui, label: &str, value: &mut String, password: bool) -> egui::Response {
+pub(super) fn field(
+    ui: &mut Ui,
+    label: &str,
+    value: &mut String,
+    password: bool,
+) -> egui::Response {
     ui.weak(label);
     ui.add(
         TextEdit::singleline(value)
@@ -838,6 +843,7 @@ impl Workspace {
                             }
                         });
                         if p.kind == Kind::Browser {
+                            ui.weak(tr!("Remember this password to include it in encrypted backups. WebView2-only passwords stay on this PC.","Şifreli yedeğe eklemek için Parolayı hatırla seçeneğini işaretleyin. Yalnız WebView2’deki parolalar bu bilgisayarda kalır."));
                             browsers(ui, &mut p.open);
                             if !p.group.is_empty() {
                                 ui.check(

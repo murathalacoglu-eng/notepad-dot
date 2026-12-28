@@ -46,6 +46,8 @@ Ortak tema `crates/rustdown-gui/src/ui_style.rs` içinde kurulur. Renk, kenarlı
 | Özet | Kartları karşılaştırılabilir az sayıda değer için kullanın. Aynı satırdaki simgelerin, başlıkların ve değerlerin başlangıcını hizalayın. |
 | Boş durum | `fluent::empty_state` ile hiçbir kayıt eklenmemiş olması, aramada sonuç bulunmaması ve yükleme hatalarını ayrı gösterin. İlk kullanımda doğrudan eylem sunun. |
 | Formlar | Kısa etiketleri aynı hizada tutun. İçerik kayarken ana işlem görünür kalsın. Uzun metinler diğer eylemleri pencere dışına itmesin. |
+| Klasör seçimi | Seçiciyi alanın o anki tam yolunda açın. Klasör henüz yoksa en yakın mevcut üst klasörü kullanın. Geçerli başlangıç yolu yoksa seçimi Windows'a bırakın. İptal edildiğinde alanı değiştirmeyin. Görevler içinde `remote/jobs/ui.rs` dosyasındaki `pick_folder` işlevini kullanın. |
+| Boyutlandırılabilir panel | `split::remember` ile panel kimliğini oluşturun ve dönen nesneyi panel çizimi sonuna kadar saklayın. Yalnızca kullanıcı ayırıcıyı sürüklediğinde tercih değişsin. Küçültme, geçici alan darlığı ve tam ekrandan dönüşte önceki boyutu kontrol edin. |
 
 ## Görsel kontrol
 
@@ -56,3 +58,7 @@ Arama başlığı sabit olan menülerde `ui.set_max_height` çağrısını ilk s
 3. Boş liste, dolu liste ve arama sonucu görünümlerini açın. Seçim yapınca satırların konumu değişmemeli.
 4. Veritabanında uzun bir nesne adı, Türkçe metin, NULL, sayısal alan ve çok satırlı bir tanım deneyin. Gösterim için yapılan biçimlendirme özgün SQL'i değiştirmemeli.
 5. Testlerde örnek veriler kullanın. Ekran görüntülerini paylaşmadan önce kişisel dosya adlarını ve bağlantı bilgilerini kontrol edin.
+
+## Metin girişi
+
+Formlarda yapıştırılan parçanın dışındaki boşluklar ortak `ui_style::paste` katmanında temizlenir. Elle girilen metne ve iç boşluklara dokunmayın. Kod, komut ve ham veri editörlerinde boşluklar anlamlıdır. Bu alanların yanıtını her karede `ui_style::paste::literal` ile işaretleyin. Belge üzerinde sağ tıklamak mevcut seçimi korumalıdır.

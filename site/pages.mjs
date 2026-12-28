@@ -16,7 +16,7 @@ export function faq(t){
     [t('Klasörde dosya adını nasıl ararım?','How do I find a file by name?'),t('Ctrl+Shift+F ile Klasörler panelindeki kutuya geçin. Dosya adının bir bölümünü yazın. Açmak için dosya adına veya yoluna tıklayın.','Press Ctrl+Shift+F in a local folder and type part of the file name. Click the name or its containing folder path to open the file.')],
     [t('Dosyalarım bir sunucuya gönderiliyor mu?','Where do my files go?'),t('Yerel dosyaları çevrimdışı düzenleyebilirsiniz. Klasör yüklerken varsayılan seçenek Bir kez yükle olur. Yerel klasörle eşleştir seçeneğini açarsanız Notepad. çalışırken yerel kayıtlar seçtiğiniz sunucudaki dosyaların üzerine yazılır. FTP veriyi ve parolayı açık gönderir. Mümkünse SFTP veya FTPS seçin.','You can edit files offline. Folder uploads default to Upload once. If you choose Link local folder, later saves overwrite the matching files on your server while Notepad. is open. FTP sends data and passwords in clear text. Prefer SFTP or FTPS when available.')],
     [t('Tabloda düzenlediğim değer ne zaman kaydedilir?','When does a table edit take effect?'),t('Mevcut bir kayıtta düzenlenebilir hücreden çıkınca değişen alan otomatik kaydedilir. Yeni satırlar, silme, toplu yapıştırma ve yapı değişiklikleri için önce onayınız istenir.','When you leave an editable cell in an existing row, the changed field saves automatically. Inserts, deletes, bulk pastes and schema edits require review.')],
-    [t('Web formunda kaydettiğim parola bağlantı yedeğine girer mi?','Does my connection backup include web form passwords?'),t('Hayır. Gömülü tarayıcının web formu parolalarını ve çerezlerini WebView2 kendi profilinde saklar. Bağlantıya ayrıca eklediğiniz parola, parolaları dahil ettiğiniz bir bağlantı yedeğine girer.','No. WebView2 manages form passwords and cookies in its own profile. Only passwords you add directly to saved connections can be included in a connection export.')],
+    [t('Site parolalarımı nasıl yedeklerim?','How do I back up website logins?'),t('Tarayıcıda siteyi açın ve adres çubuğundaki anahtarla girişi kaydedin. Şifreli uygulama yedeği bu girişleri içerir. Düz metin bağlantı listesinde görünmezler. Yalnız WebView2 içinde kayıtlı parolalar ve çerezler yerel kalır.','Open the site in the browser and save the login with the key icon. Encrypted application backups include these logins. Plain text connection exports omit them. WebView2-only passwords and cookies stay local.')],
     [t('PDF çıktısı için Edge gerekli mi?','Do I need Edge for PDF export?'),t('Edge veya Chrome kuruluysa normal belgeleri PDF olarak kaydedebilir ve Mermaid diyagramlarını görüntüleyebilirsiniz. Büyük dosya modunda PDF çıktısı kapalıdır.','Either Edge or Chrome can export regular documents to PDF and render Mermaid diagrams. PDF export is disabled in large file mode.')]
   ]
 }
@@ -138,7 +138,7 @@ export function renderGuide({t,tr,docs,md,download,icon,repo,home}) {
 
 **Remember last area** is on by default. The editor reuses the coordinates in this session and captures fresh content. Press Esc to cancel. Captures are local.
 
-Clipboard history starts enabled and holds 10 entries for up to 60 minutes in memory by default. Items over 2 MB are skipped. Turn it off before copying sensitive information. Windows clipboard history is managed separately.`))+`<a href="/notepad-dot/capture-editor.png"><img class="capture-editor" src="/notepad-dot/capture-editor.png" width="1040" height="770" loading="lazy" alt="${t('Seçimin yanında çizim araçları ve altında kopyalama, kaydetme ve yazdırma düğmeleri','Drawing tools beside a selection, with copy, save and print actions below it')}"></a>`],
+Clipboard history starts enabled and holds 20 entries for up to 120 minutes in memory by default. Items over 2 MB are skipped. Turn it off before copying sensitive information. Windows clipboard history is managed separately.`))+`<a href="/notepad-dot/capture-editor.png"><img class="capture-editor" src="/notepad-dot/capture-editor.png" width="1040" height="770" loading="lazy" alt="${t('Seçimin yanında çizim araçları ve altında kopyalama, kaydetme ve yazdırma düğmeleri','Drawing tools beside a selection, with copy, save and print actions below it')}"></a>`],
     ['tasks',t('Görevler, Git ve CMD','Tasks, Git and CMD'),md(t(docs.tasks.split('## Programı başka bilgisayara taşıyın')[0],
       `Choose **Tasks** in the status bar. Use the **+** menu to start a new task.
 
@@ -152,7 +152,7 @@ Schedules use local time and run while the application is open. Missed runs are 
 
 In **Settings → Backup and restore**, create an encrypted application backup. Keep the password separately. Restore the file on the other PC, review what will change, then restart the application. Check paths before enabling restored tasks.
 
-The backup includes notes, preferences, saved connection profiles, vault passwords, Quick Access and tasks. Browser cookies and website logins, external SSH keys, Git credentials, projects and database dump files need separate transfer.`))],
+The backup includes notes, drafts, open text buffers, preferences, saved connection profiles, website logins saved with the key icon, vault passwords, Quick Access, jobs, command history and recovery copies. You can include your own UTF-8 password CSV with url, username and password columns. This adds browser profiles to the backup. WebView2-only credentials, cookies, external SSH keys, Git credentials, project folders and external database dumps need separate transfer. Restoring scheduled runs and Windows CMD integration requires a separate choice.`))],
     ['database',t('DB ile veritabanı yönetimi','Managing databases in DB'),md(t(
       `**İlk deneme** · Sağdaki **DB** sekmesine gidin. **Yeni SQLite oluştur** ile boş bir dosya oluşturun. Mevcut bir dosya için **SQLite dosyası aç** seçeneğini kullanın. MySQL, MariaDB veya PostgreSQL için **Sunucuya bağlan** ile sunucu bilgilerini girip bağlantıyı test edin.
 
@@ -222,7 +222,7 @@ Windows testleri 1 GiB dosyayı açmayı ve düzenlenen bir bölümü kaydetmeyi
 - Her oturumun kendi çalışma klasörü vardır. **Ctrl+Shift+J** ile paneli gizleyip geri getirin. **×** bağlantıyı keser.
 - **Ctrl+Shift+C** ile seçimi kopyalayın, **Ctrl+Shift+V** ile yapıştırın. **Ctrl+C** çalışan komutu keser.
 - SFTP klasörüne sağ tıklayıp **SSH terminali aç** seçeneğini kullanın. SFTP ve SSH kökleri farklı olabileceğinden yolu kontrol edin.
-- Yerel komut satırını etkin belgenin klasöründe açmak için **Ctrl+"** kullanın. Kurulu Clink otomatik başlatma ayarı desteklenir.
+- Yerel komut satırını etkin belgenin klasöründe açmak için **Ctrl+"** kullanın. Tab veya Ctrl+Space ile tamamlayın, sağ ok ile geçmiş önerisini kabul edin. Ayarlar → Windows CMD özelliklerini geliştir seçeneğiyle Win+R üzerinden cmd açarken de aynı özellikleri kullanın.
 
 ### CMD’de klasör seçimi, kopyalama ve yapıştırma
 
@@ -231,7 +231,7 @@ ${part('CMD’de klasör seçimi, kopyalama ve yapıştırma','Ses ve video oyna
 - Each session has a working directory. **Ctrl+Shift+J** hides or restores the panel. **×** disconnects it.
 - Copy with **Ctrl+Shift+C**, paste with **Ctrl+Shift+V**, interrupt a command with **Ctrl+C**.
 - Right-click an SFTP folder and choose **Open SSH terminal**. Verify the path when SFTP and SSH have different roots.
-- Press **Ctrl+"** to open CMD in the selected local folder or the active document’s directory. Select output and press **Ctrl+C** to copy it. Existing Clink autorun settings are honored.
+- Press **Ctrl+"** to open CMD in the selected local folder or the active document’s directory. Select output and press **Ctrl+C** to copy it. Press Tab or Ctrl+Space for completion, Right to accept a suggestion. Enable Enhance Windows CMD in Settings to use the same features with Win+R → cmd.
 
 ### Paste into CMD
 

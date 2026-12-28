@@ -1,4 +1,4 @@
-use super::super::ui::{block, save_button};
+use super::super::ui::{block, pick_folder, save_button};
 use super::{Center, Form, Op, Project, Result, now_local, parse, repository};
 use crate::ui_style::controls::Controls as _;
 use crate::{
@@ -338,7 +338,7 @@ fn edit(ui: &mut Ui, p: &mut Project) {
                 .desired_width((ui.available_width() - 75.).max(60.)),
         );
         if ui.button("Seç…").clicked()
-            && let Some(dir) = rfd::FileDialog::new().pick_folder()
+            && let Some(dir) = pick_folder(&p.folder)
         {
             p.folder = dir.display().to_string();
             if let Ok(head) = std::fs::read_to_string(dir.join(".git/HEAD"))

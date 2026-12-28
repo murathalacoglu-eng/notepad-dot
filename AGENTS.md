@@ -64,6 +64,7 @@ cargo run -p rustdown-app
 ```
 
 ## Conventions
+- **Required for every feature** Follow [the backup contract](docs/yedekleme-standardi.md). A new persistent setting, account, secret, history, document store or job is incomplete until encrypted export, clean-profile restore, upgrade and rollback are covered. Extend the storage inventory and round-trip tests in the same change. Never bypass the coverage check or use real credentials in fixtures.
 - Prefer simple, explicit code.
 - No `unsafe` (enforced). Exceptions: tiny Win32 FFI declarations (`AttachConsole` in `attach_parent_console()`, `GetLocalTime` in `edit_ops::now_local()`), the Win32 wrappers in `win_ffi.rs` (pipe, shell, window, DWM and message-box calls) and the spell checker's COM calls in `win_spell.rs`, each a thin function with `// SAFETY:` comments and a function-scoped `#[allow(unsafe_code)]`; and the preview DLL's COM handler (`src/preview_dll/handler.rs`), which is all FFI and allows `unsafe` for the module.
 - Keep allocations/cloning minimal; favor borrowing.

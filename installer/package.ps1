@@ -26,6 +26,10 @@ $staging = Join-Path ([IO.Path]::GetTempPath()) 'notepaddot-portable'
 Remove-Item -Recurse -Force $staging -ErrorAction SilentlyContinue
 New-Item -ItemType Directory $staging | Out-Null
 Copy-Item (Join-Path $SourceDir 'NotepadDot.exe') $staging
+$loader = Join-Path $SourceDir 'WebView2Loader.dll'
+if (Test-Path -LiteralPath $loader) {
+  Copy-Item -LiteralPath $loader -Destination $staging
+}
 Copy-Item (Join-Path $PSScriptRoot 'portable.txt') $staging
 Copy-Item (Join-Path $root 'LICENSE'), (Join-Path $root 'THIRD-PARTY-NOTICES.md') $staging
 Compress-Archive -Path (Join-Path $staging '*') -DestinationPath (Join-Path $OutDir "NotepadDot-$version-portable.zip") -Force

@@ -1,4 +1,4 @@
-use super::{Center, Kind, Plan, Run, Sheet, script};
+use super::{Center, Kind, Plan, Run, Sheet, script, ui::pick_folder};
 use crate::ui_style::controls::Controls as _;
 use crate::{
     remote::database::Book,
@@ -585,6 +585,7 @@ impl Editor {
                                     .show(ui)
                             })
                             .inner;
+                        crate::ui_style::paste::literal(&out.response);
                         self.dirty |= out.response.changed();
                         if let Some(cursor) = out.cursor_range {
                             self.row = file
@@ -632,7 +633,7 @@ impl Editor {
 }
 fn folder(ui: &mut Ui, value: &mut String) -> bool {
     if ui.button("Klasör seç").clicked()
-        && let Some(path) = rfd::FileDialog::new().pick_folder()
+        && let Some(path) = pick_folder(value)
     {
         *value = path.display().to_string();
         true
@@ -797,7 +798,7 @@ impl Center {
                                     &file.folder
                                 };
                                 if ui.button("Çalışma klasörü").on_hover_text(path).clicked()
-                                    && let Some(dir) = rfd::FileDialog::new().pick_folder()
+                                    && let Some(dir) = pick_folder(&file.folder)
                                 {
                                     file.folder = dir.display().to_string();
                                     editor.dirty = true;

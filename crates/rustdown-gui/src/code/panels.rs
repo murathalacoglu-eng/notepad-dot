@@ -133,7 +133,8 @@ impl RustdownApp {
             .clone()
             .filter(|r| Arc::ptr_eq(&r.source, &self.tab().doc.text));
         if let Some(page) = self.code.dock {
-            egui::TopBottomPanel::bottom("code-dock")
+            let split = crate::split::remember(ctx, "code-dock");
+            egui::TopBottomPanel::bottom(split.id)
                 .resizable(true)
                 .default_height(145.)
                 .show(ctx, |ui| {

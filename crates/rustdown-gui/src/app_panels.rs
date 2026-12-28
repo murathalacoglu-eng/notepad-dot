@@ -519,7 +519,8 @@ impl RustdownApp {
             self.show_code_pair(ctx, panel_frame);
         }
         if mode == Mode::SideBySide {
-            egui::SidePanel::right("preview")
+            let split = crate::split::remember(ctx, "preview");
+            egui::SidePanel::right(split.id)
                 .resizable(true)
                 .min_width(240.0)
                 .default_width(420.0)
@@ -748,6 +749,26 @@ impl RustdownApp {
                             .inner
                     })
                     .inner;
+                // TextEdit starts a new selection on *any* button press.
+                // Restore both ends before the context menu reads the cursor.
+                if let Some(range) = cursor_before.filter(|range| !range.is_empty())
+                    && !edit.response.changed()
+                    && edit.state.cursor.char_range() != Some(range)
+                    && ui.input(|i| i.pointer.secondary_pressed() || i.pointer.secondary_down())
+                    && (edit.response.hovered() || edit.response.is_pointer_button_down_on())
+                {
+                    edit.state.cursor.set_char_range(Some(range));
+                    edit.state.clone().store(ui.ctx(), editor_id);
+                    edit.cursor_range = Some(range);
+                    if edit.response.has_focus() {
+                        edit_ops::paint_inactive_selection(
+                            ui,
+                            &edit.galley,
+                            edit.galley_pos,
+                            range,
+                        );
+                    }
+                }
                 if coding {
                     let target = DropLayout {
                         id: editor_id,
@@ -857,7 +878,7 @@ impl RustdownApp {
                 }
                 let pressed = edit.response.clicked()
                     || (edit.response.is_pointer_button_down_on()
-                        && ui.input(|i| i.pointer.any_pressed()));
+                        && ui.input(|i| i.pointer.primary_pressed()));
                 (
                     edit.response,
                     edit.state.cursor.char_range(),

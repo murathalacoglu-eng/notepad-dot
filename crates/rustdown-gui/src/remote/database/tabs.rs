@@ -259,6 +259,7 @@ impl Console {
             .desired_rows(7)
             .hint_text("SELECT …     Ctrl+Enter   ·   Ctrl+Shift+Space")
             .show(ui);
+        crate::ui_style::paste::literal(&state.response);
         crate::app_scroll::scroll_selection(ui, &state.response);
         if state.response.changed() {
             self.dirty = true;
@@ -1516,7 +1517,8 @@ impl Page {
                     ui.weak("●");
                 }
             });
-            egui::TopBottomPanel::bottom(egui::Id::new(("sql_result", id)))
+            let split = crate::split::remember(ui.ctx(), egui::Id::new(("sql_result", id)));
+            egui::TopBottomPanel::bottom(split.id)
                 .resizable(true)
                 .default_height(ui.available_height() * 0.44)
                 .min_height(70.)

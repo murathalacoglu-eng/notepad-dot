@@ -402,6 +402,13 @@ impl Session {
     }
 }
 impl Workspace {
+    pub(super) fn live_web(&self, id: u64) -> Option<&Web> {
+        if let Engine::Web(w) = &self.sessions.get(&id)?.engine {
+            Some(w)
+        } else {
+            None
+        }
+    }
     pub(crate) const fn fullscreen(&self) -> bool {
         self.fullscreen.is_some()
     }
@@ -547,6 +554,12 @@ impl Workspace {
                     .on_hover_text(&s.profile.name);
             }
             if let Engine::Web(w) = &s.engine {
+                let origin = w.site();
+                let has_password = origin.as_ref().is_some_and(|site| self.book.has_site(site));
+                let hint = tr!(
+                    "Site passwords · included in encrypted backups",
+                    "Site parolaları · şifreli yedeğe dahil"
+                );
                 if !compact {
                     if ui.button("←").on_hover_text(tr!("Back", "Geri")).clicked() {
                         w.action(WebAction::Back);
@@ -595,9 +608,9 @@ impl Workspace {
                             - if tiny {
                                 104.
                             } else if compact {
-                                135.
+                                166.
                             } else {
-                                168.
+                                199.
                             })
                         .max(30.),
                     )
@@ -617,9 +630,30 @@ impl Workspace {
                     self.focus_address = false;
                 }
                 connect = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                if !tiny {
+                    let key = action(ui, Symbol::SiteKey, hint, origin.is_some());
+                    if has_password {
+                        ui.painter().circle_filled(
+                            key.rect.right_top() + egui::vec2(-4., 5.),
+                            3.,
+                            egui::Color32::from_rgb(27, 168, 114),
+                        );
+                    }
+                    if key.clicked()
+                        && let Some(site) = &origin
+                    {
+                        self.site_editor = Some(super::sites::Editor::new(id, site, &self.book));
+                    }
+                }
                 save =
                     !compact && action(ui, Symbol::Favorite, tr!("Save", "Kaydet"), true).clicked();
                 ui.menu_button("⋯", |ui| {
+                    if let Some(site) = &origin
+                        && Symbol::SiteKey.row(ui, tr!("Site passwords", "Site parolaları"))
+                    {
+                        self.site_editor = Some(super::sites::Editor::new(id, site, &self.book));
+                        ui.close();
+                    }
                     if compact && ui.button(tr!("Refresh", "Yenile")).clicked() {
                         w.action(WebAction::Reload);
                         ui.close();
@@ -1125,6 +1159,11 @@ impl RustdownApp {
         let down = active_workspace && ctx.input(|i| i.focused) && crate::win_ffi::ctrl_v_down();
         let paste_pressed = !std::mem::replace(&mut work.paste_down, down) && down;
         for (tab, s) in &mut work.sessions {
+            if let Engine::Web(w) = &s.engine
+                && w.take_fill_failure()
+            {
+                work.error=tr!("Could not fill this form. Use the key button to copy your login.","Bu form doldurulamadı. Anahtar düğmesinden giriş bilgilerini kopyalayabilirsiniz.").into();
+            }
             if s.poll(
                 ctx,
                 !block
@@ -1340,7 +1379,12 @@ impl RustdownApp {
             Web::focus_local_input(self.windows.parent_window());
         }
         let renaming = self.remote.work.rename.is_some();
-        let quit = self.remote.work.dialogs(ctx);
+        let quit = if self.remote.work.site_editor.is_some() {
+            self.remote.site_password_dialog(ctx);
+            false
+        } else {
+            self.remote.work.dialogs(ctx)
+        };
         if renaming && self.remote.work.rename.is_none() {
             for tab in &mut self.tabs {
                 if let Some(s) = self.remote.work.sessions.get(&tab.id) {

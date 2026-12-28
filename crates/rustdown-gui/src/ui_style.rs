@@ -13,6 +13,7 @@ use std::{
 use eframe::egui::{self, Color32, CornerRadius, Stroke};
 pub(crate) mod controls;
 pub(crate) mod fluent;
+pub(crate) mod paste;
 
 // Bundled primary fonts (Source Pro family, OFL-licensed).
 // See THIRD-PARTY-NOTICES.md for license details.

@@ -218,6 +218,7 @@ impl Browser {
                                     .desired_width(f32::INFINITY)
                                     .desired_rows(7),
                             );
+                            crate::ui_style::paste::literal(&response);
                             if first {
                                 response.request_focus();
                             }

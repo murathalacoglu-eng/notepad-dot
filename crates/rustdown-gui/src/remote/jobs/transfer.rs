@@ -1,6 +1,10 @@
+#[cfg(test)]
+mod coverage;
 mod notes;
+mod portable;
 
 use super::{Plan, Result, err, vault};
+use crate::session::backup::Snapshot;
 use crate::{
     preferences::UserPreferences,
     remote::{Account, work::Book},
@@ -14,7 +18,7 @@ use std::{
 };
 use zeroize::Zeroizing;
 
-const LIMIT: u64 = 128 * 1024 * 1024;
+pub(super) const LIMIT: u64 = 128 * 1024 * 1024;
 const SIGN: &[u8] = b"NPD-BACKUP-1";
 const PENDING: &str = "restore-pending.bin";
 const PREVIOUS: &str = "restore-previous.bin";
@@ -30,11 +34,15 @@ pub(super) struct Bundle {
     network: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     notes: Vec<notes::Saved>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    portable: Option<portable::Portable>,
 }
 pub(super) struct Paths {
     settings: PathBuf,
     vault: PathBuf,
     root: PathBuf,
+    drafts: PathBuf,
+    system: bool,
 }
 impl Paths {
     pub fn current() -> Result<Self> {
@@ -42,6 +50,8 @@ impl Paths {
             settings: crate::preferences::config_file_path().ok_or("Ayar klasörü yok")?,
             vault: crate::remote::vault_path()?,
             root: super::root()?,
+            drafts: crate::tab::draft_dir(),
+            system: true,
         })
     }
     fn pending(&self) -> PathBuf {
@@ -59,7 +69,7 @@ impl Paths {
     fn plan(&self) -> PathBuf {
         self.root.join(super::FILE)
     }
-    fn snapshot(&self, settings: Option<String>) -> Result<Bundle> {
+    fn snapshot(&self, settings: Option<String>, live: Option<Snapshot>) -> Result<Bundle> {
         let (accounts, book) = vault::load_store(&self.vault)?;
         let network = if self.db().try_exists().map_err(err)? {
             let file = tempfile::NamedTempFile::new().map_err(err)?;
@@ -87,14 +97,15 @@ impl Paths {
             None
         };
         let b = Bundle {
-            version: 1,
+            version: 3,
             accounts,
             book: book.stored(),
             settings,
             plan: Plan::load(&self.plan())?,
             network,
             dictionary,
-            notes: notes::collect(&self.root.join("Notes"))?,
+            notes: notes::collect(&self.root.join("Notes"), false)?,
+            portable: Some(portable::Portable::collect(self, live)?),
         };
         b.check()?;
         Ok(b)
@@ -110,7 +121,11 @@ impl Paths {
             b.dictionary.as_deref().map(str::as_bytes),
         )?;
         replace_optional(&self.db(), network.as_deref())?;
-        notes::merge(&self.root.join("Notes"), &b.notes)
+        let added = notes::merge(&self.root.join("Notes"), &b.notes)?;
+        if let Some(data) = &b.portable {
+            data.restore(self, added)?;
+        }
+        Ok(())
     }
     fn protect(&self, b: &Bundle, path: &Path) -> Result<()> {
         fs::create_dir_all(&self.root).map_err(err)?;
@@ -144,8 +159,13 @@ impl Paths {
             fs::remove_file(marker).map_err(err)?;
             return Ok("Yarım kalan yükleme geri alındı.".into());
         }
-        let incoming = Self::protected(&self.pending())?;
-        let previous = self.snapshot(None)?;
+        let mut incoming = Self::protected(&self.pending())?;
+        let previous = self.snapshot(None, None)?;
+        if incoming.version < 3 {
+            // Earlier archives had no concept of browser site logins.
+            incoming.book.preserve_site_logins(&previous.book);
+            incoming.check()?;
+        }
         self.protect(&previous, &self.previous())?;
         vault::write(&marker, b"1")?;
         if let Err(e) = self.apply(&incoming) {
@@ -157,6 +177,15 @@ impl Paths {
         }
         fs::remove_file(self.pending()).map_err(err)?;
         fs::remove_file(marker).map_err(err)?;
+        if self.system
+            && let Some(enabled) = incoming.cmd_setting()
+            && let Err(e) = crate::terminal::integration::configure(enabled)
+        {
+            return Ok(format!(
+                "Yedek yüklendi. Windows CMD ayarı uygulanamadı · {}",
+                crate::terminal::integration::message(&e)
+            ));
+        }
         Ok("Yedek geri yüklendi. Görevleri ve yerel yolları kontrol edin.".into())
     }
 }
@@ -217,16 +246,33 @@ impl Bundle {
         Ok(Some(bytes))
     }
     fn check(&self) -> Result<()> {
-        if self.version != 1 {
+        if !matches!(
+            (self.version, self.portable.is_some()),
+            (1, false) | (2 | 3, true)
+        ) {
             return Err("Desteklenmeyen yedek sürümü.".into());
         }
         toml::from_str::<UserPreferences>(&self.settings).map_err(|_| "Ayarlar okunamadı.")?;
-        notes::validate(&self.notes)?;
+        vault::store_contents(&self.accounts, &self.book)
+            .map_err(|_| "Bağlantı kasası geçersiz veya 4 MB sınırını aşıyor.")?;
+        notes::validate(&self.notes, false)?;
+        if let Some(data) = &self.portable {
+            data.validate()?;
+        }
         self.plan.validate()
     }
+    pub fn cmd_setting(&self) -> Option<bool> {
+        self.portable.as_ref()?.windows_cmd
+    }
     pub fn summary(&self) -> String {
+        let (profiles, web) = self.book.backup_counts();
+        let sites = self.book.site_count();
+        let extra = self.portable.as_ref().map_or_else(
+            || "Eski yedek · sekme, taslak ve CMD geçmişi yok".to_owned(),
+            portable::Portable::summary,
+        );
         format!(
-            "{} FTP/SSH hesabı · {} veritabanı kaydı veya grubu · {} görev · {} not · Ağ envanteri {}",
+            "{} FTP/SSH · {profiles} RDP/VNC/Tarayıcı · {web} tarayıcı parolası · {sites} site girişi · {} DB kaydı/grubu · {} görev · {} not · Ağ envanteri {}\n{extra}",
             self.accounts.len(),
             self.book.databases.count(),
             self.plan.items.len()
@@ -249,50 +295,58 @@ impl Bundle {
         b.database()?;
         Ok(b)
     }
-    pub fn stage(&mut self) -> Result<()> {
+    pub fn stage(&mut self, resume: bool, apply_cmd: bool) -> Result<()> {
         let paths = Paths::current()?;
-        self.stage_to(&paths)
+        self.stage_to(&paths, resume, apply_cmd)
     }
-    fn stage_to(&mut self, paths: &Paths) -> Result<()> {
+    fn stage_to(&mut self, paths: &Paths, resume: bool, apply_cmd: bool) -> Result<()> {
         let _guard = super::lock(&paths.root)?;
         if paths.pending().exists() {
             return Err("Bekleyen geri yükleme var.".into());
         }
-        for sheet in std::iter::once(&mut self.plan.first).chain(&mut self.plan.extra) {
-            sheet.enabled = false;
-            sheet.last.clear();
-            sheet.text = sheet
-                .text
-                .split('\n')
-                .map(|line| {
-                    if line.trim().is_empty() || line.trim_start().starts_with('#') {
-                        line.to_owned()
-                    } else {
-                        format!("# {line}")
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
+        if !apply_cmd && let Some(data) = &mut self.portable {
+            data.windows_cmd = None;
         }
-        for item in &mut self.plan.items {
-            item.enabled = false;
+        if !resume {
+            for sheet in std::iter::once(&mut self.plan.first).chain(&mut self.plan.extra) {
+                sheet.enabled = false;
+            }
+            for batch in &mut self.plan.batches {
+                batch.enabled = false;
+            }
+            self.plan.git.enabled = false;
         }
         for batch in &mut self.plan.batches {
-            batch.reset_for_restore();
+            batch.forget_local_files();
         }
-        self.plan.git.enabled = false;
         paths.protect(self, &paths.pending())
     }
 }
-pub(super) fn export(path: &Path, password: &str, prefs: &UserPreferences) -> Result<String> {
+pub(super) fn export(
+    path: &Path,
+    password: &str,
+    prefs: &UserPreferences,
+    live: Snapshot,
+    csv: Option<&Path>,
+) -> Result<String> {
     if password.chars().count() < 12 {
         return Err("En az 12 karakterli bir yedek parolası seçin.".into());
     }
-    save_to(&Paths::current()?, path, password, prefs)
+    save_to(&Paths::current()?, path, password, prefs, Some(live), csv)
 }
-fn save_to(paths: &Paths, path: &Path, password: &str, prefs: &UserPreferences) -> Result<String> {
+fn save_to(
+    paths: &Paths,
+    path: &Path,
+    password: &str,
+    prefs: &UserPreferences,
+    live: Option<Snapshot>,
+    csv: Option<&Path>,
+) -> Result<String> {
     let _guard = super::lock(&paths.root)?;
-    let b = paths.snapshot(Some(toml::to_string(prefs).map_err(err)?))?;
+    let mut b = paths.snapshot(Some(toml::to_string(prefs).map_err(err)?), live)?;
+    if let Some(csv) = csv {
+        b.book.include_browser_csv(csv)?;
+    }
     let data = b.bytes()?;
     let output = vault::seal(password, &data)?;
     let mut tmp =
@@ -347,6 +401,8 @@ mod tests {
             Paths {
                 settings: root.join("settings.toml"),
                 vault: root.join("accounts.npvault"),
+                drafts: root.join("Drafts"),
+                system: false,
                 root,
             }
         };
@@ -360,6 +416,7 @@ mod tests {
             ..Account::new()
         };
         let workspace:Book=serde_json::from_value(serde_json::json!({
+            "sites":[{"site":"https://portal.invalid:8843","user":"demo","password":"test-site-only"}],
             "items":[
                 {"id":"rd","kind":"Rdp","host":"example.invalid","password":"test-rdp","remember":true},
                 {"id":"vn","kind":"Vnc","host":"example.invalid","password":"test-vnc","remember":true},
@@ -410,13 +467,78 @@ mod tests {
         fs::write(dst.join("Özel.md"), "yerel").map_err(err)?;
         let archive = dir.path().join("transfer.npbackup");
         let pass = "synthetic-test-pass";
-        save_to(&a, &archive, pass, &prefs)?;
+        use crate::{encoding::Encoding, remote::recovery, terminal::history};
+        fs::create_dir_all(&a.drafts).map_err(err)?;
+        fs::create_dir_all(&b.drafts).map_err(err)?;
+        let draft = a.drafts.join("İş.sql");
+        fs::write(&draft, "select 'İş'").map_err(err)?;
+        fs::write(b.drafts.join("İş.sql"), "local").map_err(err)?;
+        let mut tab = crate::tab::Tab::default();
+        tab.init_document(Some(draft), "select 'İş'".into(), None);
+        let mut other = crate::tab::Tab::default();
+        other.init_document(None, "Kaydedilmedi ✓".into(), None);
+        let live = super::Snapshot::capture(&[tab, other], 1, 65536).map_err(err)?;
+        let key = format!("{}.npdraft", "a".repeat(64));
+        recovery::store(
+            &a.root.join("recovery").join(&key),
+            Encoding::Other("Windows-1254"),
+            "İçerik",
+        )?;
+        let copy = "TransferBackups/2026/test.sql";
+        fs::create_dir_all(a.root.join("TransferBackups/2026")).map_err(err)?;
+        fs::write(a.root.join(copy), "sql-copy").map_err(err)?;
+        let commands = vec!["git status".to_string(), "cd örnek".to_string()];
+        history::restore(&a.root.join("cmd-history.bin"), &commands).map_err(err)?;
+        let csv = a.root.join("example.csv");
+        fs::write(
+            &csv,
+            "name,url,username,password\nPortal,https://local.invalid,örnek,example-only\n",
+        )
+        .map_err(err)?;
+        save_to(&a, &archive, pass, &prefs, Some(live), Some(&csv))?;
+        drop(sql);
+        fs::rename(&a.root, dir.path().join("offline-source")).map_err(err)?;
         assert!(Bundle::unlock(&archive, "invalid-credential").is_err());
         let mut data = fs::read(&archive).map_err(err)?;
         assert!(!String::from_utf8_lossy(&data).contains("fixture-saved-secret"));
+        assert!(!String::from_utf8_lossy(&data).contains("test-site-only"));
         let mut incoming = Bundle::unlock(&archive, pass)?;
+        assert!(incoming.summary().contains("1 site girişi"));
+        assert!(incoming.summary().contains("2 tarayıcı parolası"));
+        assert!(incoming.summary().contains("2 CMD komutu"));
+        for secret in [
+            "test-web",
+            "git status",
+            "İçerik",
+            "Kaydedilmedi",
+            "sql-copy",
+        ] {
+            assert!(!String::from_utf8_lossy(&data).contains(secret));
+        }
         assert!(incoming.summary().contains("2 not"));
         let mut old = serde_json::to_value(&incoming).map_err(err)?;
+        for (field, value) in [
+            (
+                "drafts",
+                serde_json::json!([{"name":"..\\file","data":"","modified":null}]),
+            ),
+            ("commands", serde_json::json!(["git status & rem test"])),
+            (
+                "transfers",
+                serde_json::json!([{"parts":["..","outside"],"data":""}]),
+            ),
+            (
+                "recovery",
+                serde_json::json!([{"name":"../file","codec":"UTF-8","text":""}]),
+            ),
+        ] {
+            let mut bad = old.clone();
+            bad["portable"][field] = value;
+            assert!(super::decode(&serde_json::to_vec(&bad).map_err(err)?).is_err());
+        }
+        old.as_object_mut().ok_or("bundle")?.remove("portable");
+        assert!(super::decode(&serde_json::to_vec(&old).map_err(err)?).is_err());
+        old["version"] = 1.into();
         old.as_object_mut().ok_or("bundle")?.remove("notes");
         assert!(
             super::decode(&serde_json::to_vec(&old).map_err(err)?)?
@@ -434,9 +556,72 @@ mod tests {
         assert!(Bundle::unlock(&archive, pass).is_err());
         fs::create_dir_all(&b.root).map_err(err)?;
         fs::write(b.dictionary(), "before").map_err(err)?;
-        incoming.stage_to(&b)?;
+        let c = paths("exact");
+        let mut exact = super::decode(&incoming.bytes()?)?;
+        if let Some(data) = &mut exact.portable {
+            data.windows_cmd = Some(true);
+        }
+        exact.stage_to(&c, true, true)?;
+        assert_eq!(Paths::protected(&c.pending())?.cmd_setting(), Some(true));
+        c.launch()?;
+        assert_eq!(
+            serde_json::to_value(Plan::load(&c.plan())?).map_err(err)?,
+            serde_json::to_value(&plan).map_err(err)?
+        );
+        let mut legacy = serde_json::to_value(&exact).map_err(err)?;
+        legacy["version"] = 2.into();
+        legacy["book"]
+            .as_object_mut()
+            .ok_or("workspace")?
+            .remove("sites");
+        let mut legacy = super::decode(&serde_json::to_vec(&legacy).map_err(err)?)?;
+        assert_eq!(legacy.book.site_count(), 0);
+        legacy.stage_to(&c, false, false)?;
+        c.launch()?;
+        assert_eq!(vault::load_store(&c.vault)?.1.site_count(), 1);
+        let interrupted = paths("interrupted");
+        fs::create_dir_all(&interrupted.root).map_err(err)?;
+        fs::write(interrupted.dictionary(), "koru").map_err(err)?;
+        let previous = interrupted.snapshot(None, None)?;
+        interrupted.protect(&previous, &interrupted.previous())?;
+        interrupted.protect(&incoming, &interrupted.pending())?;
+        fs::write(interrupted.root.join("restore-applying"), "1").map_err(err)?;
+        fs::write(interrupted.dictionary(), "incomplete").map_err(err)?;
+        interrupted.launch()?;
+        assert_eq!(
+            fs::read_to_string(interrupted.dictionary()).map_err(err)?,
+            "koru"
+        );
+        assert!(!interrupted.pending().exists());
+        if let Some(data) = &mut incoming.portable {
+            data.windows_cmd = Some(true);
+        }
+        incoming.stage_to(&b, false, false)?;
+        assert_eq!(Paths::protected(&b.pending())?.cmd_setting(), None);
+        assert!(incoming.stage_to(&b, false, false).is_err());
         assert!(!b.vault.exists());
         b.launch()?;
+        assert_eq!(
+            history::read(&b.root.join("cmd-history.bin")).map_err(err)?,
+            commands
+        );
+        assert_eq!(
+            recovery::read(&b.root.join("recovery").join(key))?.1,
+            "İçerik"
+        );
+        assert_eq!(fs::read(b.root.join(copy)).map_err(err)?, b"sql-copy");
+        assert_eq!(fs::read(b.drafts.join("İş.sql")).map_err(err)?, b"local");
+        assert_eq!(
+            fs::read_to_string(b.drafts.join("İş (2).sql")).map_err(err)?,
+            "select 'İş'"
+        );
+        let session = super::Snapshot::from_disk(&b.root.join("session")).map_err(err)?;
+        let doc = serde_json::to_value(session).map_err(err)?;
+        assert_eq!(
+            doc["tabs"][0]["meta"]["path"],
+            b.drafts.join("İş (2).sql").to_string_lossy().as_ref()
+        );
+        assert_eq!(doc["tabs"][1]["text"], "Kaydedilmedi ✓");
         assert_eq!(
             vault::load_store(&b.vault)?.0[0].secret,
             "fixture-saved-secret"
@@ -454,10 +639,15 @@ mod tests {
         super::notes::merge(&dst, &incoming.notes)?;
         assert_eq!(fs::read_dir(&dst).map_err(err)?.count(), 3);
         let restored = serde_json::to_value(vault::load_store(&b.vault)?.1).map_err(err)?;
+        assert_eq!(restored["sites"][0]["site"], "https://portal.invalid:8843");
+        assert_eq!(restored["sites"][0]["user"], "demo");
+        assert_eq!(restored["sites"][0]["password"], "test-site-only");
         for (index, value) in ["test-rdp", "test-vnc", "test-web"].iter().enumerate() {
             assert_eq!(restored["items"][index]["password"], *value);
         }
         assert!(restored["items"][3].get("password").is_none());
+        assert_eq!(restored["items"][4]["password"], "example-only");
+        assert_eq!(restored["items"][4]["user"], "örnek");
         assert_eq!(
             restored["databases"]["entries"][0]["password"],
             "test-mysql"
@@ -465,13 +655,10 @@ mod tests {
         let saved = Plan::load(&b.plan())?;
         assert_eq!(saved.git.projects.len(), 1);
         assert!(!saved.git.enabled);
-        assert!(!saved.first.enabled && !saved.items[0].enabled);
+        assert!(!saved.first.enabled && saved.items[0].enabled);
         assert!(!saved.extra[0].enabled);
-        assert_eq!(saved.first.text, "# Başlık\n# GIT owner/site main D:\\site");
-        assert_eq!(
-            saved.extra[0].text,
-            "# ÇALIŞTIR D:\\bakim.bat\n# Zaten kapalı"
-        );
+        assert_eq!(saved.first.text, plan.first.text);
+        assert_eq!(saved.extra[0].text, plan.extra[0].text);
         let imported: UserPreferences =
             toml::from_str(&fs::read_to_string(&b.settings).map_err(err)?).map_err(err)?;
         assert!((imported.zoom_factor - 1.25).abs() < f32::EPSILON);
@@ -484,10 +671,16 @@ mod tests {
             .query_row("SELECT id FROM org", [], |r| r.get(0))
             .map_err(err)?;
         assert_eq!(id, 81);
-        Paths::protected(&b.previous())?.stage_to(&b)?;
+        Paths::protected(&b.previous())?.stage_to(&b, false, false)?;
         b.launch()?;
+        assert!(
+            history::read(&b.root.join("cmd-history.bin"))
+                .map_err(err)?
+                .is_empty()
+        );
         assert_eq!(fs::read_to_string(b.dictionary()).map_err(err)?, "before");
         assert!(vault::load_store(&b.vault)?.0.is_empty());
+        assert_eq!(vault::load_store(&b.vault)?.1.site_count(), 0);
         assert!(!b.db().exists());
         Ok(())
     }

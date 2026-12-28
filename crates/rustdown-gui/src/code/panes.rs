@@ -131,10 +131,11 @@ impl RustdownApp {
                 });
         };
         if pair.vertical {
+            let split = crate::split::remember(ctx, if flip { "pair-left" } else { "pair-right" });
             let p = if flip {
-                egui::SidePanel::left("pair-left")
+                egui::SidePanel::left(split.id)
             } else {
-                egui::SidePanel::right("pair-right")
+                egui::SidePanel::right(split.id)
             };
             p.min_width(140.)
                 .default_width(ctx.available_rect().width() * 0.5)
@@ -142,10 +143,11 @@ impl RustdownApp {
                 .frame(frame)
                 .show(ctx, &mut draw);
         } else {
+            let split = crate::split::remember(ctx, if flip { "pair-top" } else { "pair-bottom" });
             let p = if flip {
-                egui::TopBottomPanel::top("pair-top")
+                egui::TopBottomPanel::top(split.id)
             } else {
-                egui::TopBottomPanel::bottom("pair-bottom")
+                egui::TopBottomPanel::bottom(split.id)
             };
             p.min_height(90.)
                 .default_height(ctx.available_rect().height() * 0.5)

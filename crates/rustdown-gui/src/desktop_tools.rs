@@ -96,6 +96,8 @@ pub(crate) struct Settings {
     #[serde(default)]
     clipboard_v2: bool,
     #[serde(default)]
+    history_version: u8,
+    #[serde(default)]
     capture_v2: bool,
     pub limit: usize,
     pub minutes: u32,
@@ -113,9 +115,10 @@ impl Default for Settings {
             }),
             capture: Capture::default(),
             clipboard_v2: true,
+            history_version: 1,
             capture_v2: true,
-            limit: 10,
-            minutes: 60,
+            limit: 20,
+            minutes: 120,
             format: 0,
             language: String::new(),
         }
@@ -194,6 +197,13 @@ impl Settings {
         self.keys.iter().chain(&self.capture.keys)
     }
     pub(crate) fn normalize(&mut self) {
+        if self.history_version == 0 {
+            if (self.limit, self.minutes) == (10, 60) {
+                self.limit = 20;
+                self.minutes = 120;
+            }
+            self.history_version = 1;
+        }
         if !self.capture_v2 {
             self.capture.remember = true;
             self.capture_v2 = true;
@@ -403,7 +413,7 @@ impl RustdownApp {
 fn defaults_and_validation() {
     let mut settings = Settings::default();
     assert!(settings.keys[3].enabled);
-    assert_eq!(settings.limit, 10);
+    assert_eq!((settings.limit, settings.minutes), (20, 120));
     assert_eq!(
         settings.keys.map(Binding::label),
         ["Alt+C", "Alt+M", "Alt+T", "Ctrl+Shift+V"]
@@ -413,6 +423,22 @@ fn defaults_and_validation() {
     settings.limit = usize::MAX;
     settings.normalize();
     assert!(settings.keys[3] == Settings::default().keys[3] && settings.limit == 100);
+}
+
+#[test]
+fn old_clipboard_defaults_migrate_only_once() -> Result<(), serde_json::Error> {
+    let mut old: Settings = serde_json::from_str(r#"{"limit":10,"minutes":60}"#)?;
+    old.normalize();
+    assert_eq!((old.limit, old.minutes), (20, 120));
+    old.limit = 10;
+    old.minutes = 60;
+    let mut saved: Settings = serde_json::from_str(&serde_json::to_string(&old)?)?;
+    saved.normalize();
+    assert_eq!((saved.limit, saved.minutes), (10, 60));
+    let mut custom: Settings = serde_json::from_str(r#"{"limit":10,"minutes":90}"#)?;
+    custom.normalize();
+    assert_eq!((custom.limit, custom.minutes), (10, 90));
+    Ok(())
 }
 
 #[test]

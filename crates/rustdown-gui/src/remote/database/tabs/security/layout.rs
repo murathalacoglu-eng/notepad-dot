@@ -567,7 +567,8 @@ impl Security {
         let width = ui.available_width();
         let compressed = width < 680.;
         if !compressed {
-            SidePanel::left(ui.id().with("users"))
+            let split = crate::split::remember(ui.ctx(), ui.id().with("users"));
+            SidePanel::left(split.id)
                 .default_width(193.)
                 .width_range(145.0..=(width * 0.37).min(340.))
                 .frame(pane())
@@ -699,7 +700,8 @@ impl Security {
         if self.section == 3 {
             let h = ui.available_height();
             if h > 185. {
-                TopBottomPanel::bottom(ui.id().with("grants"))
+                let split = crate::split::remember(ui.ctx(), ui.id().with("grants"));
+                TopBottomPanel::bottom(split.id)
                     .default_height(h * 0.36)
                     .height_range(60.0..=(h - 110.))
                     .resizable(true)
@@ -720,7 +722,8 @@ impl Security {
                     ui.add_enabled_ui(write, |ui| self.permissions(ui, e, self.target));
                 }
             } else {
-                SidePanel::right(ui.id().with("privileges"))
+                let split = crate::split::remember(ui.ctx(), ui.id().with("privileges"));
+                SidePanel::right(split.id)
                     .default_width(221.)
                     .width_range(175.0..=(ui.available_width() * 0.5).min(360.))
                     .frame(pane())

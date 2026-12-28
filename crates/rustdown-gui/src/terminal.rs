@@ -1,8 +1,13 @@
 //! A folder-scoped `ConPTY` session. Hiding the panel never sends input to cmd.
 mod grid;
+pub(crate) mod history;
+pub(crate) mod integration;
+mod line;
+mod profile;
 use crate::RustdownApp;
 use eframe::egui::{self, Color32, Event, Key};
 use portable_pty::{CommandBuilder, PtySize};
+pub(crate) use profile::install as install_profile;
 use std::{
     collections::HashMap,
     io::{Read, Write},
@@ -69,13 +74,73 @@ pub(crate) struct Session {
     pub(crate) size: PtySize,
 }
 
+#[derive(Clone)]
+enum Display {
+    Panel(Arc<Mutex<Screen>>, egui::Context),
+    Console,
+}
+
+impl Display {
+    fn draw(&self, data: &[u8]) {
+        match self {
+            Self::Panel(screen, ctx) => {
+                if let Ok(mut state) = screen.lock() {
+                    state.parser.process(data);
+                }
+                ctx.request_repaint();
+            }
+            Self::Console => {
+                let mut out = std::io::stdout().lock();
+                let _ = out.write_all(data);
+                let _ = out.flush();
+            }
+        }
+    }
+}
+
+type ShellResult = Result<(), Box<dyn std::error::Error + Send + Sync>>;
+
+pub(crate) fn standalone(interactive_only: bool) -> ShellResult {
+    use std::io::IsTerminal as _;
+    if interactive_only
+        && (!crate::win_ffi::console::has_window()
+            || !std::io::stdin().is_terminal()
+            || !std::io::stdout().is_terminal())
+    {
+        return Err(std::io::Error::from(std::io::ErrorKind::NotConnected).into());
+    }
+    let console = crate::win_ffi::console::Console::open()?;
+    let size = console.size().unwrap_or_default();
+    let (sender, rx) = mpsc::sync_channel(256);
+    std::thread::Builder::new()
+        .name("cmd-input".into())
+        .spawn(move || {
+            let mut raw = std::io::stdin().lock();
+            let mut buf = [0; 8192];
+            while let Ok(n @ 1..) = raw.read(&mut buf) {
+                if sender.send(Request::Input(buf[..n].to_vec())).is_err() {
+                    break;
+                }
+            }
+        })?;
+    run(
+        &std::env::current_dir()?,
+        size,
+        &Display::Console,
+        &rx,
+        true,
+        Some(&console),
+    )
+}
+
 fn run(
     dir: &Path,
-    size: PtySize,
-    screen: &Arc<Mutex<Screen>>,
+    mut size: PtySize,
+    display: &Display,
     rx: &mpsc::Receiver<Request>,
-    ctx: &egui::Context,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    enhanced: bool,
+    console: Option<&crate::win_ffi::console::Console>,
+) -> ShellResult {
     let pair = portable_pty::native_pty_system().openpty(size)?;
     let mut reader = pair.master.try_clone_reader()?;
     let mut writer = pair.master.take_writer()?;
@@ -85,40 +150,78 @@ fn run(
     writer.flush()?;
     let root = std::env::var_os("SystemRoot").ok_or("SystemRoot")?;
     let mut command = CommandBuilder::new(PathBuf::from(root).join(r"System32\cmd.exe"));
-    // Honor the same Command Processor AutoRun settings (including Clink)
-    // as a normal interactive cmd.exe launched by this user.
-    // Clear once after AutoRun. Showing a hidden session keeps its history.
+    let mut prompt = line::Prompt::new();
+    if enhanced {
+        command.arg("/D");
+        command.env("NOTEPADDOT_CMD_ACTIVE", "1");
+        command.env("PROMPT", prompt.variable());
+    }
     command.arg("/K");
     command.arg("cls");
     command.cwd(dir);
     let mut child = pair.slave.spawn_command(command)?;
     drop(pair.slave);
-    let output = Arc::clone(screen);
-    let repaint = ctx.clone();
+    let output = display.clone();
+    let (at_prompt, ready) = mpsc::channel();
     let _reader = std::thread::Builder::new()
         .name("cmd-output".into())
         .spawn(move || {
             let mut buf = [0; 8192];
             while let Ok(n @ 1..) = reader.read(&mut buf) {
-                if let Ok(mut state) = output.lock() {
-                    state.parser.process(&buf[..n]);
+                let data = &buf[..n];
+                if enhanced && let Some(path) = prompt.observe(data) {
+                    let _ = at_prompt.send(path);
                 }
-                repaint.request_repaint();
+                if !matches!(output, Display::Console) || data != b"\x1b[6n" {
+                    output.draw(data);
+                }
             }
         })?;
+    let mut line = enhanced.then(line::Line::new);
+    // Input can arrive while CMD is still starting. Keep it queued until
+    // the first prompt, with a bounded fallback for older console hosts.
+    if let Some(editor) = &mut line
+        && let Ok(path) = ready.recv_timeout(Duration::from_millis(500))
+    {
+        editor.ready(path);
+    }
     while child.try_wait()?.is_none() {
+        if let Some(next) = console.and_then(crate::win_ffi::console::Console::size)
+            && size != next
+        {
+            pair.master.resize(next)?;
+            size = next;
+        }
         match rx.recv_timeout(Duration::from_millis(150)) {
             Ok(Request::Input(data)) => {
+                let data = if let Some(editor) = &mut line {
+                    if let Some(path) = ready.try_iter().last() {
+                        editor.ready(path);
+                    }
+                    let (redraw, pass) = editor.input(&data, size.cols);
+                    if !redraw.is_empty() {
+                        display.draw(redraw.as_bytes());
+                    }
+                    pass
+                } else {
+                    data
+                };
+                if data.is_empty() {
+                    continue;
+                }
                 writer.write_all(&data)?;
                 writer.flush()?;
             }
             Ok(Request::Resize(new_size)) => {
                 pair.master.resize(new_size)?;
-                if let (Some(rows), Some(cols), Ok(mut state)) = (
-                    NonZeroU16::new(new_size.rows),
-                    NonZeroU16::new(new_size.cols),
-                    screen.lock(),
-                ) {
+                size = new_size;
+                if let Display::Panel(screen, _) = display
+                    && let (Some(rows), Some(cols), Ok(mut state)) = (
+                        NonZeroU16::new(new_size.rows),
+                        NonZeroU16::new(new_size.cols),
+                        screen.lock(),
+                    )
+                {
                     state.parser.set_size(rows, cols);
                 }
             }
@@ -133,7 +236,7 @@ fn run(
 }
 
 impl Session {
-    fn start(dir: PathBuf, ctx: &egui::Context) -> Self {
+    fn start(dir: PathBuf, ctx: &egui::Context, enhanced: bool) -> Self {
         let size = PtySize::default();
         let mut initial = Screen::default();
         if let (Some(rows), Some(cols)) = (NonZeroU16::new(size.rows), NonZeroU16::new(size.cols)) {
@@ -146,7 +249,8 @@ impl Session {
         if let Err(err) = std::thread::Builder::new()
             .name("cmd-session".into())
             .spawn(move || {
-                let result = run(&dir, size, &output, &rx, &ctx);
+                let display = Display::Panel(Arc::clone(&output), ctx.clone());
+                let result = run(&dir, size, &display, &rx, enhanced, None);
                 if let Ok(mut state) = output.lock() {
                     state.ended = true;
                     state.error = result.err().map(|e| e.to_string());
@@ -422,6 +526,7 @@ fn input(event: &Event) -> Option<&str> {
             Key::Backspace => "\x7f",
             Key::Tab if modifiers.shift => "\x1b[Z",
             Key::Tab => "\t",
+            Key::Space if modifiers.ctrl => "\0",
             Key::PageUp => "\x1b[5~",
             Key::PageDown => "\x1b[6~",
             Key::Insert => "\x1b[2~",
@@ -517,7 +622,7 @@ impl RustdownApp {
             return;
         }
         let key = dir.join("<run>");
-        let session = Session::start(dir, ctx);
+        let session = Session::start(dir, ctx, false);
         if session
             .sender
             .try_send(Request::Input(format!("{command}\r").into_bytes()))
@@ -557,7 +662,7 @@ impl RustdownApp {
             self.terminal
                 .sessions
                 .entry(dir.clone())
-                .or_insert_with(|| Session::start(dir.clone(), ctx));
+                .or_insert_with(|| Session::start(dir.clone(), ctx, true));
             self.terminal.active = Some(dir);
             self.terminal.focus = true;
             self.focus_editor = false;
@@ -648,12 +753,13 @@ impl RustdownApp {
                     .id_salt("cmd_lines")
                     .max_height((ctx.content_rect().height() * 0.45).min(330.))
                     .show(ui, |ui| {
-                        ui.add(
+                        let content = ui.add(
                             egui::TextEdit::multiline(&mut pending.text)
                                 .code_editor()
                                 .desired_rows(4)
                                 .desired_width(f32::INFINITY),
                         );
+                        crate::ui_style::paste::literal(&content);
                     });
             },
             &[
@@ -686,10 +792,14 @@ impl RustdownApp {
         let Some(session) = self.terminal.sessions.get_mut(dir) else {
             return;
         };
+        if crate::split::hidden(ctx) {
+            return;
+        }
         let mut ssh = false;
         let mut hide = false;
         let mut end = false;
-        egui::TopBottomPanel::bottom("cmd_panel")
+        let split = crate::split::remember(ctx, "cmd_panel");
+        egui::TopBottomPanel::bottom(split.id)
             .resizable(true)
             .default_height(206.0)
             .min_height(88.0)
@@ -758,6 +868,57 @@ mod tests {
             pressed: true,
             repeat: false,
             physical_key: None,
+        }
+    }
+
+    #[test]
+    fn cmd_resize_survives_minimize_and_temporary_clipping() {
+        use egui::{PointerButton, pos2, vec2};
+        let ctx = crate::test_harness::Harness::new().ctx;
+        let mut app = RustdownApp::default();
+        let (session, _rx) = fake_cmd();
+        let dir = PathBuf::from("test");
+        app.terminal.active = Some(dir.clone());
+        app.terminal.sessions.insert(dir, session);
+        let mut frame = |height, minimized, events| {
+            let mut raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    vec2(980., height),
+                )),
+                events,
+                ..Default::default()
+            };
+            raw.viewports.entry(raw.viewport_id).or_default().minimized = Some(minimized);
+            let mut used = 0.;
+            let _ = ctx.run(raw, |ctx| {
+                app.show_terminal(ctx);
+                used = height - ctx.available_rect().height();
+            });
+            used
+        };
+        let normal = frame(800., false, vec![]);
+        let start = pos2(400., 800. - normal);
+        let tall = start - vec2(0., 170.);
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(
+            800.,
+            false,
+            vec![Event::PointerMoved(start), button(start, true)],
+        );
+        frame(800., false, vec![Event::PointerMoved(tall)]);
+        frame(800., false, vec![button(tall, false)]);
+        let preferred = frame(800., false, vec![]);
+        assert!(preferred > normal + 150.);
+        for _ in 0..2 {
+            assert!(frame(120., true, vec![]).abs() < 1.);
+            assert!(frame(180., false, vec![]) < 181.);
+            assert!((frame(800., false, vec![]) - preferred).abs() < 1.);
         }
     }
 
@@ -961,6 +1122,59 @@ mod tests {
         }
         assert_eq!(requests, 1);
         assert!(ctx.memory(|m| m.has_focus(terminal_id())));
+    }
+
+    #[test]
+    fn enhanced_cmd_completes_in_current_folder_and_passes_interactive_input()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        std::fs::create_dir(dir.path().join("demo files"))?;
+        std::fs::write(dir.path().join("demo files").join("example.txt"), "OK")?;
+        let ctx = egui::Context::default();
+        let session = Session::start(dir.path().to_owned(), &ctx, true);
+        let send = |cmd: &[u8]| {
+            session
+                .sender
+                .send(Request::Input(cmd.to_vec()))
+                .map_err(|_| "send")
+        };
+        let wait = |needle: &str| -> Result<(), String> {
+            let end = std::time::Instant::now() + Duration::from_secs(8);
+            loop {
+                let text = session
+                    .screen
+                    .lock()
+                    .map_err(|_| "screen")?
+                    .parser
+                    .screen()
+                    .contents()
+                    .replace('\n', "");
+                if text.contains(needle) {
+                    return Ok(());
+                }
+                if std::time::Instant::now() > end {
+                    return Err(format!("{needle:?} missing: {text:?}"));
+                }
+                std::thread::sleep(Duration::from_millis(30));
+            }
+        };
+        wait(">")?;
+        send(b" cd demo")?;
+        send(b"\t")?;
+        wait("demo files")?;
+        send(b"\r")?;
+        wait("demo files>")?;
+        send(b"type exa")?;
+        send(b"\t")?;
+        wait("example.txt")?;
+        send(b"\x1b")?;
+        send(b"set /p check=TEST_INPUT:")?;
+        send(b"\r")?;
+        wait("TEST_INPUT:")?;
+        send(b"sample\r")?;
+        send(b"echo verify_%check%_end\r")?;
+        wait("verify_sample_end")?;
+        Ok(())
     }
 
     #[test]

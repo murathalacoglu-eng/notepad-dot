@@ -143,6 +143,7 @@ pub(crate) fn shortcut_target(path: &std::path::Path) -> Option<(std::path::Path
     ))
 }
 
+pub(crate) mod console;
 pub(crate) mod desktop;
 pub(crate) mod tray;
 pub(crate) mod workspace;

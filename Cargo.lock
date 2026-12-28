@@ -4029,6 +4029,7 @@ dependencies = [
  "tree-sitter-typescript",
  "tree-sitter-xml",
  "unicode-segmentation",
+ "unicode-width",
  "url",
  "vnc-rs",
  "vt100",

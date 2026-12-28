@@ -372,6 +372,7 @@ pub(crate) struct WebState {
     pub warning: Option<Certificate>,
     pub excepted: bool,
     pub automatic: bool,
+    fill_failed: bool,
     shortcut: Option<u32>,
     expanded: bool,
     control: Option<ICoreWebView2Controller>,
@@ -571,6 +572,61 @@ fn configure(view: &ICoreWebView2, p: &Profile, state: &Rc<RefCell<WebState>>) -
     Ok(())
 }
 impl Web {
+    pub(crate) fn site(&self) -> Option<String> {
+        let s = self.state.borrow();
+        if !s.ready || s.warning.is_some() {
+            return None;
+        }
+        origin(&s.url)
+    }
+    pub(crate) fn can_fill(&self, site: &str) -> bool {
+        let s = self.state.borrow();
+        site.starts_with("https://")
+            && s.ready
+            && !s.automatic
+            && !s.excepted
+            && s.warning.is_none()
+            && origin(&s.url).as_deref() == Some(site)
+    }
+    pub(crate) fn take_fill_failure(&self) -> bool {
+        std::mem::take(&mut self.state.borrow_mut().fill_failed)
+    }
+    /// A single explicit fill request. Never observe a form submission or read field values.
+    #[allow(unsafe_code)]
+    pub(crate) fn fill_login(&self, site: &str, user: &str, password: &str) -> Result<()> {
+        if !self.can_fill(site) {
+            return Err(fail());
+        }
+        let view = self.state.borrow().view.clone().ok_or_else(fail)?;
+        let state = Rc::downgrade(&self.state);
+        let done =
+            webview2_com::ExecuteScriptCompletedHandler::create(Box::new(move |result, reply| {
+                if (result.is_err() || reply != "true")
+                    && let Some(state) = state.upgrade()
+                {
+                    state.borrow_mut().fill_failed = true;
+                }
+                Ok(())
+            }));
+        // SAFETY: read the URL and schedule on the controller's UI thread. The
+        // handler retains only a weak reference and receives a boolean result.
+        unsafe {
+            let mut url = PWSTR::null();
+            view.Source(&raw mut url)?;
+            if origin(&take_pwstr(url)).as_deref() != Some(site) {
+                return Err(fail());
+            }
+            let args = zeroize::Zeroizing::new(
+                serde_json::to_string(&(site, user, password)).map_err(|_| fail())?,
+            );
+            let js = zeroize::Zeroizing::new(format!(
+                "{}({})",
+                include_str!("fill_login.js").trim(),
+                args.as_str()
+            ));
+            view.ExecuteScript(&HSTRING::from(js.as_str()), &done)
+        }
+    }
     pub(crate) fn trust_site(url: &str, enabled: bool) -> std::io::Result<()> {
         let rule = crate::app_identity::local_data_dir()
             .and_then(|base| SiteTrust::new(&base, url))
@@ -1060,6 +1116,10 @@ mod tests {
         worker.join().map_err(|_| "loopback server stopped")??;
         navigation?;
         assert_eq!(control.data().title, "NotepadQA");
+        let site = control.site().ok_or("missing site")?;
+        assert_eq!(site, p.host.trim_end_matches('/'));
+        assert!(!control.can_fill(&site));
+        assert!(control.fill_login(&site, "qa", "fixture").is_err());
         Ok(())
     }
     // Supply an ephemeral self-signed PKCS#12 fixture for a loopback-only test.

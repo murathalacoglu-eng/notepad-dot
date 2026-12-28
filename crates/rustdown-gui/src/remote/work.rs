@@ -1,11 +1,13 @@
 //! Remote desktops and web panels. Profiles live in the local DPAPI store.
 //! A document tab only holds a display label, never a credential or a URL.
+mod backup;
 mod display;
 mod drop_files;
 mod manager;
 pub(super) mod portable;
 mod rdp_bar;
 mod sessions;
+mod sites;
 mod transfer;
 pub(super) mod tree;
 mod viewer;
@@ -392,6 +394,8 @@ impl Profile {
 #[derive(Default, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct Book {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    sites: Vec<sites::Login>,
     pub(super) databases: super::database::Book,
     items: Vec<Profile>,
     folders: BTreeSet<(Kind, String)>,
@@ -399,6 +403,21 @@ pub(super) struct Book {
     recent: Vec<Profile>,
 }
 impl Book {
+    pub(super) const fn site_count(&self) -> usize {
+        self.sites.len()
+    }
+    pub(super) fn preserve_site_logins(&mut self, local: &Self) {
+        self.sites.clone_from(&local.sites);
+    }
+    pub(super) fn backup_counts(&self) -> (usize, usize) {
+        (
+            self.items.len(),
+            self.items
+                .iter()
+                .filter(|p| p.kind == Kind::Browser && p.remember && !p.password.is_empty())
+                .count(),
+        )
+    }
     pub(super) fn compact_history(&mut self) {
         let old = std::mem::take(&mut self.recent);
         for item in old.into_iter().rev() {
@@ -491,6 +510,7 @@ enum Dialog {
 #[derive(Default)]
 #[allow(clippy::struct_excessive_bools)]
 pub(crate) struct Workspace {
+    site_editor: Option<sites::Editor>,
     pub(super) book: Book,
     panels: [Panel; 3],
     rename: Option<super::rename::Prompt>,
@@ -550,7 +570,8 @@ impl Workspace {
         }
     }
     pub(crate) const fn modal(&self) -> bool {
-        self.dialog.is_some()
+        self.site_editor.is_some()
+            || self.dialog.is_some()
             || self.rename.is_some()
             || self.upload.is_some()
             || !self.error.is_empty()

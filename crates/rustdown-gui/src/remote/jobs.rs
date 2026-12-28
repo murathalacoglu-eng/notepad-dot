@@ -358,6 +358,10 @@ pub(crate) struct Center {
     repeat: Zeroizing<String>,
     preview: Option<Box<transfer::Bundle>>,
     confirm: bool,
+    resume_jobs: bool,
+    restore_cmd: bool,
+    open_web_accounts: bool,
+    browser_csv: Option<std::path::PathBuf>,
 }
 #[derive(Clone, Copy)]
 enum Run {
@@ -669,6 +673,9 @@ impl Center {
         self.repeat = Zeroizing::default();
         self.preview = None;
         self.confirm = false;
+        self.resume_jobs = false;
+        self.restore_cmd = false;
+        self.browser_csv = None;
     }
 }
 impl RustdownApp {
@@ -753,21 +760,37 @@ impl RustdownApp {
         if let Some((address, database)) = self.jobs.editor.add_server.take() {
             self.remote.db.add_task_server(&address, database);
         }
+        if std::mem::take(&mut self.jobs.open_web_accounts) {
+            self.remote
+                .manage_accounts(super::profiles_text::Scope::Desktop(
+                    super::work::Kind::Browser,
+                ));
+        }
         if export {
             if let Some(note) = self.tabs.iter_mut().find_map(|tab| {
-                if !tab.is_note() {
+                if !tab.is_note() && !tab.is_draft() {
                     return None;
                 }
                 tab.flush_draft();
                 (tab.doc.dirty || tab.disk.awaits_answer() || tab.disk.reload_in_flight)
                     .then(|| tab.title().into_owned())
             }) {
-                self.jobs.message = format!(
-                    "Yedek oluşturulmadı. Önce bu notu kaydedin veya dosya çakışmasını çözün · {note}"
-                );
+                self.jobs.message =
+                    format!("Yedek oluşturulmadı. Önce bu notu veya taslağı kaydedin · {note}");
                 return;
             }
-            self.jobs.export(ctx, self.preferences());
+            match crate::session::backup::Snapshot::capture(
+                &self.tabs,
+                self.active,
+                transfer::LIMIT as usize,
+            ) {
+                Ok(live) => self.jobs.export(ctx, self.preferences(), live),
+                Err(_) => {
+                    self.jobs.message =
+                        "Açık metinler 128 MB sınırını aşıyor. Büyük dosyaları kaydedip kapatın."
+                            .into();
+                }
+            }
         }
     }
 }

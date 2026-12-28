@@ -46,6 +46,8 @@ gh attestation verify .\NotepadDot-2.3.2-portable.zip --repo murathalacoglu-eng/
 | **Alt+Space** | Open Quick Search, including when minimized. | Program küçükken de Hızlı ara penceresini açın. |
 | **[Desktop tools · Masaüstü araçları](docs/masaustu-araclari.md)** | Alt+C picks a color, Alt+M measures, Alt+T reads text and Ctrl+Shift+V opens clipboard history. | Alt+C renk seçer, Alt+M ölçer, Alt+T metni okur ve Ctrl+Shift+V pano geçmişini açar. |
 | **Notes · Notlar** | Save local Markdown notes and include them in encrypted application backups. | Yerel Markdown notlarını şifreli uygulama yedeğiyle taşıyın. |
+| **[Backup · Yedekleme](docs/gorev-merkezi-kilavuzu.md)** | Transfer preferences, saved accounts, drafts, open text, job definitions and CMD history in one encrypted file. | Ayarları, kayıtlı hesapları, taslakları, açık metinleri, görevleri ve CMD geçmişini tek şifreli dosyayla taşıyın. |
+| **Site passwords · Site parolaları** | Save a login with the browser key icon to include it in encrypted backups. WebView2-only logins stay local. | Anahtar simgesiyle kaydedilen site girişleri şifreli yedeğe eklenir. Yalnız WebView2’de tutulanlar yerel kalır. |
 
 [Veritabanı kılavuzu](docs/veritabani-kullanim.md) · [Ağ envanteri](docs/ag-envanteri.md) · [User guide](https://murathalacoglu-eng.github.io/notepad-dot/en/guide/) · [2.3.2 release notes](docs/releases/2.3.2.md)
 
@@ -349,7 +351,7 @@ Dosyanın tamamında arama yapın, ardından değiştirmek istediğiniz bölümd
 | Find a file | Press **Ctrl+P** to compare matching names and paths. Right-click a tab or recent file to reveal it in Explorer. |
 | Organize work | Click the vertical **Folders**, **Recent files** and **Drafts** tabs. Pin a panel, hide it in View or reopen one of the last 50 files. |
 | Keep a draft | Double-click an untitled tab’s name. Named drafts live under `%TEMP%\NotepadDot\Drafts`. Use **Save as** for permanent copies. |
-| Work in a terminal | **Ctrl+"** opens CMD in the selected local folder or the active document’s directory. Select output and press **Ctrl+C** to copy it. An existing Clink autorun configuration is honored. Paste with **Ctrl+V** or right-click. Review and edit multiple lines before choosing **Run**. Hiding the panel keeps the session running. |
+| Work in a terminal | **Ctrl+"** opens CMD in the selected local folder or the active document’s directory. Select output and press **Ctrl+C** to copy it. Use **Tab** or **Ctrl+Space** for completions and **Right** to accept a history suggestion. Enable **Enhance Windows CMD** in Settings or Setup to use [Notepad. CMD](docs/notepad-cmd.md) when you open **Win+R → cmd**. Paste with **Ctrl+V** or right-click. Review and edit multiple lines before choosing **Run**. Hiding the panel keeps the session running. |
 | Edit Windows files | Register text formats during setup, then confirm defaults in Windows Settings. Right-click BAT, CMD or REG files and choose **Edit with Notepad.** |
 | Customize the editor | Remap shortcuts, switch themes, toggle word wrap with **Alt+Z** or enter focus mode with **F11**. |
 

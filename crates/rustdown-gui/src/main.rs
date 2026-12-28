@@ -107,6 +107,7 @@ mod session;
 mod shell_icons;
 mod shortcuts;
 mod spell;
+mod split;
 mod startup_timing;
 mod status_bar;
 mod tab;
@@ -156,6 +157,44 @@ const AUTO_SAVE_RETRY: Duration = Duration::from_secs(5);
 use cli::{DiagnosticsMode, parse_launch_options};
 
 fn main() -> eframe::Result {
+    #[cfg(windows)]
+    if let Some(flag) = std::env::args_os().nth(1)
+        && (flag == "--enable-windows-cmd" || flag == "--disable-windows-cmd")
+    {
+        if let Err(error) = terminal::integration::configure(flag == "--enable-windows-cmd") {
+            cli::attach_parent_console();
+            eprintln!("Notepad. CMD · {}", terminal::integration::message(&error));
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+    #[cfg(windows)]
+    if let Some(flag) = std::env::args_os().nth(1)
+        && (flag == "--install-cmd-profile" || flag == "--remove-cmd-profile")
+    {
+        if let Err(error) = terminal::install_profile(flag == "--install-cmd-profile") {
+            eprintln!("Notepad. CMD · {error}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+    #[cfg(windows)]
+    if let Some(flag) = std::env::args_os().nth(1)
+        && (flag == "--cmd" || flag == "--cmd-interactive")
+    {
+        let interactive_only = flag == "--cmd-interactive";
+        if interactive_only && win_ffi::console::has_redirection() {
+            std::process::exit(1);
+        }
+        cli::attach_parent_console();
+        if let Err(error) = terminal::standalone(interactive_only) {
+            if !interactive_only {
+                eprintln!("Notepad. CMD · {error}");
+            }
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     #[cfg(windows)]
     if notepad_search::serve_filter() {
         return Ok(());
@@ -732,6 +771,7 @@ fn zoom_with_factor(current_zoom: f32, factor: f32) -> f32 {
 
 impl eframe::App for RustdownApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        ui_style::paste::prepare(ctx, self.tab().editor_id());
         if self
             .startup
             .as_mut()

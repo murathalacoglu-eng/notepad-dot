@@ -199,6 +199,8 @@ impl NavState {
             .fill(ctx.style().visuals.panel_fill)
             .inner_margin(6);
 
+        let _split = (ctx.available_rect().width() < NAV_PANEL_MAX_WIDTH)
+            .then(|| crate::split::remember(ctx, "navigation"));
         egui::SidePanel::right("navigation")
             .resizable(true)
             .default_width(NAV_PANEL_DEFAULT_WIDTH)

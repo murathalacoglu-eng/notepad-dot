@@ -62,9 +62,8 @@ impl Batch {
     pub(super) const fn count(&self) -> usize {
         self.databases.len()
     }
-    pub(super) fn reset_for_restore(&mut self) {
-        self.enabled = false;
-        self.last.clear();
+    // Rotation must never delete existing files on the destination PC.
+    pub(super) fn forget_local_files(&mut self) {
         for db in &mut self.databases {
             db.files.clear();
         }

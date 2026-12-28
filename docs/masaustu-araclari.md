@@ -51,7 +51,7 @@ Alt+T ile OCR yalnızca fareyle seçtiğiniz alanı geçici olarak belleğe alı
 
 ## Pano geçmişi
 
-Geçmiş varsayılan olarak açıktır. Notepad. çalışırken kopyalanan düz metinler ve resimler bellekte tutulur. Başlangıçta son 10 kayıt en fazla 60 dakika saklanır. Kayıt sayısını 1–100, süreyi 1–1440 dakika arasında ayarlayabilirsiniz. Kayıt başına 2 MB, toplamda 32 MB sınırı vardır. Büyük içerikler atlanır ve tekrarlar bir kez listelenir.
+Geçmiş varsayılan olarak açıktır. Notepad. çalışırken kopyalanan düz metinler ve resimler bellekte tutulur. Başlangıçta son 20 kayıt en fazla 120 dakika saklanır. Kayıt sayısını 1–100, süreyi 1–1440 dakika arasında ayarlayabilirsiniz. Kayıt başına 2 MB, toplamda 32 MB sınırı vardır. Büyük içerikler atlanır ve tekrarlar bir kez listelenir.
 
 Kısayolla açtığınızda seçiminiz önceki pencereye yapıştırılır. Pencere değişirse veya geçmişi bildirim alanından açarsanız **Ctrl+V** ile kendiniz yapıştırın.
 

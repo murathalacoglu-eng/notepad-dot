@@ -1,0 +1,44 @@
+# Notepad. yedekleme standardı
+
+## Her geliştirme için tamamlanma koşulları
+
+1. Özelliğin hangi kalıcı verileri ürettiğini belirle. Tercihler için UserPreferences, bağlantılar için Book veya Account, görevler için Plan kullan. Yeni dosya veya saklama noktası ekleniyorsa aşağıdaki envantere işle. Geçici, dış veya özellikle taşınmayan verinin nedenini belirt.
+2. Aynı değişiklikte şifreli dışa aktarma, içe aktarma, doğrulama, yükleme öncesi anlık kopya ve geri alma davranışını uygula. Her yeni alan için varsayılandan farklı örnek değerle kaydetme ve geri yükleme testi yaz. Yeni zorunlu alanlarda biçim sürümünü artır. Eski yedeklerin eksik bölümünü boş veri kabul ederek yerel veriyi silme.
+3. Yalnız uygulamanın hatırlaması istenen parolaları taşı. Windows hesabına bağlı yerel veriyi desteklenen uygulama API’siyle oku ve yeni hesapta yeniden koru. Parola, geçmiş, geçici anahtar ve belge içeriğini günlüğe veya hata mesajlarına yazma. Tarayıcı profilini, çerezleri ve erişim belirteçlerini toplama.
+4. Sadece açıkça tanımlanmış hedeflere yaz. Dizin dışına çıkış, aygıt adı, bağlantılı klasör, yinelenen giriş ve boyut sınırı denetimlerini ekle. Metinleri UTF-8 ile koru. Yerel not, taslak ve kurtarma kopyasını sessizce ezme. Dış dosyalara, kayıt defterine veya çalışan görevlere yedekten keyfî komut uygulama.
+5. Kullanıcıya önizlemede kapsamı ve taşınmayan verileri bildir. Yeni makinede komut zamanlamaları ve Windows CMD bütünleştirmesi için açık seçim al. Hesap, izin, sunucu veya dizin değiştiğinde yeniden doğrulama gereksinimini belirt.
+6. Kaynağı erişim dışı bırakarak hem boş hem dolu hedefte dene. Yanlış parola, değiştirilmiş arşiv, eski sürüm, iptal, çakışma, yarım kalan işlem ve geri dönüş senaryolarını güncelle. Gerçek kullanıcı kayıtlarını test verisi olarak kullanma. Uygulama kılavuzunu güncelle. Bu koşullar yerine gelmeden değişikliği tamamlanmış sayma.
+
+Windows test grubundaki `new_profile_storage_requires_a_backup_decision` bilinen profil, Windows koruması ve kayıt defteri çağrılarını kullanan yeni Rust modüllerinin burada sınıflandırılmasını zorunlu tutar. Mevcut modüle eklenen yeni alanları veya başka depolama API’lerini tek başına saptayamaz. Bu nedenle kod incelemesi ve özelliğe özel gidiş dönüş testi de zorunludur.
+
+## Saklama envanteri
+
+| Kaynak modül | Kapsam ve karar |
+| --- | --- |
+| app_identity.rs | Kurulu ve taşınabilir profil kökü hedefte yeniden bulunur. |
+| preferences.rs | Tercihler, dil, görünüm, kısayollar, Hızlı Erişim, geçmiş, pano ayarları ve panel düzeni tam serileştirilir. |
+| about.rs | Yalnız ayar konumunu gösterir. |
+| remote.rs | FTP, SFTP ve SSH kayıtları ile bağlantı eşleşmeleri kasada taşınır. |
+| remote/vault.rs | Hatırlanan hesap parolaları, RDP, VNC, Tarayıcı, DB, gruplar ve kayıtlı geçmiş yeni hesapta korunur. |
+| remote/work/sites.rs | Anahtar simgesiyle kaydedilen site girişleri adres, kullanıcı adı ve parolayla şifreli kasada durur. Yedek biçimi 3 bu girişleri taşır. 1 ve 2 sürümleri yüklenirken hedefin site girişleri korunur. Düz metin bağlantı listesine eklenmez. |
+| remote/jobs.rs | Görevler, Git, CMD komutları, DB yedek planları ve çalışma geçmişi taşınır. Harici SQL arşivlerinin silme listesi yeni makinede sıfırlanır. |
+| remote/jobs/transfer.rs | Şifreli taşıma, bekleyen işlem ve önceki profil. İç içe yedek oluşturulmaz. |
+| remote/recovery.rs | FTP kayıt kurtarma metinleri ve karakter kodlaması taşınır. |
+| remote/server/conflict.rs | Uygulamanın sakladığı aktarım kopyaları taşınır. |
+| remote/ui.rs | Aktarım kopyaları klasörünü açar. |
+| network.rs | Ağ envanteri, tercihler ve geçmiş SQLite anlık kopyasıyla taşınır. |
+| network/insight.rs | Windows bağlantı noktalarını okur. Sistem kaydı taşınmaz. |
+| notes.rs | Notlar birleştirilir. Aynı adlı farklı içerikler ayrı tutulur. |
+| tab.rs | Adlandırılmış geçici taslaklar notlar gibi birleştirilir. |
+| session.rs | Ana pencerenin metin sekmeleri ve kaydedilmemiş metinleri taşınır. Medya, geçici önizleme ve büyük dosya gövdeleri dışarıda kalır. |
+| spell/dictionaries.rs | Kişisel sözlük taşınır. Sistem dil paketleri ayrıca kurulur. |
+| terminal/history.rs | Uygulamanın kalıcı CMD geçmişi yeni hesapta tekrar korunur. |
+| terminal/integration.rs | CMD tercihi isteğe bağlı olarak hedefte yeniden uygulanır. Başka başlangıç komutlarının üzerine yazılmaz. |
+| terminal/profile.rs | Ayrı Windows Terminal başlatıcısı yerel kurulum yoluna bağlıdır. |
+| win_ffi.rs | Kullanıcının Windows koruma anahtarı makinede kalır. |
+| win_ffi/workspace.rs | WebView2 kasası, çerezler ve yerel site güven istisnaları taşınmaz. Kullanıcı tarafından seçilen CSV hesapları şifreli pakete eklenebilir. |
+| win_file_assoc.rs | Dosya ilişkilendirmeleri hedef Windows kurulumuna aittir. |
+| windows_integration.rs | Sistem renkleri ve yerel pencere durumu Windows tarafından sağlanır. |
+| print.rs | Kurulu tarayıcıları okur, program dosyalarını taşımaz. |
+| crash_report.rs | Yerel tanılama günlüğü kapsam dışıdır. |
+| startup_timing.rs | Yerel performans günlüğü kapsam dışıdır. |

@@ -319,7 +319,7 @@ impl Manager {
             .id_salt(("task_command_body", self.generation))
             .max_height(h)
             .show(ui, |ui| {
-                ui.add(
+                let content = ui.add(
                     TextEdit::multiline(&mut self.draft.body)
                         .code_editor()
                         .id_salt(("task_definition", self.generation))
@@ -328,6 +328,7 @@ impl Manager {
                         .char_limit(65_536)
                         .hint_text("Örnek    copy /Y \"{kaynak}\" \"{hedef}\""),
                 );
+                crate::ui_style::paste::literal(&content);
             });
         ui.weak(match kind {
             Kind::Git=>"@GIT yerel dosyaları denetler ve gerekirse git clone çalıştırır. Seçenekler  --single-branch  --no-tags  --quiet  --depth=1",

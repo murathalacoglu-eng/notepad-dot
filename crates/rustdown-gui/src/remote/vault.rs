@@ -136,6 +136,15 @@ struct Extra {
 }
 #[cfg(windows)]
 pub(super) fn save_store(path: &Path, items: &[Account], book: &super::work::Book) -> Result<()> {
+    let raw = store_contents(items, book)?;
+    let encrypted = crate::win_ffi::protect_profile(raw.as_bytes(), true).map_err(super::err)?;
+    write(path, &encrypted)
+}
+#[cfg(windows)]
+pub(super) fn store_contents(
+    items: &[Account],
+    book: &super::work::Book,
+) -> Result<Zeroizing<String>> {
     let mut raw = serialize(items, None)?;
     let more = Zeroizing::new(
         toml::to_string(&Extra {
@@ -148,8 +157,7 @@ pub(super) fn save_store(path: &Path, items: &[Account], book: &super::work::Boo
     if raw.len() > MAX_BYTES - 4096 {
         return Err(error());
     }
-    let encrypted = crate::win_ffi::protect_profile(raw.as_bytes(), true).map_err(super::err)?;
-    write(path, &encrypted)
+    Ok(raw)
 }
 #[cfg(all(windows, test))]
 pub(super) fn load_local(path: &Path) -> Result<Vec<Account>> {
