@@ -1,6 +1,6 @@
 # Masaüstü araçları
 
-**Ayarlar ⚙ → Kısayollar ve araçlar → Masaüstü Araçları** yolunu izleyin. Her araç için kutucuğu işaretleyip bir tuş birleşimi seçin. Değişiklikler hemen kaydedilir.
+**Ayarlar ⚙ → Kısayollar ve araçlar → Masaüstü Araçları** yolunu izleyin. **Kısayollar ve OCR** sekmesinde her araç için kutucuğu işaretleyip bir tuş birleşimi seçin. **Ekran görüntüsü** sekmesinde dosya boyutunu ve biçimini, **Pano geçmişi** sekmesinde kayıt sayısını ve saklama süresini ayarlayın. Değişiklikler hemen kaydedilir.
 
 Ana uygulama açıkken kısayollar diğer programlarda ve Notepad. bildirim alanına küçültüldüğünde de çalışır. Saatin yanındaki Notepad. simgesine sağ tıklayarak etkin araçlara ulaşabilirsiniz. Seçimi iptal etmek için **Esc** tuşuna basın veya sağ tıklayın.
 
@@ -14,6 +14,11 @@ Ana uygulama açıkken kısayollar diğer programlarda ve Notepad. bildirim alan
 | Ctrl+Shift+V | Pano geçmişini gösterir. Aramak için yazın, oklarla seçip Enter’a basın veya kayda tıklayın. Delete ile seçili kaydı silin. |
 
 ## Ekran görüntüsü
+
+**Ayarlar → Kısayollar ve araçlar → Masaüstü Araçları → Ekran görüntüsü** altında dosya biçimini seçin. **Ctrl+S**, **Farklı kaydet** ve **Shift+F1** ile kaydedilen görüntüler özgün çözünürlüğünü korur. Kayıt bildiriminde piksel boyutunu ve dosya büyüklüğünü görebilirsiniz.
+
+- **JPG** yeni kurulumlarda 80 kaliteyle gelir. Kaliteyi 1–100 arasında ayarlayabilirsiniz. JPG kayıplı bir biçimdir. Kodlama tabloları seçtiğiniz kalitede ek kayıp olmadan dosyayı küçültmek için optimize edilir.
+- **PNG** yazılar, çizgiler ve arayüzler için uygundur. Program dosyayı kayıpsız sıkıştırır ve daha küçükse optimize edilmiş sürümü kaydeder. Fotoğraf ağırlıklı görüntülerde PNG dosyası büyük kalabilir.
 
 **Son alanı hatırla** varsayılan olarak işaretlidir. Aynı oturumda Shift+F2 tuşlarına tekrar bastığınızda önceki seçimin yerinde ekranın o anki içeriği görünür. Yalnızca alanın konumu ve boyutu hatırlanır. Her seferinde boş bir seçimle başlamak için bu ayarı kapatın.
 

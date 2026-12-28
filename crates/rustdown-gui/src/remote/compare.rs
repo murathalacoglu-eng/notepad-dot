@@ -260,7 +260,7 @@ fn comparison_ui(
                 ui.horizontal(|ui| {
                     ui.add_enabled(
                         !matches!(row.state, State::Blocked | State::Same),
-                        egui::Checkbox::without_text(&mut row.selected),
+                        crate::ui_style::controls::Check::without_text(&mut row.selected),
                     );
                     ui.add_sized([215., 24.], egui::Label::new(&row.name).truncate())
                         .on_hover_text(&row.name);

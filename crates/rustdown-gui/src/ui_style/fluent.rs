@@ -64,7 +64,10 @@ pub(crate) fn primary(ui: &mut Ui, text: &str, enabled: bool, danger: bool) -> b
         ui.add_enabled(
             enabled,
             egui::Button::new(egui::RichText::new(text).strong().color(Color32::WHITE))
-                .min_size(vec2(66., 28.))
+                .min_size(vec2(
+                    66.,
+                    ui.spacing().interact_size.y.max(super::controls::COMPACT),
+                ))
                 .stroke(Stroke::NONE)
                 .corner_radius(CONTROL_RADIUS),
         )

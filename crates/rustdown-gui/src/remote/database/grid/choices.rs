@@ -1,5 +1,6 @@
 //! Choice values come from the catalog, never from a query fragment.
 use super::*;
+use crate::ui_style::controls::Controls as _;
 
 fn literals(ty: &str, multi: bool) -> Option<Vec<String>> {
     let (_, args) = ty.split_once('(')?;
@@ -76,7 +77,9 @@ impl Browser {
             .open_memory(None)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
-                ui.set_min_width(b.rect.width().clamp(130., 320.));
+                ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
+                ui.spacing_mut().scroll.foreground_color = true;
+                ui.set_min_width(b.rect.width().clamp(208., 320.));
                 let mut checked = ui
                     .data(|d| d.get_temp::<Vec<bool>>(selected_id))
                     .unwrap_or_default();
@@ -86,7 +89,7 @@ impl Browser {
                         for (i, v) in values.iter().enumerate() {
                             if multi {
                                 if let Some(flag) = checked.get_mut(i) {
-                                    ui.checkbox(flag, v);
+                                    ui.check(flag, v);
                                 }
                             } else if ui
                                 .selectable_label(

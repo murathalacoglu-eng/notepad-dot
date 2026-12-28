@@ -8,29 +8,28 @@ const fn online() -> Color32 {
 
 impl RustdownApp {
     pub(crate) fn ssh_menu(&mut self, ui: &mut egui::Ui) {
-        use menu::{Mark::None as Plain, plain_row};
-        menu::hide_lead_column(ui);
+        use menu::Symbol;
         self.menu_item(
             ui,
             tr!("SSH terminal", "SSH terminali"),
             AppCommand::ToggleSsh,
         );
-        if plain_row(ui, tr!("Accounts", "Hesaplar"), Plain) {
+        if Symbol::View.row(ui, tr!("Accounts", "Hesaplar")) {
             self.reveal_ssh();
         }
-        if plain_row(ui, tr!("New connection", "Yeni bağlantı"), Plain) {
+        if Symbol::Add.row(ui, tr!("New connection", "Yeni bağlantı")) {
             self.remote.new_ssh();
         }
-        if plain_row(ui, tr!("Manage accounts", "Hesapları yönet"), Plain) {
+        if Symbol::Settings.row(ui, tr!("Manage accounts", "Hesapları yönet")) {
             self.remote
                 .manage_accounts(crate::remote::profiles_text::Scope::Ssh);
         }
-        if plain_row(ui, tr!("Import / Export", "İçe aktar / Dışa aktar"), Plain) {
+        if Symbol::Move.row(ui, tr!("Import / Export", "İçe aktar / Dışa aktar")) {
             self.remote.manager = true;
             self.remote.archive = true;
             self.remote.message.clear();
         }
-        if plain_row(ui, tr!("Edit as text", "Metin olarak düzenle"), Plain) {
+        if Symbol::Edit.row(ui, tr!("Edit as text", "Metin olarak düzenle")) {
             self.remote
                 .open_text_scope(crate::remote::profiles_text::Scope::Ssh);
         }
@@ -39,16 +38,16 @@ impl RustdownApp {
             .ssh_target(self.tab())
             .map(|(id, dir)| (id.to_owned(), dir.to_owned()))
         {
-            ui.separator();
-            if plain_row(ui, tr!("Open SSH terminal", "SSH terminali aç"), Plain) {
+            menu::separator(ui);
+            if Symbol::Terminal.row(ui, tr!("Open SSH terminal", "SSH terminali aç")) {
                 self.remote.ssh.open(&id, Some(dir), true);
             }
         }
         if !self.remote.ssh.tabs.is_empty() {
-            ui.separator();
+            menu::separator(ui);
             let mut picked = None;
             for slot in &self.remote.ssh.tabs {
-                if plain_row(ui, &format!("{}  ·  #{}", slot.title, slot.id), Plain) {
+                if Symbol::Terminal.row(ui, &format!("{}  ·  #{}", slot.title, slot.id)) {
                     picked = Some(slot.id);
                 }
             }

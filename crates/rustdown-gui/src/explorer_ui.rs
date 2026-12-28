@@ -2,6 +2,7 @@
 //! small painted icons (painted rather than font glyphs so they look the
 //! same with any UI font).
 
+use crate::ui_style::controls::Controls as _;
 use std::path::Path;
 
 use eframe::egui::{
@@ -197,7 +198,7 @@ pub(crate) fn name_filter(
             })
             .inner;
         if let Some(hidden) = hidden {
-            ui.checkbox(hidden, ".*")
+            ui.check(hidden, ".*")
                 .on_hover_text(tr!("Show hidden files", "Gizli dosyaları göster"));
         }
         if clear || escape {
@@ -561,11 +562,6 @@ fn tree_row(
     if elided || matches!(row.kind, RowKind::Error(_)) {
         let _ = response.on_hover_text(ExplorerTree::row_tooltip(row));
     }
-}
-
-/// An item of the context menus.
-fn item(ui: &mut egui::Ui, label: &str) -> bool {
-    menu::plain_row(ui, label, Mark::None)
 }
 
 fn tree_file_click(response: &egui::Response, path: &Path, out: &mut Vec<ExplorerCommand>) {

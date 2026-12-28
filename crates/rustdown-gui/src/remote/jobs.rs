@@ -3,7 +3,6 @@ mod backups;
 pub(super) use backups::exercise_backup;
 mod cmd;
 mod commands;
-mod guide;
 mod projects;
 pub(crate) use projects::git_icon;
 mod overview;
@@ -338,7 +337,6 @@ enum Page {
 pub(crate) struct Center {
     git: projects::State,
     tab: Option<u64>,
-    guide: guide::Guide,
     plan: Plan,
     primary: bool,
     broken: bool,
@@ -716,10 +714,6 @@ impl RustdownApp {
         if let Some(s) = self.jobs.notice.take() {
             self.notify(ctx, &s);
         }
-        if self.jobs.guide.tab == Some(self.tab().id) {
-            self.show_job_guide(ctx);
-            return;
-        }
         if !self.jobs.active(self.tab().id) {
             return;
         }
@@ -755,9 +749,6 @@ impl RustdownApp {
             } else {
                 self.jobs.message = "Klasör bulunamadı. Önce projeyi indirin.".into();
             }
-        }
-        if std::mem::take(&mut self.jobs.editor.help) {
-            self.open_job_guide();
         }
         if let Some((address, database)) = self.jobs.editor.add_server.take() {
             self.remote.db.add_task_server(&address, database);

@@ -1,5 +1,5 @@
 use super::{AppCommand, Event, Key, Options, RustdownApp, Tool, cursor, egui};
-use egui::RichText;
+use crate::ui_style::controls::Controls as _;
 fn score(query: &str, src: &str) -> Option<usize> {
     let s = src.to_lowercase();
     if query.is_empty() || s.starts_with(query) {
@@ -11,48 +11,67 @@ fn score(query: &str, src: &str) -> Option<usize> {
     let mut iter = s.chars();
     query.chars().all(|c| iter.any(|x| x == c)).then_some(2)
 }
+fn section(ui: &mut egui::Ui, icon: crate::menu::Symbol, title: &str) {
+    ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(18.), egui::Sense::hover());
+        icon.draw(ui.painter(), rect.center(), ui.visuals().hyperlink_color);
+        ui.strong(title);
+    });
+}
+
 fn switch(ui: &mut egui::Ui, p: &mut Options) {
+    use crate::menu::Symbol;
+    section(ui, Symbol::Code, tr!("Indentation", "Girinti"));
     ui.horizontal_wrapped(|ui| {
-        ui.strong(tr!("Indentation", "Girinti"));
         ui.add(egui::DragValue::new(&mut p.width).range(1..=16));
         for w in [2, 4, 8] {
             ui.selectable_value(&mut p.width, w, w.to_string());
         }
-        ui.checkbox(&mut p.tabs, "Tab");
-        ui.checkbox(&mut p.detect, tr!("Auto detect", "Otomatik algıla"));
+        ui.check(&mut p.tabs, "Tab");
+        ui.check(&mut p.detect, tr!("Auto detect", "Otomatik algıla"));
     });
     ui.separator();
-    ui.columns(2, |cols| {
-        let a = &mut cols[0];
-        a.strong(tr!("Editing", "Düzenleme"));
-        a.checkbox(&mut p.smart, tr!("Smart indent", "Akıllı girinti"));
-        a.checkbox(&mut p.home, tr!("Smart Home", "Akıllı Home"));
-        a.checkbox(
+    let mut editing = |a: &mut egui::Ui| {
+        section(a, Symbol::Edit, tr!("Editing", "Düzenleme"));
+        a.check(&mut p.smart, tr!("Smart indent", "Akıllı girinti"));
+        a.check(&mut p.home, tr!("Smart Home", "Akıllı Home"));
+        a.check(
             &mut p.pairs,
             tr!("Auto pairs", "Parantez ve tırnak tamamlama"),
         );
-        a.checkbox(&mut p.lists, tr!("Continue lists", "Listeleri devam ettir"));
-        a.checkbox(
+        a.check(&mut p.lists, tr!("Continue lists", "Listeleri devam ettir"));
+        a.check(
             &mut p.paste,
             tr!("Indent on paste", "Yapıştırırken girintile"),
         );
-        a.checkbox(&mut p.clipboard, Tool::Clips.label());
-        let b = &mut cols[1];
-        b.strong(tr!("View", "Görünüm"));
-        b.checkbox(&mut p.highlight, tr!("Active line", "Etkin satır"));
-        b.checkbox(&mut p.numbers, tr!("Line numbers", "Satır numaraları"));
-        b.checkbox(&mut p.guides, tr!("Indent guides", "Girinti kılavuzları"));
-        b.checkbox(&mut p.spaces, tr!("Whitespace", "Boşluk işaretleri"));
-        b.checkbox(
+        a.check(&mut p.clipboard, Tool::Clips.label());
+    };
+    let mut view = |b: &mut egui::Ui| {
+        section(b, Symbol::View, tr!("View", "Görünüm"));
+        b.check(&mut p.highlight, tr!("Active line", "Etkin satır"));
+        b.check(&mut p.numbers, tr!("Line numbers", "Satır numaraları"));
+        b.check(&mut p.guides, tr!("Indent guides", "Girinti kılavuzları"));
+        b.check(&mut p.spaces, tr!("Whitespace", "Boşluk işaretleri"));
+        b.check(
             &mut p.brackets,
             tr!("Matching brackets", "Eşleşen parantezler"),
         );
-        b.checkbox(
+        b.check(
             &mut p.occurrences,
             tr!("Highlight matches", "Eşleşmeleri vurgula"),
         );
-        b.checkbox(&mut p.minimap, tr!("Minimap", "Mini harita"));
-    });
+        b.check(&mut p.minimap, tr!("Minimap", "Mini harita"));
+    };
+    if ui.available_width() < 440. {
+        editing(ui);
+        ui.separator();
+        view(ui);
+    } else {
+        ui.columns(2, |cols| {
+            editing(&mut cols[0]);
+            view(&mut cols[1]);
+        });
+    }
     ui.separator();
     ui.horizontal(|ui| {
         ui.label(tr!("Column guide (0 = off)", "Sütun çizgisi (0 = kapalı)"));
@@ -75,7 +94,7 @@ impl RustdownApp {
                 }
                 ui.add(egui::DragValue::new(&mut style.width).range(1..=16));
             });
-            ui.checkbox(&mut style.tabs, "Tab");
+            ui.check(&mut style.tabs, "Tab");
             if style != current {
                 self.tab_mut().local.custom = Some(style);
             }
@@ -248,13 +267,15 @@ impl RustdownApp {
                 ui.spacing_mut().item_spacing = egui::vec2(7., 6.);
                 match page {
                     Tool::Settings => {
-                        switch(ui, &mut self.desk.prefs);
+                        ui.spacing_mut().interact_size.y = crate::ui_style::controls::FORM;
+                        egui::ScrollArea::vertical()
+                            .max_height((ctx.content_rect().height() - 205.).max(100.))
+                            .show(ui, |ui| switch(ui, &mut self.desk.prefs));
                         if !self.desk.prefs.clipboard {
                             self.desk.clips.clear();
                         }
-                        if ui
-                            .button(RichText::new(tr!("Save", "Kaydet")).strong())
-                            .clicked()
+                        ui.separator();
+                        if crate::ui_style::fluent::primary(ui, tr!("Save", "Kaydet"), true, false)
                         {
                             save = true;
                             done = true;

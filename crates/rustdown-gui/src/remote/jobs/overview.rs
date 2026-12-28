@@ -1,4 +1,5 @@
 use super::{Center, Kind, Plan, Run, Sheet, script};
+use crate::ui_style::controls::Controls as _;
 use crate::{
     remote::database::Book,
     ui_style::fluent::{BLUE, DANGER, EDGE, HOVER, INK, MUTED, primary},
@@ -12,7 +13,6 @@ const ROW: f32 = 24.;
 #[derive(Default)]
 #[allow(clippy::struct_excessive_bools)]
 pub(super) struct Editor {
-    pub(super) help: bool,
     pub(super) add_server: Option<(String, String)>,
     pub(super) files: Vec<Sheet>,
     pub(super) active: usize,
@@ -152,6 +152,61 @@ impl Editor {
         }
         self.insert(line);
     }
+    pub(super) fn console_header(&mut self, ui: &mut Ui, response: &egui::Response) {
+        let active = self.active;
+        response
+            .clone()
+            .on_hover_text("Sağ tıklayarak adını değiştirin veya silin.");
+        crate::menu::context_menu(response, |ui| {
+            if crate::menu::Symbol::Rename.row(ui, "Adını değiştir") {
+                self.rename = true;
+                ui.close();
+            }
+            crate::menu::separator(ui);
+            if crate::menu::Symbol::Delete.row(ui, "Listeyi sil") {
+                self.deleting = Some(active);
+                ui.close();
+            }
+        });
+        if self.rename {
+            self.rename_field(ui);
+        } else if self
+            .files
+            .iter()
+            .enumerate()
+            .any(|(i, s)| i != active && (s.cmd || !s.text.trim().is_empty()))
+        {
+            let mut selected = active;
+            crate::ui_style::controls::Choice::from_id_salt("cmd_sheets")
+                .selected_text(&self.files[active].name)
+                .width(155.)
+                .show_ui(ui, |ui| {
+                    for (index, file) in self.files.iter().enumerate() {
+                        if file.cmd || !file.text.trim().is_empty() {
+                            ui.selectable_value(&mut selected, index, &file.name);
+                        }
+                    }
+                });
+            if selected != active {
+                self.focus_row(selected, 0);
+            }
+        } else if self.files[active].name != "Komutlar" {
+            ui.strong(&self.files[active].name);
+        }
+    }
+    fn rename_field(&mut self, ui: &mut Ui) {
+        let edit = ui.add(
+            TextEdit::singleline(&mut self.files[self.active].name)
+                .char_limit(48)
+                .desired_width(150.),
+        );
+        self.dirty |= edit.changed();
+        if ui.button("Tamam").clicked()
+            || edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
+        {
+            self.rename = false;
+        }
+    }
     fn tabs(&mut self, ui: &mut Ui) -> bool {
         ui.horizontal_wrapped(|ui| {
             for (index, file) in self.files.iter().enumerate() {
@@ -176,44 +231,28 @@ impl Editor {
                     self.rename = response.double_clicked();
                     self.jump = true;
                 }
-                response.context_menu(|ui| {
-                    if ui.button("Adı değiştir").clicked() {
+                crate::menu::context_menu(&response, |ui| {
+                    if crate::menu::Symbol::Rename.row(ui, "Adını değiştir") {
                         self.active = index;
                         self.row = 0;
                         self.rename = true;
                         ui.close();
                     }
-                    if ui
-                        .button(RichText::new("Listeyi sil").color(DANGER))
-                        .clicked()
-                    {
+                    crate::menu::separator(ui);
+                    if crate::menu::Symbol::Delete.row(ui, "Listeyi sil") {
                         self.deleting = Some(index);
                         ui.close();
                     }
                 });
             }
             if self.rename {
-                let edit = ui.add(
-                    TextEdit::singleline(&mut self.files[self.active].name)
-                        .char_limit(48)
-                        .desired_width(150.),
-                );
-                self.dirty |= edit.changed();
-                if ui.button("Tamam").clicked()
-                    || edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
-                {
-                    self.rename = false;
-                }
+                self.rename_field(ui);
             }
-            let manage = !self.files[self.active].cmd
+            !self.files[self.active].cmd
                 && ui
                     .button(RichText::new("Komutları yönet").color(BLUE))
                     .on_hover_text("Komut ekle, düzenle ve önizle")
-                    .clicked();
-            if !self.files[self.active].cmd && ui.link(super::guide::title()).clicked() {
-                self.help = true;
-            }
-            manage
+                    .clicked()
         })
         .inner
     }
@@ -363,7 +402,7 @@ impl Editor {
                 changed |= folder(ui, &mut fields[3]);
                 let mut archive = fields.get(4).is_some_and(|s| s == "ARŞİV");
                 if ui
-                    .checkbox(&mut archive, "Arşivle")
+                    .check(&mut archive, "Arşivle")
                     .on_hover_text(
                         "Yerel değişiklikler olsa bile eski klasörü saklayıp yeni kopyaya geç.",
                     )
@@ -654,7 +693,8 @@ impl Center {
         ui.spacing_mut().item_spacing = vec2(7., 6.);
         ui.spacing_mut().interact_size.y = 30.;
         let old = editor.active;
-        if ui.add_enabled_ui(ready, |ui| editor.tabs(ui)).inner {
+        if !editor.files[editor.active].cmd && ui.add_enabled_ui(ready, |ui| editor.tabs(ui)).inner
+        {
             self.manager = Some(super::commands::Manager::open(
                 &self.plan.commands,
                 if editor.files[editor.active].cmd {
@@ -712,28 +752,33 @@ impl Center {
                     one |= line_button.clicked();
                     if cmd_mode {
                         line_button
-                            .on_hover_text("Satır işlemleri için sağ tıklayın")
-                            .context_menu(|ui| {
-                                duplicate |= ui.button("Satırı çoğalt    Ctrl+D").clicked();
-                                let line = editor.current();
-                                let title = if line.trim_start().starts_with('#') {
-                                    "Satırı aç"
-                                } else {
-                                    "Satırı kapat"
-                                };
-                                if ui
-                                    .add_enabled(
-                                        ready && !line.trim().is_empty(),
-                                        egui::Button::new(title),
-                                    )
-                                    .clicked()
-                                {
-                                    editor.toggle_row();
-                                    ui.close();
-                                } else if duplicate {
-                                    ui.close();
-                                }
-                            });
+                            .clone()
+                            .on_hover_text("Satır işlemleri için sağ tıklayın");
+                        crate::menu::context_menu(&line_button, |ui| {
+                            duplicate |= crate::menu::Symbol::Duplicate.key(
+                                ui,
+                                "Satırı çoğalt",
+                                "Ctrl+D",
+                                true,
+                            );
+                            let line = editor.current();
+                            let title = if line.trim_start().starts_with('#') {
+                                "Satırı aç"
+                            } else {
+                                "Satırı kapat"
+                            };
+                            if crate::menu::Symbol::Edit.key(
+                                ui,
+                                title,
+                                "",
+                                ready && !line.trim().is_empty(),
+                            ) {
+                                editor.toggle_row();
+                                ui.close();
+                            } else if duplicate {
+                                ui.close();
+                            }
+                        });
                     }
                     if self.worker.is_some()
                         && ui.button("■  Durdur").clicked()

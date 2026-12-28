@@ -249,7 +249,10 @@ impl Design {
         if edit == Cell::Primary && field == 0 {
             let mut on = input.selected.iter().any(|s| s == column);
             if ui
-                .place(rect, egui::Checkbox::without_text(&mut on))
+                .place(
+                    rect,
+                    crate::ui_style::controls::Check::without_text(&mut on),
+                )
                 .changed()
             {
                 if on {

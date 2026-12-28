@@ -100,7 +100,7 @@ impl Manager {
                 let caption = list.selected.map_or("Önizleme için görev seçin", |i| {
                     list.rows[i].title.as_str()
                 });
-                egui::ComboBox::from_id_salt("git_project")
+                crate::ui_style::controls::Choice::from_id_salt("git_project")
                     .selected_text(caption)
                     .width((ui.available_width() - 120.).clamp(180., 490.))
                     .truncate()

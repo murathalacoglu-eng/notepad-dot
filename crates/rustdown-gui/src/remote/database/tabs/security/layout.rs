@@ -2,6 +2,7 @@
 use super::*;
 use crate::menu::Symbol;
 use crate::remote::database::{glyph::Glyph, grid::schema::field_row};
+use crate::ui_style::controls::Controls as _;
 use egui::{ScrollArea, SidePanel, TopBottomPanel, vec2};
 
 const GLOBAL: &[&str] = &[
@@ -188,7 +189,9 @@ impl Security {
                         if (b.clicked() || b.secondary_clicked()) && !active {
                             change = Some(i);
                         }
-                        b.context_menu(|ui| user_actions(ui, edit, write && !pending));
+                        crate::menu::context_menu(&b, |ui| {
+                            user_actions(ui, edit, write && !pending);
+                        });
                     }
                 });
             }
@@ -232,8 +235,11 @@ impl Security {
         let partial = n > 0 && !all;
         if ui
             .add(
-                egui::Checkbox::new(&mut all, tr!("All privileges", "Tüm yetkiler"))
-                    .indeterminate(partial),
+                crate::ui_style::controls::Check::new(
+                    &mut all,
+                    tr!("All privileges", "Tüm yetkiler"),
+                )
+                .indeterminate(partial),
             )
             .changed()
         {
@@ -279,7 +285,7 @@ impl Security {
                             false
                         }
                     } else {
-                        ui.checkbox(&mut enabled, label).changed()
+                        ui.check(&mut enabled, label).changed()
                     };
                     if changed {
                         self.set(scope, key, enabled);
@@ -291,7 +297,7 @@ impl Security {
                 if ui
                     .add_enabled(
                         !grant && delta.as_ref().is_some_and(|d| !d.add.is_empty()),
-                        egui::Checkbox::new(&mut delegate, "WITH GRANT OPTION"),
+                        crate::ui_style::controls::Check::new(&mut delegate, "WITH GRANT OPTION"),
                     )
                     .on_hover_text(tr!(
                         "Delegate newly granted permissions",
@@ -318,7 +324,7 @@ impl Security {
             );
             let mut all = !self.only_assigned;
             if ui
-                .checkbox(&mut all, tr!("Show all", "Tümünü göster"))
+                .check(&mut all, tr!("Show all", "Tümünü göster"))
                 .changed()
             {
                 self.only_assigned = !all;
@@ -521,7 +527,7 @@ impl Security {
                         self.filter.clear();
                         self.reveal_target();
                     }
-                    b.context_menu(|ui| {
+                    crate::menu::context_menu(&b, |ui| {
                         crate::menu::popup_style(ui.style_mut());
                         let undo = *status != "✓";
                         if (if undo { Symbol::Undo } else { Symbol::Delete }).key(

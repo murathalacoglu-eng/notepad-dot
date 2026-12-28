@@ -191,7 +191,7 @@ impl Manager {
         }
         ui.horizontal_wrapped(|ui| {
             ui.add_enabled_ui(!changed, |ui| {
-                egui::ComboBox::from_id_salt("select_task_command")
+                crate::ui_style::controls::Choice::from_id_salt("select_task_command")
                     .selected_text(self.original.as_deref().unwrap_or("Yeni komut"))
                     .width(145.)
                     .show_ui(ui, |ui| {
@@ -381,9 +381,6 @@ impl Center {
         let Some(mut m) = self.manager.take() else {
             return;
         };
-        if ui.link(super::super::guide::title()).clicked() {
-            self.editor.help = true;
-        }
         let uses = m.original.as_ref().map_or(0, |name| {
             references(&self.editor.files, name)
                 .max(self.plan.items.iter().filter(|i| i.verb() == name).count())

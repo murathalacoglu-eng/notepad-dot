@@ -1,4 +1,5 @@
 use super::{Center, Outcome, Page, title, transfer};
+use crate::ui_style::controls::Controls as _;
 use crate::{
     remote::database::Book,
     ui_style::fluent::{DANGER, EDGE, primary},
@@ -151,7 +152,7 @@ impl Center {
                 ui.strong(b.summary());
                 ui.weak("Mevcut notlar korunur. Adı aynı, içeriği farklı notlar numaralandırılarak eklenir.");
                 ui.colored_label(DANGER,"Ayarlar ve kayıtlar değiştirilecek. Yalnız kendi güvenilir yedeğinizi yükleyin. Görevler kapalı gelir.");
-                ui.checkbox(
+                ui.check(
                     &mut self.confirm,
                     "Mevcut ayarları ve kayıtları değiştirmeyi onaylıyorum",
                 );

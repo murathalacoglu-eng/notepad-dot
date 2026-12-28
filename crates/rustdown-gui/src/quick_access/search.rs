@@ -1,5 +1,6 @@
 use super::{Board, Launcher};
-use egui::{ComboBox, Ui};
+use crate::ui_style::controls::Controls as _;
+use egui::Ui;
 use notepad_search::{Entry, Key, Options};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -162,7 +163,7 @@ impl Launcher {
         ui.strong(tr!("Quick search", "Hızlı arama"));
         let prefs = &mut self.board.search;
         let original = prefs.binding;
-        ComboBox::from_id_salt("search_binding")
+        crate::ui_style::controls::Choice::from_id_salt("search_binding")
             .width(288.)
             .selected_text(prefs.binding.label())
             .show_ui(ui, |ui| {
@@ -195,13 +196,13 @@ impl Launcher {
         }
         ui.separator();
         changed |= ui
-            .checkbox(
+            .check(
                 &mut prefs.only_board,
                 tr!("Only Quick Access", "Yalnızca Hızlı Erişim"),
             )
             .changed();
         changed |= ui
-            .checkbox(
+            .check(
                 &mut prefs.no_history,
                 tr!(
                     "Hide and pause file history",
@@ -212,7 +213,7 @@ impl Launcher {
         changed |= ui
             .add_enabled(
                 !prefs.no_history,
-                egui::Checkbox::new(
+                crate::ui_style::controls::Check::new(
                     &mut prefs.resume,
                     tr!("Resume previous query", "Son aramayı hatırla"),
                 ),
@@ -225,7 +226,7 @@ impl Launcher {
                     for (i, g) in self.board.groups.iter_mut().enumerate() {
                         let mut included = !g.skip_search;
                         if ui
-                            .checkbox(
+                            .check(
                                 &mut included,
                                 format!("{}  ·  {}", g.title(i), g.links.len()),
                             )
@@ -241,7 +242,7 @@ impl Launcher {
             ui.collapsing(tr!("Files and folders", "Dosyalar ve klasörler"), |ui| {
                 let mut standard = !prefs.skip_standard;
                 if ui
-                    .checkbox(
+                    .check(
                         &mut standard,
                         tr!(
                             "Desktop, Documents, Downloads",

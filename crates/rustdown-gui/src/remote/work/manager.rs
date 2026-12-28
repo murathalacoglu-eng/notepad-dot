@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui_style::controls::Controls as _;
 use egui::{Color32, RichText, TextEdit, Ui};
 #[derive(Clone)]
 enum Drag {
@@ -21,7 +22,7 @@ fn field(ui: &mut Ui, label: &str, value: &mut String, password: bool) -> egui::
     )
 }
 fn browsers(ui: &mut Ui, selected: &mut OpenWith) {
-    egui::ComboBox::from_id_salt("open with")
+    crate::ui_style::controls::Choice::from_id_salt("open with")
         .selected_text(selected.title())
         .show_ui(ui, |ui| {
             for b in [
@@ -827,22 +828,19 @@ impl Workspace {
                             }
                         });
                         ui.horizontal_wrapped(|ui| {
-                            ui.checkbox(
+                            ui.check(
                                 &mut p.remember,
                                 tr!("Remember password", "Parolayı hatırla"),
                             );
-                            ui.checkbox(&mut p.favorite, tr!("Favorite", "Favori"));
+                            ui.check(&mut p.favorite, tr!("Favorite", "Favori"));
                             if p.kind != Kind::Browser {
-                                ui.checkbox(
-                                    &mut p.clipboard,
-                                    tr!("Share clipboard", "Panoyu paylaş"),
-                                );
+                                ui.check(&mut p.clipboard, tr!("Share clipboard", "Panoyu paylaş"));
                             }
                         });
                         if p.kind == Kind::Browser {
                             browsers(ui, &mut p.open);
                             if !p.group.is_empty() {
-                                ui.checkbox(
+                                ui.check(
                                     &mut p.shared,
                                     tr!(
                                         "Share cookies within this group",
@@ -869,7 +867,7 @@ impl Workspace {
                                         || auto.to_owned(),
                                         |screen| format!("{auto} · {}",label(display::rdp_resolution(None,Some(screen),screen,ui.ctx().pixels_per_point())))
                                     );
-                                    egui::ComboBox::from_id_salt("rdp_resolution")
+                                    crate::ui_style::controls::Choice::from_id_salt("rdp_resolution")
                                         .width(ui.available_width())
                                         .selected_text(
                                             p.resolution.map_or_else(|| automatic.clone(), label),
@@ -900,7 +898,7 @@ impl Workspace {
                                             "Otomatik, bağlantı açılırken pencerenin bulunduğu monitörün çözünürlüğünü kullanır."
                                         ));
                                 }
-                                egui::ComboBox::from_id_salt("rdp_color_depth")
+                                crate::ui_style::controls::Choice::from_id_salt("rdp_color_depth")
                                     .width(cols[1].available_width())
                                     .selected_text(p.color_depth.label())
                                     .show_ui(&mut cols[1], |ui| {
@@ -997,7 +995,7 @@ impl Workspace {
                         if std::mem::take(focus) {
                             password.request_focus();
                         }
-                        ui.checkbox(
+                        ui.check(
                             &mut p.remember,
                             tr!("Remember password", "Parolayı hatırla"),
                         );

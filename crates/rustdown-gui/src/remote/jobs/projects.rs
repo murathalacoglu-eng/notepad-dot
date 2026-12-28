@@ -76,6 +76,9 @@ impl Project {
     fn failed(&self) -> bool {
         self.last.as_ref().is_some_and(|l| !l.success)
     }
+    fn url(&self) -> String {
+        format!("https://github.com/{}.git", self.repo)
+    }
     fn name(&self) -> &str {
         if self.label.is_empty() {
             self.repo.split_once('/').map_or(&self.repo, |(_, n)| n)
@@ -222,6 +225,11 @@ impl State {
     }
 }
 enum Form {
+    Rename {
+        index: usize,
+        name: String,
+        focus: bool,
+    },
     Edit(Option<usize>, Project),
     Import {
         owner: String,

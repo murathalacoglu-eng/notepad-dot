@@ -1069,7 +1069,7 @@ fn objects(
                     "RENAME",
                 ));
             }
-            b.context_menu(|ui| context(ui, p, Some(obj), action));
+            crate::menu::context_menu(&b, |ui| context(ui, p, Some(obj), action));
             if open || container && !search.is_empty() {
                 objects(
                     ui,
@@ -1391,7 +1391,7 @@ impl Remote {
                         if crate::remote::rename::key(&b) {
                             db.dialog = Some(Dialog::Group(group.clone(), group.clone(), true));
                         }
-                        b.context_menu(|ui| {
+                        crate::menu::context_menu(&b, |ui| {
                             if ui
                                 .button(tr!("＋ New connection", "＋ Yeni bağlantı"))
                                 .clicked()
@@ -1481,7 +1481,7 @@ impl Remote {
                         if b.drag_started() {
                             b.dnd_set_drag_payload(Drag(p.id.clone()));
                         }
-                        b.context_menu(|ui| context(ui, p, None, &mut a));
+                        crate::menu::context_menu(&b, |ui| context(ui, p, None, &mut a));
                         if let Some((_, w)) = &tree.loading {
                             ui.horizontal(|ui| {
                                 ui.spinner();

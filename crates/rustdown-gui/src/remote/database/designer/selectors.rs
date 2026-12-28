@@ -69,7 +69,7 @@ pub(super) fn combo<'a>(
     } else {
         tr!("Choose…", "Seçin…")
     };
-    egui::ComboBox::from_id_salt(id)
+    crate::ui_style::controls::Choice::from_id_salt(id)
         .width(176.)
         .selected_text(if value.is_empty() {
             empty
@@ -139,7 +139,7 @@ pub(super) fn multi(
             let pos = selected.iter().position(|item| item == s);
             let mut on = pos.is_some();
             let label = pos.map_or_else(|| s.to_string(), |i| format!("{}. {s}", i + 1));
-            if ui.checkbox(&mut on, label).changed() {
+            if ui.check(&mut on, label).changed() {
                 if let Some(i) = pos {
                     selected.remove(i);
                 } else {

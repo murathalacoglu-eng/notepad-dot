@@ -361,9 +361,19 @@ impl RustdownApp {
     }
 
     /// Windows integration items in the settings menu (disabled elsewhere).
-    pub(crate) fn windows_help_menu_items(&mut self, ui: &mut egui::Ui) {
-        crate::menu::settings_separator(ui);
+    pub(crate) fn windows_help_menu_items(
+        &mut self,
+        ui: &mut egui::Ui,
+        matches: impl Fn(&str) -> bool,
+        separator: bool,
+    ) {
+        if separator {
+            crate::menu::settings_separator(ui);
+        }
         for (label, cmd) in WINDOWS_MENU_ITEMS {
+            if !matches(crate::i18n::menu_label(label)) {
+                continue;
+            }
             // Shared menu helper so the label lines up with the other items.
             ui.add_enabled_ui(win_file_assoc::SUPPORTED, |ui| {
                 self.menu_item(ui, crate::i18n::menu_label(label), AppCommand::Windows(cmd));

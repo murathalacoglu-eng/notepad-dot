@@ -361,7 +361,7 @@ pub(super) fn execute(p: &Project, index: usize, op: &Op, stop: &AtomicBool) -> 
     Client {
         git: executable()?,
         dir: Path::new(&p.folder),
-        url: format!("https://github.com/{}.git", p.repo),
+        url: p.url(),
         branch: &p.branch,
         stop,
     }

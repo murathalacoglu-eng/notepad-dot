@@ -1,5 +1,5 @@
 use super::{DateTime, day, stamp};
-use egui::{ComboBox, Ui};
+use egui::Ui;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,7 +94,7 @@ impl Repeat {
         minute: &mut u32,
     ) -> bool {
         let old = (*self, *enabled, *hour, *minute);
-        ComboBox::from_id_salt("frequency")
+        crate::ui_style::controls::Choice::from_id_salt("frequency")
             .width(139.)
             .selected_text(if *enabled {
                 self.label()
@@ -128,7 +128,7 @@ impl Repeat {
             });
         if *enabled {
             if let Self::Weekly(d) = self {
-                ComboBox::from_id_salt("weekday")
+                crate::ui_style::controls::Choice::from_id_salt("weekday")
                     .selected_text(DAYS.get(*d as usize).copied().unwrap_or("Gün"))
                     .show_ui(ui, |ui| {
                         for (i, s) in DAYS.iter().enumerate() {

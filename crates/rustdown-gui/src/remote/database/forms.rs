@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui_style::controls::Controls as _;
 pub(super) struct Trust {
     certificate: String,
     connect: bool,
@@ -288,7 +289,7 @@ impl Workspace {
                                 );
                                 ui.end_row();
                                 ui.label("");
-                                ui.checkbox(
+                                ui.check(
                                     &mut p.remember,
                                     tr!("Remember password", "Parolayı hatırla"),
                                 );
@@ -296,15 +297,15 @@ impl Workspace {
                             }
                         });
                     ui.horizontal_wrapped(|ui| {
-                        ui.checkbox(&mut p.readonly, tr!("Read only", "Salt okunur"));
-                        ui.checkbox(&mut p.favorite, tr!("★ Favorite", "★ Favori"));
+                        ui.check(&mut p.readonly, tr!("Read only", "Salt okunur"));
+                        ui.check(&mut p.favorite, tr!("★ Favorite", "★ Favori"));
                     });
                 });
                 ui.collapsing(tr!("Advanced settings", "Gelişmiş ayarlar"), |ui| {
                     egui::Grid::new("dbadvanced").show(ui, |ui| {
                         if p.engine != Engine::SQLite {
                             ui.label("TLS");
-                            ui.checkbox(&mut p.tls, tr!("Verify server", "Sunucuyu doğrula"));
+                            ui.check(&mut p.tls, tr!("Verify server", "Sunucuyu doğrula"));
                             ui.end_row();
                             if p.tls {
                                 ui.label("CA");
@@ -336,7 +337,7 @@ impl Workspace {
                             }
                             ui.label("SSH");
                             let old = p.ssh.clone();
-                            egui::ComboBox::from_id_salt("tunnel")
+                            crate::ui_style::controls::Choice::from_id_salt("tunnel")
                                 .selected_text(ssh(accounts, p).map_or_else(
                                     || if p.ssh.is_empty() { "—" } else { "⚠ SSH" },
                                     |a| {

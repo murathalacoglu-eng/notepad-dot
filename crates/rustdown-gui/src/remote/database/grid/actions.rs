@@ -125,7 +125,10 @@ impl Browser {
                     if ui
                         .add_enabled(
                             !visible || self.hidden.len() + 1 < self.order.len(),
-                            egui::Checkbox::new(&mut visible, &self.table.columns[i].name),
+                            crate::ui_style::controls::Check::new(
+                                &mut visible,
+                                &self.table.columns[i].name,
+                            ),
                         )
                         .changed()
                     {

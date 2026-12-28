@@ -592,7 +592,7 @@ impl Remote {
             .as_deref()
             .and_then(|id| self.get(id))
             .map_or(title, |a| a.name.as_str());
-        egui::ComboBox::from_id_salt("ftp_accounts")
+        crate::ui_style::controls::Choice::from_id_salt("ftp_accounts")
             .width(ui.available_width().max(35.))
             .truncate()
             .selected_text(current)

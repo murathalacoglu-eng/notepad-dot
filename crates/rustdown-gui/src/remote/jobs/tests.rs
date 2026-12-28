@@ -344,7 +344,9 @@ fn new_cmd_list_can_be_deleted_or_kept() {
     let console = frame(&mut app, vec![]);
     assert!(crate::test_harness::find_text(&console, "CMD çıktısı").is_some());
     for hidden in [
-        super::guide::title(),
+        "Nasıl kullanılır?",
+        "How to use Tasks",
+        "Komutlar",
         "Komutları yönet",
         "Çoğalt",
         "Komutları doğrudan yazın. F5 listeyi, F9 tek satırı çalıştırır.",
@@ -354,11 +356,11 @@ fn new_cmd_list_can_be_deleted_or_kept() {
             "{hidden}"
         );
     }
-    press(&mut app, "Komutlar", egui::PointerButton::Secondary);
+    press(&mut app, "CMD", egui::PointerButton::Secondary);
     click(&mut app, "Listeyi sil");
     click(&mut app, "Vazgeç");
     assert_eq!(app.jobs.editor.files.len(), 2);
-    press(&mut app, "Komutlar", egui::PointerButton::Secondary);
+    press(&mut app, "CMD", egui::PointerButton::Secondary);
     click(&mut app, "Listeyi sil");
     assert_eq!(app.jobs.editor.active, 1);
     assert!(app.jobs.plan.extra.is_empty());
@@ -392,8 +394,7 @@ fn unregistered_ip_line_is_saved_then_bound_without_running() -> Result<()> {
 }
 
 #[test]
-fn guide_reuses_tab_preserves_editor_and_opens_in_all_languages() {
-    use crate::i18n::Language;
+fn task_pages_hide_the_retired_guide_and_preserve_cmd_drafts() {
     let mut app = crate::RustdownApp::default();
     app.jobs.primary = true;
     app.open_jobs();
@@ -408,19 +409,20 @@ fn guide_reuses_tab_preserves_editor_and_opens_in_all_languages() {
         )
     };
     let _ = render(&mut app);
-    app.jobs.editor.files[0].text = "# sakla".into();
+    app.jobs.editor.files[0] = super::Sheet::console("Komutlar".into());
+    app.jobs.editor.files[0].text = "echo test".into();
     app.jobs.editor.dirty = true;
     let count = app.tabs.len();
-    app.open_job_guide();
-    app.open_job_guide();
-    assert_eq!(count + 1, app.tabs.len());
-    for language in Language::ALL {
-        language.apply();
+    for (git, cmd) in [(false, false), (true, false), (false, true)] {
+        app.jobs.git.shown = git;
+        app.jobs.dashboard.console = cmd;
         let _ = render(&mut app);
-        assert!(crate::test_harness::find_text(&render(&mut app), super::guide::title()).is_some());
+        let output = render(&mut app);
+        for retired in ["Nasıl kullanılır?", "How to use Tasks", "Komutlar"] {
+            assert!(crate::test_harness::find_text(&output, retired).is_none());
+        }
     }
-    Language::Turkish.apply();
-    app.open_jobs();
-    assert_eq!(app.jobs.editor.files[0].text, "# sakla");
+    assert_eq!(count, app.tabs.len());
+    assert_eq!(app.jobs.editor.files[0].text, "echo test");
     assert!(app.jobs.editor.dirty);
 }

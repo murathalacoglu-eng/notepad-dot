@@ -9,6 +9,21 @@ fn old_preferences_gain_capture_shortcuts_without_reset() -> Test {
     let mut s: Settings = serde_json::from_value(old)?;
     s.normalize();
     assert_eq!(s.limit, 28);
+    assert!(s.capture.jpeg);
+    assert_eq!(s.capture.quality, 80);
+    let mut previous = serde_json::to_value(&s)?;
+    previous["capture"]["preset"] = "Web".into();
+    previous["capture"]["quality"] = 93.into();
+    previous["capture"]["jpeg"] = false.into();
+    let mut upgraded: Settings = serde_json::from_value(previous)?;
+    upgraded.normalize();
+    assert!(!upgraded.capture.jpeg);
+    assert_eq!(upgraded.capture.quality, 93);
+    assert!(
+        serde_json::to_value(upgraded)?["capture"]
+            .get("preset")
+            .is_none()
+    );
     assert_eq!(s.capture.keys.map(Binding::label), ["Shift+F2", "Shift+F1"]);
     assert_eq!(s.bindings().count(), 6);
     s.capture.keys[0].key = 121;
@@ -191,14 +206,14 @@ fn clipboard_preserves_text_and_single_pixels_at_monitor_scale() -> Test {
         if dpi == 120
             && let Some(file) = std::env::var_os("MDNP_SHOT_PREVIEW")
         {
-            std::fs::write(file, output::encode(&preview, false, 100, None)?)?;
+            std::fs::write(file, output::encode_png(&preview, None)?)?;
         }
         let original = source.pixels().ok_or("source pixels")?;
         let crop = paint::export(&source, &buffer, &editor)
             .ok_or("selection")?
             .pixels()
             .ok_or("pixels")?;
-        let png = output::encode(&crop, false, 100, Some(dpi))?;
+        let png = output::encode_png(&crop, Some(dpi))?;
         let info = png::Decoder::new(std::io::Cursor::new(&png)).read_info()?;
         let dimensions = info.info().pixel_dims.ok_or("missing resolution")?;
         assert_eq!(
@@ -219,6 +234,67 @@ fn clipboard_preserves_text_and_single_pixels_at_monitor_scale() -> Test {
             if (6..756).contains(&x) && (6..573).contains(&y) {
                 assert_eq!(&preview.data[index..index + 3], rgb);
             }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn native_save_preserves_large_dimensions_and_respects_save_as_format() -> Test {
+    let dir = tempfile::tempdir()?;
+    let settings = Capture {
+        folder: dir.path().to_owned(),
+        jpeg: true,
+        ..Capture::default()
+    };
+    let source = Surface::new(2560, 320).ok_or("image")?;
+    for x in 0..2560 {
+        paint::fill(
+            source.dc,
+            R::new(x, 0, 1, 320),
+            if x % 4 == 0 { 0x00ff_ffff } else { 0x003c_2b1e },
+        );
+    }
+    let pixels = source.pixels().ok_or("pixels")?;
+    for ext in ["png", "jpg"] {
+        let dest = dir.path().join(format!("test.{ext}"));
+        let file = output::save(&pixels, &settings, Some(&dest))?;
+        assert_eq!(image::image_dimensions(&file)?, (2560, 320));
+        let compressed = std::fs::read(file)?;
+        let reference = if ext == "png" {
+            output::encode_png(&pixels, None)?
+        } else {
+            output::encode_jpg(&pixels, 80, false)?
+        };
+        assert!(compressed.len() <= reference.len());
+        assert!(
+            image::load_from_memory(&compressed)?.to_rgb8()
+                == image::load_from_memory(&reference)?.to_rgb8()
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn lossless_png_preserves_colors_across_palette_boundary() -> Test {
+    let dir = tempfile::tempdir()?;
+    let config = Capture {
+        folder: dir.path().to_owned(),
+        jpeg: false,
+        ..Capture::default()
+    };
+    for width in [256, 257] {
+        let source = Surface::new(width, 5).ok_or("image")?;
+        for x in 0..width {
+            paint::fill(source.dc, R::new(x, 0, 1, 5), x.cast_unsigned());
+        }
+        let img = source.pixels().ok_or("pixels")?;
+        let path = output::save(&img, &config, None)?;
+        let data = std::fs::read(path)?;
+        assert!(data.len() <= output::encode_png(&img, None)?.len());
+        let decoded = image::load_from_memory(&data)?.to_rgb8();
+        for (x, _, pixel) in decoded.enumerate_pixels() {
+            assert_eq!(pixel.0, [x as u8, (x >> 8) as u8, 0]);
         }
     }
     Ok(())
@@ -250,9 +326,32 @@ fn reference_image_survives_native_125_percent_copy() -> Test {
         .ok_or("export")?
         .pixels()
         .ok_or("read")?;
-    let decoded =
-        image::load_from_memory(&output::encode(&crop, false, 100, Some(120))?)?.to_rgb8();
+    let decoded = image::load_from_memory(&output::encode_png(&crop, Some(120))?)?.to_rgb8();
     assert!(original == decoded);
+    let dir = tempfile::tempdir()?;
+    for jpeg in [false, true] {
+        let settings = Capture {
+            folder: dir.path().to_owned(),
+            jpeg,
+            ..Capture::default()
+        };
+        let reference = if jpeg {
+            output::encode_jpg(&crop, 80, false)?
+        } else {
+            output::encode_png(&crop, None)?
+        };
+        let file = output::save(&crop, &settings, None)?;
+        let saved = image::open(&file)?.to_rgb8();
+        eprintln!(
+            "Native jpeg={jpeg} original={} optimized={}",
+            reference.len(),
+            file.metadata()?.len()
+        );
+        assert!(saved == image::load_from_memory(&reference)?.to_rgb8());
+        if !jpeg {
+            assert!(original == saved);
+        }
+    }
     let dib = output::dib(&crop, 120);
     for (x, y, pixel) in original.enumerate_pixels() {
         let index = 40 + 4 * ((original.height() - 1 - y) * original.width() + x) as usize;

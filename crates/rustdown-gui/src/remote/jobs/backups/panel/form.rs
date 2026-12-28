@@ -1,5 +1,6 @@
 use super::{Batch, Book, Center, DANGER, Database, ScrollArea, Ui, block, save_button};
 use crate::remote::jobs::{Result, backups::files, runner};
+use crate::ui_style::controls::Controls as _;
 use std::{collections::BTreeSet, path::Path, sync::mpsc};
 
 pub(super) struct Form {
@@ -200,7 +201,7 @@ impl Form {
                             ui.columns(columns, |uis| {
                                 for (col, name) in uis.iter_mut().zip(row) {
                                     let mut value = self.selected.contains(*name);
-                                    if col.checkbox(&mut value, name.as_str()).changed() {
+                                    if col.check(&mut value, name.as_str()).changed() {
                                         if value {
                                             self.selected.insert((*name).clone());
                                         } else {
@@ -229,7 +230,7 @@ impl Form {
                 }
             });
             ui.horizontal_wrapped(|ui| {
-                ui.checkbox(&mut b.zip, "ZIP olarak kaydet");
+                ui.check(&mut b.zip, "ZIP olarak kaydet");
                 ui.label("Veritabanı başına son");
                 ui.add(egui::DragValue::new(&mut b.keep).range(1..=999));
                 ui.label("dosyayı sakla");
@@ -299,7 +300,7 @@ fn select_server(
         },
         |(_, s)| s.as_str(),
     );
-    egui::ComboBox::from_id_salt(id)
+    crate::ui_style::controls::Choice::from_id_salt(id)
         .selected_text(label)
         .width((ui.available_width() - 162.).clamp(155., 345.))
         .truncate()

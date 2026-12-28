@@ -441,7 +441,7 @@ fn result_grid(ui: &mut Ui, g: &Grid, indices: Option<&[usize]>) {
                         if b.double_clicked() {
                             ui.ctx().copy_text(v.into());
                         }
-                        b.context_menu(|ui| {
+                        crate::menu::context_menu(&b, |ui| {
                             if ui.button(tr!("Copy", "Kopyala")).clicked() {
                                 ui.ctx().copy_text(v.into());
                                 ui.close();

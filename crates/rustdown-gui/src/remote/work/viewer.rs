@@ -2,6 +2,7 @@ mod frame;
 mod screens;
 use super::display::Zoom;
 use super::{Profile, Result, egui, err};
+use crate::ui_style::controls::Controls as _;
 use std::sync::{Arc, Mutex};
 use std::{
     sync::mpsc,
@@ -295,12 +296,12 @@ impl Viewer {
         }
         ui.menu_button("⋯", |ui| {
             if ui
-                .checkbox(&mut self.readonly, tr!("Read only", "Salt okunur"))
+                .check(&mut self.readonly, tr!("Read only", "Salt okunur"))
                 .changed()
             {
                 self.release();
             }
-            ui.checkbox(&mut self.clipboard, tr!("Share clipboard", "Panoyu paylaş"));
+            ui.check(&mut self.clipboard, tr!("Share clipboard", "Panoyu paylaş"));
         });
     }
     pub fn show(&mut self, ui: &mut egui::Ui, fill: Option<bool>) {

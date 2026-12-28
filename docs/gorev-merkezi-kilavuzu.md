@@ -50,7 +50,7 @@ dir /b
 
 CMD çıktısının ilk 64 KB’ı ekranda gösterilir. Çıktı geçmişe yazılmaz. Çalışma sırasında geçici bir CMD dosyası oluşturulur ve işlem sonunda kaldırılır. Komutlara parola yazmayın. Yedekleme için **Yedekler** sekmesini kullanın.
 
-Sekmeye sağ tıklayarak **Adı değiştir** veya **Listeyi sil** seçeneğini kullanın. Silme işlemi listenin satırlarını ve zamanlamasını onayınızla kaldırır. Bu işlem komutların çalıştırdığı dosyaları silmez. Son listeyi sildiğinizde boş bir CMD listesi açılır.
+Tek liste varsa doğrudan düzenleyici açılır. Birden fazla liste oluşturduğunuzda **CMD** yanındaki açılır menüden geçiş yapabilirsiniz. Açık listenin adını değiştirmek veya listeyi silmek için **CMD** sekmesine sağ tıklayın. Silme işlemi listenin satırlarını ve zamanlamasını onayınızla kaldırır. Komutların çalıştırdığı dosyalar korunur.
 
 **Satırı çalıştır** düğmesine sağ tıklayarak seçili satırı çoğaltın, kapatın veya yeniden açın. **Ctrl+D** geçerli satırı çoğaltır. Çalışma klasörünün yolunu görmek için düğmenin üzerine gelin.
 

@@ -2,6 +2,7 @@ use super::{
     Dialog, Kind, OpenWith, Profile, Rdp, RustdownApp, SidebarPage, Web, WebAction, Workspace,
     egui, err, viewer, web_url,
 };
+use crate::ui_style::controls::Controls as _;
 use crate::{menu::Symbol, tab::Tab};
 use egui::{Context, Key, Ui};
 use std::time::Duration;
@@ -487,7 +488,7 @@ impl Workspace {
                     ui.ctx().request_repaint();
                 }
                 if s.profile.kind != Kind::Browser {
-                    row.checkbox(
+                    row.check(
                         &mut self.stretch,
                         egui::RichText::new(tr!("Stretch to fill", "Ekrana yay"))
                             .color(egui::Color32::WHITE),

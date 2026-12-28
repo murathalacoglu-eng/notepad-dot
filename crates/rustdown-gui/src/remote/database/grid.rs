@@ -655,14 +655,14 @@ impl Browser {
     fn filter_ui(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             let f = &mut self.filter;
-            egui::ComboBox::from_id_salt("column")
+            crate::ui_style::controls::Choice::from_id_salt("column")
                 .selected_text(&self.table.columns[f.col].name)
                 .show_ui(ui, |ui| {
                     for (i, c) in self.table.columns.iter().enumerate() {
                         ui.selectable_value(&mut f.col, i, &c.name);
                     }
                 });
-            egui::ComboBox::from_id_salt("op")
+            crate::ui_style::controls::Choice::from_id_salt("op")
                 .width(54.)
                 .selected_text(OPS[f.op])
                 .show_ui(ui, |ui| {
@@ -721,7 +721,7 @@ impl Browser {
         egui::ScrollArea::both().max_height(230.).show(ui, |ui| {
             egui::Grid::new("mapping").show(ui, |ui| {
                 for (i, name) in input.names.iter_mut().enumerate() {
-                    egui::ComboBox::from_id_salt(i)
+                    crate::ui_style::controls::Choice::from_id_salt(i)
                         .selected_text(&*name)
                         .show_ui(ui, |ui| {
                             ui.selectable_value(name, String::new(), "—");
@@ -946,7 +946,7 @@ impl Browser {
             }
             interaction.next = Some((row, c));
         }
-        b.context_menu(|ui| {
+        crate::menu::context_menu(&b, |ui| {
             let v = self.value(row, c).map(str::to_owned);
             crate::menu::popup_style(ui.style_mut());
             use crate::menu::Symbol as S;
@@ -1214,7 +1214,7 @@ impl Browser {
                 }
                 self.reset();
             }
-            b.context_menu(|ui| self.header_actions(ui, c));
+            crate::menu::context_menu(&b, |ui| self.header_actions(ui, c));
         }
         self.complete_interaction(ui, &interaction);
     }
@@ -1451,7 +1451,7 @@ impl Browser {
                                 if resp.secondary_clicked() {
                                     self.column = index;
                                 }
-                                resp.context_menu(|ui| {
+                                crate::menu::context_menu(&resp, |ui| {
                                     self.schema
                                         .column_menu(ui, e, idx, len, cells[1], can_start);
                                 });

@@ -95,6 +95,8 @@ rfd = { version = "0.17", default-features = false, features = ["gtk3"] }
 embed-resource = "3"
 
 [target.'cfg(windows)'.dependencies]
+jpeg-encoder = "0.7.1"
+oxipng = { version = "10.2.1", default-features = false }
 quircs = "0.10"
 notepad-search = { path = "../../vendor/winrust/search" }
 zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2"] }

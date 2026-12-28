@@ -589,7 +589,7 @@ impl RustdownApp {
                     .show(ui, |ui| {
                         ui.label(tr!("First language","Birinci dil"));
                         let previous=choice.primary;
-                        egui::ComboBox::from_id_salt("primary")
+                        crate::ui_style::controls::Choice::from_id_salt("primary")
                             .width(205.)
                             .selected_text(choice.primary.label())
                             .show_ui(ui,|ui|{
@@ -603,7 +603,7 @@ impl RustdownApp {
                         }
                         ui.label(tr!("Second language","İkinci dil"));
                         let off=tr!("Off","Kapalı");
-                        egui::ComboBox::from_id_salt("secondary")
+                        crate::ui_style::controls::Choice::from_id_salt("secondary")
                             .width(205.)
                             .selected_text(choice.secondary.map_or(off,Language::label))
                             .show_ui(ui,|ui|{

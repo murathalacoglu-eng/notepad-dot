@@ -1,4 +1,5 @@
 use super::{Arc, Key, RustdownApp, Span, Tool, input, language, scan};
+use crate::ui_style::controls::Controls as _;
 pub(super) struct Review {
     pub id: u64,
     pub old: Arc<String>,
@@ -79,19 +80,19 @@ impl RustdownApp {
                 ui.separator();
                 let mut update = false;
                 update |= ui
-                    .checkbox(
+                    .check(
                         &mut self.code.settings.disable_auto,
                         tr!("Manual suggestions", "Elle öneri"),
                     )
                     .changed();
                 update |= ui
-                    .checkbox(
+                    .check(
                         &mut self.code.settings.hide_numbers,
                         tr!("Hide line numbers", "Satır numaralarını gizle"),
                     )
                     .changed();
                 update |= ui
-                    .checkbox(
+                    .check(
                         &mut self.code.settings.hide_path,
                         tr!("Hide breadcrumbs", "Konum çubuğunu gizle"),
                     )
@@ -281,7 +282,7 @@ impl RustdownApp {
                         action = Some(Tool::Changes);
                     }
                     if self.language() == "SQL" {
-                        egui::ComboBox::from_id_salt("dialect")
+                        crate::ui_style::controls::Choice::from_id_salt("dialect")
                             .selected_text(
                                 ["SQL", "MySQL", "PostgreSQL", "SQLite", "T-SQL"]
                                     [self.tab().code.dialect],

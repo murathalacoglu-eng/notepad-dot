@@ -557,7 +557,7 @@ impl Browser {
                 self.schema.index.clone_from(name);
             }
             let can_drop = self.table.index_names.contains(name);
-            b.context_menu(|ui| {
+            crate::menu::context_menu(&b, |ui| {
                 self.schema
                     .index_menu(ui, name, writable && !editing, can_drop);
             });
@@ -571,7 +571,7 @@ impl Browser {
                 egui::vec2(ui.available_width(), 80.),
             );
             let area = ui.allocate_rect(rect, egui::Sense::click());
-            area.context_menu(|ui| self.schema.index_menu(ui, "", writable, false));
+            crate::menu::context_menu(&area, |ui| self.schema.index_menu(ui, "", writable, false));
         }
     }
     pub(super) fn constraints_grid(&mut self, ui: &mut Ui) {
@@ -634,7 +634,7 @@ impl Browser {
             if r.clicked() || r.secondary_clicked() {
                 self.schema.relation = i;
             }
-            r.context_menu(|ui| {
+            crate::menu::context_menu(&r, |ui| {
                 if S::Copy.row(ui, tr!("Copy reference", "İlişkiyi kopyala")) {
                     ui.ctx().copy_text(format!("{a} → {target}"));
                     ui.close();
@@ -704,7 +704,7 @@ impl Browser {
             if b.double_clicked() && triggers && !row[3].is_empty() {
                 self.template = Some(row[3].clone());
             }
-            b.context_menu(|ui| {
+            crate::menu::context_menu(&b, |ui| {
                 if S::Copy.row(ui, tr!("Copy name", "Adı kopyala")) {
                     ui.ctx().copy_text(row[0].clone());
                     ui.close();

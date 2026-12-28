@@ -1,4 +1,4 @@
-use super::{ExplorerCommand as Cmd, ExplorerTree, Row, RowKind, item};
+use super::{ExplorerCommand as Cmd, ExplorerTree, Row, RowKind};
 use crate::remote::{
     RemoteItem,
     desktop::{Kind, Places, Request as Op, Task, delay},
@@ -183,7 +183,7 @@ pub(super) fn setup(
                     .truncate(),
             )
             .on_hover_text(favorite.display().to_string());
-            if item(
+            if crate::menu::Symbol::Favorite.row(
                 ui,
                 if places.favorites.iter().any(|p| p == favorite) {
                     tr!("Remove favorite", "Favorilerden kaldır")
@@ -202,7 +202,7 @@ pub(super) fn setup(
                     ui.weak(title);
                 }
                 for p in list {
-                    if item(ui, &p.display().to_string()) {
+                    if crate::menu::Symbol::Folder.row(ui, &p.display().to_string()) {
                         out.push(Cmd::Manage(Op::Navigate(p.clone())));
                     }
                 }
@@ -282,7 +282,7 @@ pub(super) fn setup(
                 }
                 ui.data_mut(|d| d.insert_temp(Id::new("local_address"), input));
                 for ancestor in root.ancestors() {
-                    if item(ui, &ancestor.display().to_string()) {
+                    if crate::menu::Symbol::Folder.row(ui, &ancestor.display().to_string()) {
                         out.push(Cmd::Manage(Op::Navigate(ancestor.to_owned())));
                     }
                 }

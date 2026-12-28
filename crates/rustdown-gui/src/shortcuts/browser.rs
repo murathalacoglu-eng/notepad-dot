@@ -513,7 +513,7 @@ impl Shortcuts {
         rows.retain(|r| r.matches(&q));
         if ui.available_width() < 650. {
             let prev = self.group;
-            egui::ComboBox::from_id_salt("shortcut_group")
+            crate::ui_style::controls::Choice::from_id_salt("shortcut_group")
                 .selected_text(self.group.title())
                 .show_ui(ui, |ui| {
                     for group in Group::ALL {

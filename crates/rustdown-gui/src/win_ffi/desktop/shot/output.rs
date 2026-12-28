@@ -52,7 +52,7 @@ const fn pixels_per_meter(dpi: i32) -> i32 {
 fn copy(p: &Pixels, dpi: i32) {
     let bitmap = dib(p, dpi);
     let png = crate::win_ffi::clipboard_format("PNG");
-    let encoded = encode(p, false, 100, Some(dpi)).ok().map(Zeroizing::new);
+    let encoded = encode_png(p, Some(dpi)).ok().map(Zeroizing::new);
     let copied = if let Some(bytes) = encoded {
         clipboard::publish_formats(&[(png, &bytes), (u32::from(CF_DIB), &bitmap)])
     } else {
@@ -89,39 +89,61 @@ pub(super) fn qr(p: &Pixels) -> Result<String, String> {
     }
     Ok(codes.join("\r\n"))
 }
-pub(super) fn encode(p: &Pixels, jpeg: bool, quality: u8, dpi: Option<i32>) -> io::Result<Vec<u8>> {
-    use image::{ExtendedColorType, ImageEncoder, codecs::jpeg::JpegEncoder};
+// Keep text and colored edges at full chroma resolution. Optimized Huffman
+// tables change how the quantized coefficients are stored, not their values.
+pub(super) fn encode_jpg(p: &Pixels, quality: u8, optimize: bool) -> io::Result<Vec<u8>> {
+    use jpeg_encoder::{ColorType, Encoder, SamplingFactor};
+    let width = u16::try_from(p.width).map_err(io::Error::other)?;
+    let height = u16::try_from(p.height).map_err(io::Error::other)?;
+    let mut bytes = Vec::new();
+    let mut encoder = Encoder::new(&mut bytes, quality);
+    encoder.set_sampling_factor(SamplingFactor::F_1_1);
+    encoder.set_optimized_huffman_tables(optimize);
+    encoder
+        .encode(&p.data, width, height, ColorType::Bgra)
+        .map_err(io::Error::other)?;
+    Ok(bytes)
+}
+
+pub(super) fn encode_png(p: &Pixels, dpi: Option<i32>) -> io::Result<Vec<u8>> {
     let rgb = Zeroizing::new(
         p.data
             .chunks_exact(4)
             .flat_map(|c| [c[2], c[1], c[0]])
             .collect::<Vec<_>>(),
     );
-    let (w, h) = (p.width as u32, p.height as u32);
     let mut bytes = Vec::new();
-    if jpeg {
-        JpegEncoder::new_with_quality(&mut bytes, quality)
-            .write_image(&rgb, w, h, ExtendedColorType::Rgb8)
-            .map_err(io::Error::other)?;
-    } else {
-        let mut enc = png::Encoder::new(&mut bytes, w, h);
-        enc.set_color(png::ColorType::Rgb);
-        enc.set_depth(png::BitDepth::Eight);
-        if let Some(d) = dpi {
-            let density = pixels_per_meter(d).cast_unsigned();
-            enc.set_pixel_dims(Some(png::PixelDimensions {
-                xppu: density,
-                yppu: density,
-                unit: png::Unit::Meter,
-            }));
-            enc.set_compression(png::Compression::Fast);
-            enc.set_filter(png::Filter::Sub);
-        }
-        let mut writer = enc.write_header().map_err(io::Error::other)?;
-        writer.write_image_data(&rgb).map_err(io::Error::other)?;
-        writer.finish().map_err(io::Error::other)?;
+    let mut enc = png::Encoder::new(&mut bytes, p.width as u32, p.height as u32);
+    enc.set_color(png::ColorType::Rgb);
+    enc.set_depth(png::BitDepth::Eight);
+    if let Some(d) = dpi {
+        let density = pixels_per_meter(d).cast_unsigned();
+        enc.set_pixel_dims(Some(png::PixelDimensions {
+            xppu: density,
+            yppu: density,
+            unit: png::Unit::Meter,
+        }));
+        enc.set_compression(png::Compression::Fast);
+        enc.set_filter(png::Filter::Sub);
     }
+    let mut writer = enc.write_header().map_err(io::Error::other)?;
+    writer.write_image_data(&rgb).map_err(io::Error::other)?;
+    writer.finish().map_err(io::Error::other)?;
     Ok(bytes)
+}
+
+fn optimized_png(p: &Pixels) -> io::Result<Zeroizing<Vec<u8>>> {
+    // The file worker can try different filters, palettes and bit depths.
+    // Leave immediate clipboard copies on the fast path.
+    let original = Zeroizing::new(encode_png(p, None)?);
+    let options = oxipng::Options {
+        timeout: Some(std::time::Duration::from_secs(2)),
+        ..oxipng::Options::default()
+    };
+    match oxipng::optimize_from_memory(&original, &options) {
+        Ok(smaller) if smaller.len() < original.len() => Ok(Zeroizing::new(smaller)),
+        _ => Ok(original),
+    }
 }
 fn filename(jpeg: bool) -> String {
     let t = crate::edit_ops::now_local();
@@ -136,7 +158,11 @@ pub(super) fn save(p: &Pixels, settings: &Capture, chosen: Option<&Path>) -> io:
         path.extension()
             .is_some_and(|x| x.eq_ignore_ascii_case("jpg") || x.eq_ignore_ascii_case("jpeg"))
     });
-    let data = Zeroizing::new(encode(p, jpeg, settings.quality, None)?);
+    let data = if jpeg {
+        Zeroizing::new(encode_jpg(p, settings.quality, true)?)
+    } else {
+        optimized_png(p)?
+    };
     if let Some(path) = chosen {
         fs::write(path, &data)?;
         return Ok(path.to_owned());
@@ -338,8 +364,13 @@ pub(super) fn send(out: Surface, action: Action, settings: Capture, dpi: i32) {
                 save(&p, &settings, path.as_deref())
                     .map(|file| {
                         Done::Saved(if settings.notices {
+                            let (w, h) = (p.width, p.height);
+                            let size = file
+                                .metadata()
+                                .map(|info| format!(" · {} KB", info.len().div_ceil(1024)))
+                                .unwrap_or_default();
                             format!(
-                                "Kaydedildi · {}",
+                                "Kaydedildi · {w} × {h} px{size} · {}",
                                 file.file_name().unwrap_or_default().to_string_lossy()
                             )
                         } else {

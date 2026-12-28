@@ -1,5 +1,6 @@
 //! Draft DDL only. All scripts go through the console's explicit execution gate.
 use super::*;
+use crate::ui_style::controls::Controls as _;
 mod cells;
 mod layout;
 pub(super) use cells::Cell;
@@ -465,13 +466,13 @@ impl Design {
                                     }
                                 });
                             });
-                            if ui.checkbox(&mut c.key, "").changed() && !c.key {
+                            if ui.check(&mut c.key, "").changed() && !c.key {
                                 c.auto = false;
                             }
                             if ui
                                 .add_enabled(
                                     c.auto || c.auto_type(e),
-                                    egui::Checkbox::new(&mut c.auto, ""),
+                                    crate::ui_style::controls::Check::new(&mut c.auto, ""),
                                 )
                                 .on_hover_text(tr!(
                                     "Auto-number a single integer primary key",
@@ -487,18 +488,21 @@ impl Design {
                             }
                             let mut required = !c.nullable;
                             if ui
-                                .add_enabled(!c.key, egui::Checkbox::new(&mut required, ""))
+                                .add_enabled(
+                                    !c.key,
+                                    crate::ui_style::controls::Check::new(&mut required, ""),
+                                )
                                 .changed()
                             {
                                 c.nullable = !required;
                             }
-                            ui.checkbox(&mut c.unique, "");
+                            ui.check(&mut c.unique, "");
                             if c.unique || c.key {
                                 c.indexed = false;
                             }
                             ui.add_enabled(
                                 !c.unique && !c.key,
-                                egui::Checkbox::new(&mut c.indexed, ""),
+                                crate::ui_style::controls::Check::new(&mut c.indexed, ""),
                             );
                             ui.add(TextEdit::singleline(&mut c.default).desired_width(122.));
                             ui.menu_button("⋯", |ui| {
@@ -527,7 +531,10 @@ impl Design {
                                 if !unsigned {
                                     c.unsigned = false;
                                 }
-                                ui.add_enabled(unsigned, egui::Checkbox::new(&mut c.unsigned, ""));
+                                ui.add_enabled(
+                                    unsigned,
+                                    crate::ui_style::controls::Check::new(&mut c.unsigned, ""),
+                                );
                                 let text = c.ty.to_ascii_uppercase();
                                 let char_type = [
                                     "CHAR",

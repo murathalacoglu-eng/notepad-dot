@@ -11,6 +11,7 @@ use std::{
 };
 
 use eframe::egui::{self, Color32, CornerRadius, Stroke};
+pub(crate) mod controls;
 pub(crate) mod fluent;
 
 // Bundled primary fonts (Source Pro family, OFL-licensed).
@@ -579,6 +580,8 @@ pub fn configure_style(ctx: &egui::Context) {
         // Roomier, Windows 11-like buttons and tooltips (menus and other
         // popups get their own spacing from `menu::popup_style`).
         style.spacing.button_padding = egui::vec2(8.0, 3.0);
+        style.spacing.interact_size.y = controls::COMPACT;
+        style.spacing.icon_width = 16.;
         style.spacing.menu_margin = egui::Margin::same(6);
         style.spacing.menu_width = 260.0;
         // Visible column separators in markdown tables.

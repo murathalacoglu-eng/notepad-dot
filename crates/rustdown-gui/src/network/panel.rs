@@ -4,7 +4,8 @@ use super::{
     report, store,
 };
 use crate::menu::{self, Mark};
-use egui::{Color32, ComboBox, Label, RichText, ScrollArea, TextEdit, Ui, vec2};
+use crate::ui_style::controls::Controls as _;
+use egui::{Color32, Label, RichText, ScrollArea, TextEdit, Ui, vec2};
 use std::{collections::HashSet, sync::atomic::Ordering};
 
 use super::appearance;
@@ -73,19 +74,23 @@ enum Command {
 }
 
 fn more(ui: &mut Ui, index: usize, command: &mut Option<Command>, d: &Device) {
-    if menu::plain_row(ui, tr!("Edit", "Düzenle"), Mark::None) {
+    if menu::plain_row(ui, tr!("Edit", "Düzenle"), Mark::Action(menu::Symbol::Edit)) {
         *command = Some(Command::Edit(index));
         ui.close();
     }
     if menu::plain_row(
         ui,
         tr!("Scan well-known ports", "Bilindik portları tara"),
-        Mark::None,
+        Mark::Action(menu::Symbol::Search),
     ) {
         *command = Some(Command::ScanDevicePorts(index, true));
         ui.close();
     }
-    if menu::plain_row(ui, tr!("Test connection", "Bağlantı testi"), Mark::None) {
+    if menu::plain_row(
+        ui,
+        tr!("Test connection", "Bağlantı testi"),
+        Mark::Action(menu::Symbol::Connect),
+    ) {
         *command = Some(Command::Report(index));
         ui.close();
     }
@@ -96,12 +101,20 @@ fn more(ui: &mut Ui, index: usize, command: &mut Option<Command>, d: &Device) {
         Action::Rdp,
         Action::Vnc,
     ] {
-        if menu::plain_row(ui, a.label(), Mark::None) {
+        if menu::plain_row(
+            ui,
+            a.label(),
+            Mark::Action(match a {
+                Action::Folder => menu::Symbol::Folder,
+                Action::Rdp | Action::Vnc => menu::Symbol::View,
+                _ => menu::Symbol::Connect,
+            }),
+        ) {
             *command = Some(Command::Run(a, HashSet::from([d.id])));
             ui.close();
         }
     }
-    if menu::plain_row(ui, "SSH", Mark::None) {
+    if menu::plain_row(ui, "SSH", Mark::Action(menu::Symbol::Terminal)) {
         *command = Some(Command::Ssh(index));
         ui.close();
     }
@@ -422,7 +435,7 @@ impl Center {
             appearance::heading(ui);
             if switch != 0 {
                 ui.add_space(6.);
-                ComboBox::from_id_salt("org")
+                crate::ui_style::controls::Choice::from_id_salt("org")
                     .width(190.)
                     .selected_text(&self.inventory.org.name)
                     .show_ui(ui, |ui| {
@@ -448,7 +461,7 @@ impl Center {
                     let ranges = ui.button(tr!("Ranges ▾", "Aralıklar ▾"));
                     menu::popup_menu(&ranges).show(|ui| {
                         for value in &self.inventory.org.recent_ranges {
-                            if menu::plain_row(ui, value, Mark::None) {
+                            if menu::plain_row(ui, value, Mark::Action(menu::Symbol::Copy)) {
                                 self.interval_text.clone_from(value);
                                 ui.close();
                             }
@@ -471,7 +484,7 @@ impl Center {
                 }
                 let mut with_ports = self.port_scan == super::PortScanMode::IncludePorts;
                 if ui
-                    .checkbox(&mut with_ports, tr!("Scan ports", "Portları tara"))
+                    .check(&mut with_ports, tr!("Scan ports", "Portları tara"))
                     .on_hover_text(tr!(
                         "Also scan well-known TCP ports on online devices during Scan",
                         "Tarama sırasında çevrimiçi cihazların bilindik TCP portlarını da tara"
@@ -529,18 +542,18 @@ impl Center {
                 }
                 let button = ui.button(tr!("Manage ▾", "Yönet ▾"));
                 menu::popup_menu(&button).show(|ui| {
-                    if menu::plain_row(ui, tr!("Edit organization", "Kurumu düzenle"), Mark::None)
+                    if menu::plain_row(ui, tr!("Edit organization", "Kurumu düzenle"), Mark::Action(menu::Symbol::Edit))
                     {
                         self.adapters.clear();
                         self.page = Page::Organization(Box::new(self.inventory.org.clone()));
                         ui.close();
                     }
-                    if menu::plain_row(ui, tr!("New organization", "Yeni kurum"), Mark::None) {
+                    if menu::plain_row(ui, tr!("New organization", "Yeni kurum"), Mark::Action(menu::Symbol::Add)) {
                         self.adapters.clear();
                         self.page = Page::Organization(Box::default());
                         ui.close();
                     }
-                    if menu::plain_row(ui, tr!("Reload inventory", "Envanteri yenile"), Mark::None)
+                    if menu::plain_row(ui, tr!("Reload inventory", "Envanteri yenile"), Mark::Action(menu::Symbol::Refresh))
                     {
                         self.reload(ui.ctx(), switch);
                         ui.close();
@@ -562,35 +575,35 @@ impl Center {
                             self.inventory.org.idle_minutes
                         )
                     };
-                    if menu::plain_row(ui, &bg_label, Mark::None) {
+                    if menu::plain_row(ui, &bg_label, Mark::Action(menu::Symbol::Settings)) {
                         command = Some(Command::Idle);
                         ui.close();
                     }
-                    if menu::plain_row(ui, tr!("Activity", "Son hareketler"), Mark::None) {
+                    if menu::plain_row(ui, tr!("Activity", "Son hareketler"), Mark::Action(menu::Symbol::Clock)) {
                         command = Some(Command::Activity);
                         ui.close();
                     }
-                    if menu::plain_row(ui, tr!("IT toolkit", "BT Çantası"), Mark::None) {
+                    if menu::plain_row(ui, tr!("IT toolkit", "BT Çantası"), Mark::Action(menu::Symbol::Settings)) {
                         command = Some(Command::Kit);
                         ui.close();
                     }
                     if menu::plain_row(
                         ui,
                         tr!("Check local ports", "Yerel portları kontrol et"),
-                        Mark::None,
+                        Mark::Action(menu::Symbol::Search),
                     ) {
                         command = Some(Command::LocalPorts(String::new(), None));
                         ui.close();
                     }
                     ui.separator();
-                    if menu::plain_row(ui, tr!("Import report", "CSV raporu al"), Mark::None) {
+                    if menu::plain_row(ui, tr!("Import report", "CSV raporu al"), Mark::Action(menu::Symbol::Download)) {
                         command = Some(Command::Import);
                         ui.close();
                     }
                     if menu::plain_row(
                         ui,
                         tr!("Copy CSV template", "CSV şablonunu kopyala"),
-                        Mark::None,
+                        Mark::Action(menu::Symbol::Copy),
                     ) {
                         ui.ctx().copy_text(report::HEADER.to_owned());
                         self.failed = false;
@@ -748,7 +761,15 @@ impl Center {
                     let button = ui.button(tr!("Actions ▾", "İşlemler ▾"));
                     menu::popup_menu(&button).show(|ui| {
                         for a in [Action::Wake, Action::Folder, Action::Rdp, Action::Vnc] {
-                            if menu::plain_row(ui, a.label(), Mark::None) {
+                            if menu::plain_row(
+                                ui,
+                                a.label(),
+                                Mark::Action(match a {
+                                    Action::Folder => menu::Symbol::Folder,
+                                    Action::Rdp | Action::Vnc => menu::Symbol::View,
+                                    _ => menu::Symbol::Connect,
+                                }),
+                            ) {
                                 command = Some(Command::Run(a, self.selected.clone()));
                                 ui.close();
                             }
@@ -756,7 +777,7 @@ impl Center {
                         if menu::plain_row(
                             ui,
                             tr!("Tag, note or type", "Etiket, not veya tür"),
-                            Mark::None,
+                            Mark::Action(menu::Symbol::Edit),
                         ) {
                             self.page = Page::Annotate(String::new(), String::new(), None);
                             ui.close();
@@ -826,7 +847,7 @@ impl Center {
                 ui.horizontal(|ui| {
                     ui.add_space(7.);
                     let mut all = self.selected.len() == self.visible.len();
-                    if ui.checkbox(&mut all, "").changed() {
+                    if ui.check(&mut all, "").changed() {
                         self.selected.clear();
                         if all {
                             self.selected
@@ -906,7 +927,7 @@ impl Center {
                                     egui::Layout::left_to_right(egui::Align::Center),
                                     |ui| {
                                         ui.add_space(7.);
-                                        if ui.checkbox(&mut checked, "").changed() {
+                                        if ui.check(&mut checked, "").changed() {
                                             if checked {
                                                 self.selected.insert(d.id);
                                             } else {
@@ -1358,14 +1379,14 @@ impl Center {
                 }
                 ui.horizontal_wrapped(|ui| {
                     kind(ui, &mut d.kind);
-                    ComboBox::from_id_salt("status")
+                    crate::ui_style::controls::Choice::from_id_salt("status")
                         .selected_text(d.state.label())
                         .show_ui(ui, |ui| {
                             for s in State::ALL {
                                 ui.selectable_value(&mut d.state, s, s.label());
                             }
                         });
-                    ui.checkbox(
+                    ui.check(
                         &mut d.wol,
                         tr!("Include in group wake", "Toplu uyandırmaya dahil et"),
                     );
@@ -1516,7 +1537,7 @@ impl Center {
                 ui.label(tr!("Append note", "Not ekle"));
                 ui.text_edit_multiline(&mut note);
                 let mut enabled = category.is_some();
-                ui.checkbox(&mut enabled, tr!("Change type", "Türü değiştir"));
+                ui.check(&mut enabled, tr!("Change type", "Türü değiştir"));
                 if enabled {
                     kind(ui, category.get_or_insert(Kind::Other));
                 } else {
@@ -1579,14 +1600,14 @@ impl Center {
                     tr!("Service results", "Servis sonucu"),
                     preview.services
                 ));
-                ui.checkbox(
+                ui.check(
                     &mut only_new,
                     tr!("Only add new devices", "Yalnızca yeni cihazları ekle"),
                 );
                 if only_new {
                     full = false;
                 } else {
-                    ui.checkbox(
+                    ui.check(
                         &mut full,
                         format!(
                             "{} ({})",
@@ -2017,7 +2038,7 @@ fn field(ui: &mut Ui, name: &str, value: &mut String, hint: &str) {
     });
 }
 fn kind(ui: &mut Ui, value: &mut Kind) {
-    ComboBox::from_id_salt("kind")
+    crate::ui_style::controls::Choice::from_id_salt("kind")
         .selected_text(value.label())
         .show_ui(ui, |ui| {
             for k in Kind::ALL {

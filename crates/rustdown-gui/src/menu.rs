@@ -75,7 +75,7 @@ const SETTINGS_BUTTON_SIZE: egui::Vec2 = vec2(36.0, ROW_CONTROL_HEIGHT);
 /// Id of the settings (gear) button.
 pub(crate) const SETTINGS_BUTTON_ID: &str = "settings_button";
 /// Width of the settings menu.
-const SETTINGS_MENU_WIDTH: f32 = 366.0;
+const SETTINGS_MENU_WIDTH: f32 = 420.0;
 /// Least width of the zoom value right of its slider.
 const SLIDER_VALUE_WIDTH: f32 = 52.0;
 /// Height of the zoom slider (egui's default).
@@ -144,6 +144,15 @@ pub(crate) enum Mark {
 /// Stable action identities, independent of the active translation.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Symbol {
+    Settings,
+    Keyboard,
+    Language,
+    Clock,
+    Document,
+    Save,
+    Print,
+    Code,
+    View,
     Open,
     Folder,
     Add,
@@ -192,6 +201,15 @@ impl Symbol {
     pub(crate) fn draw(self, painter: &Painter, center: Pos2, color: Color32) {
         // Segoe Fluent Icons and MDL2, with a text fallback for older systems.
         let (code, fallback) = match self {
+            Self::Settings => ('\u{e713}', "⚙"),
+            Self::Keyboard => ('\u{e765}', "⌨"),
+            Self::Language => ('\u{e774}', "A"),
+            Self::Clock => ('\u{e823}', "◷"),
+            Self::Document => ('\u{e8a5}', "▤"),
+            Self::Save => ('\u{e74e}', "▣"),
+            Self::Print => ('\u{e749}', "▤"),
+            Self::Code => ('\u{e943}', "<>"),
+            Self::View => ('\u{e7b3}', "◉"),
             Self::Open => ('\u{e8e5}', "↗"),
             Self::Folder => ('\u{e838}', "▤"),
             Self::Add => ('\u{e710}', "+"),
@@ -201,7 +219,8 @@ impl Symbol {
             Self::Edit => ('\u{e70f}', "✎"),
             Self::Rename => ('\u{e8ac}', "I"),
             Self::Delete => ('\u{e74d}', "×"),
-            Self::Copy | Self::Duplicate => ('\u{e8c8}', "⧉"),
+            Self::Copy => ('\u{e8c8}', "⧉"),
+            Self::Duplicate => ('\u{e8c8}', "+"),
             Self::Cut => ('\u{e8c6}', "✂"),
             Self::Paste => ('\u{e77f}', "▣"),
             Self::Path => ('\u{e71b}', "↗"),
@@ -272,6 +291,10 @@ pub(crate) fn popup_style(style: &mut egui::Style) {
     egui::containers::menu::menu_style(style);
     // Whole points: the egui margin type is integer.
     style.spacing.menu_margin = egui::Margin::same(MENU_INSET as i8);
+    style.spacing.scroll = egui::style::ScrollStyle::solid();
+    style.spacing.scroll.foreground_color = true;
+    style.spacing.scroll.bar_width = 9.;
+    style.spacing.scroll.handle_min_length = 22.;
     style.spacing.item_spacing.y = 0.0;
     style.spacing.interact_size.y = MENU_ROW_HEIGHT;
     flat_widgets(style);
@@ -433,6 +456,14 @@ fn switch_menu_on_hover(ctx: &egui::Context, row: Rect) {
         MenuMode::Off
     };
     let target = pointer.and_then(|pos| {
+        // A popup may cover the wrapped second toolbar row. Its controls must
+        // not switch menus or dismiss the popup through the search field.
+        if ctx
+            .layer_id_at(pos)
+            .is_some_and(|layer| layer.order == egui::Order::Foreground)
+        {
+            return None;
+        }
         controls
             .iter()
             .position(|control| control.enabled && control.rect.contains(pos))
@@ -614,7 +645,6 @@ impl RustdownApp {
     }
 
     fn file_menu(&mut self, ui: &mut egui::Ui) {
-        hide_lead_column(ui);
         self.menu_item(ui, tr!("New tab", "Yeni sekme"), AppCommand::NewTab);
         self.menu_item(ui, tr!("Open…", "Aç…"), AppCommand::OpenDialog);
         self.menu_item(ui, tr!("Quick open…", "Hızlı aç…"), AppCommand::QuickOpen);
@@ -644,54 +674,61 @@ impl RustdownApp {
     /// File → Recent files: the same history as the sidebar, newest first, and
     /// Clear recent files.
     fn recent_files_menu(&mut self, ui: &mut egui::Ui) {
-        submenu(ui, tr!("Recent files", "Son dosyalar"), |ui| {
-            let recent = self.recent_files.clone();
-            hide_lead_column(ui);
-            if recent.is_empty() {
-                ui.add_enabled_ui(false, |ui| {
-                    self.menu_item(
-                        ui,
-                        tr!("No recent files", "Son dosya yok"),
-                        AppCommand::ClearRecentFiles,
-                    );
-                });
-                return;
-            }
-            egui::ScrollArea::vertical()
-                .id_salt("recent_menu_scroll")
-                .max_height((ui.ctx().content_rect().height() * 0.6).min(420.0))
-                .show(ui, |ui| {
-                    for path in recent {
-                        let name = path
-                            .file_name()
-                            .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-                        let folder = path
-                            .parent()
-                            .and_then(std::path::Path::file_name)
-                            .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-                        let label = if folder.is_empty() {
-                            name
-                        } else {
-                            format!("{name}  ·  {folder}")
-                        };
+        marked_submenu(
+            ui,
+            tr!("Recent files", "Son dosyalar"),
+            Mark::Action(Symbol::Clock),
+            |ui| {
+                let recent = self.recent_files.clone();
+                if recent.is_empty() {
+                    ui.add_enabled_ui(false, |ui| {
                         self.menu_item(
                             ui,
-                            &label,
-                            AppCommand::Explorer(crate::explorer::ExplorerCommand::OpenFile(path)),
+                            tr!("No recent files", "Son dosya yok"),
+                            AppCommand::ClearRecentFiles,
                         );
-                    }
-                });
-            separator(ui);
-            self.menu_item(
-                ui,
-                tr!("Clear recent files", "Listeyi temizle"),
-                AppCommand::ClearRecentFiles,
-            );
-        });
+                    });
+                    return;
+                }
+                egui::ScrollArea::vertical()
+                    .id_salt("recent_menu_scroll")
+                    .max_height((ui.ctx().content_rect().height() * 0.6).min(420.0))
+                    .show(ui, |ui| {
+                        for path in recent {
+                            let name = path.file_name().map_or_else(String::new, |name| {
+                                name.to_string_lossy().into_owned()
+                            });
+                            let folder = path
+                                .parent()
+                                .and_then(std::path::Path::file_name)
+                                .map_or_else(String::new, |name| {
+                                    name.to_string_lossy().into_owned()
+                                });
+                            let label = if folder.is_empty() {
+                                name
+                            } else {
+                                format!("{name}  ·  {folder}")
+                            };
+                            self.menu_item(
+                                ui,
+                                &label,
+                                AppCommand::Explorer(crate::explorer::ExplorerCommand::OpenFile(
+                                    path,
+                                )),
+                            );
+                        }
+                    });
+                separator(ui);
+                self.menu_item(
+                    ui,
+                    tr!("Clear recent files", "Listeyi temizle"),
+                    AppCommand::ClearRecentFiles,
+                );
+            },
+        );
     }
 
     fn edit_menu(&mut self, ui: &mut egui::Ui) {
-        hide_lead_column(ui);
         let can = self.edit_availability(ui.ctx());
         for tool in [
             crate::editing::Tool::Palette,
@@ -747,7 +784,6 @@ impl RustdownApp {
         }
         separator(ui);
         submenu(ui, tr!("Zoom", "Yakınlaştırma"), |ui| {
-            hide_lead_column(ui);
             self.menu_item(ui, tr!("Zoom in", "Yakınlaştır"), AppCommand::ZoomIn);
             self.menu_item(ui, tr!("Zoom out", "Uzaklaştır"), AppCommand::ZoomOut);
             self.menu_item(
@@ -766,7 +802,7 @@ impl RustdownApp {
         );
         #[cfg(windows)]
         if self.quick_access.search_host.primary()
-            && plain_row(ui, tr!("Quick search…", "Hızlı ara…"), Mark::None)
+            && Symbol::Search.row(ui, tr!("Quick search…", "Hızlı ara…"))
         {
             notepad_search::toggle(false);
             ui.close();
@@ -828,7 +864,7 @@ impl RustdownApp {
         if menu_row(
             ui,
             tr!("Spelling languages", "Yazım denetimi dilleri"),
-            Mark::None,
+            Mark::Action(Symbol::Language),
             &Trailing::Nothing,
             true,
         )
@@ -870,7 +906,9 @@ impl RustdownApp {
             // are clicked; items close it.
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .align(egui::RectAlign::BOTTOM_END)
-            .width(SETTINGS_MENU_WIDTH);
+            .align_alternatives(&[])
+            .gap(4.)
+            .width(SETTINGS_MENU_WIDTH.min((ui.ctx().content_rect().width() - 16.).max(240.)));
         let open = popup.is_open();
         if ui.is_rect_visible(rect) {
             let visuals = ui.visuals();
@@ -890,53 +928,122 @@ impl RustdownApp {
                 paint_gear(painter, rect.center(), color);
             }
         }
+        let search = response.id.with("search");
+        if !open {
+            ui.data_mut(|data| data.remove::<String>(search));
+        }
+        let room = (ui.ctx().content_rect().bottom() - rect.bottom() - 20.).max(120.);
+        let focus_search = response.clicked();
         response.on_hover_text(tr!("Settings", "Ayarlar"));
         popup.show(|ui| {
-            slide_in(ui);
-            self.settings_menu(ui);
+            // egui resets the vertical cursor when setting the maximum height.
+            // Set it before the header so the scroll area starts below the search row.
+            ui.set_max_height(room);
+            let mut query = ui
+                .data(|data| data.get_temp::<String>(search))
+                .unwrap_or_default();
+            ui.add_space(3.);
+            ui.horizontal(|ui| {
+                let (icon, _) =
+                    ui.allocate_exact_size(vec2(text_offset(ui), MENU_ROW_HEIGHT), Sense::hover());
+                Symbol::Search.draw(ui.painter(), icon.center(), ui.visuals().weak_text_color());
+                let field = ui.add(
+                    egui::TextEdit::singleline(&mut query)
+                        .id(search.with("field"))
+                        .hint_text(tr!("Search settings", "Ayarlarda ara"))
+                        .desired_width((ui.available_width() - 38.).max(80.)),
+                );
+                if focus_search {
+                    field.request_focus();
+                }
+                if !query.is_empty()
+                    && ui
+                        .button("×")
+                        .on_hover_text(tr!("Clear", "Temizle"))
+                        .clicked()
+                {
+                    query.clear();
+                    field.request_focus();
+                }
+            });
+            ui.add_space(3.);
+            settings_separator(ui);
+
+            egui::ScrollArea::vertical()
+                .id_salt(("settings", query.is_empty()))
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    self.settings_menu(ui, &search_key(&query));
+                });
+            if query.is_empty() {
+                ui.data_mut(|data| data.remove::<String>(search));
+            } else {
+                ui.data_mut(|data| data.insert_temp(search, query));
+            }
         });
     }
 
-    fn settings_menu(&mut self, ui: &mut egui::Ui) {
+    fn settings_menu(&mut self, ui: &mut egui::Ui, query: &str) {
+        let initial = ui.next_widget_position().y;
+        let matches = |s: &str| query.is_empty() || search_key(s).contains(query);
         let tool = crate::editing::Tool::Settings;
-        self.menu_item(ui, tool.label(), AppCommand::Tool(tool));
-        self.format_settings_item(ui);
+        if matches(tool.label())
+            || matches(tr!(
+                "indent tabs clipboard line numbers minimap whitespace brackets",
+                "girinti tab pano satır numaraları mini harita boşluk parantez"
+            ))
+        {
+            self.menu_item(ui, tool.label(), AppCommand::Tool(tool));
+        }
+        if matches(tr!("Code formatting", "Kod biçimlendirme")) {
+            self.format_settings_item(ui);
+        }
         #[cfg(windows)]
-        if menu_row(
-            ui,
-            tr!("Backup and restore", "Yedekleme ve geri yükleme"),
-            Mark::None,
-            &Trailing::Nothing,
-            true,
-        )
-        .clicked()
+        if matches(tr!("Backup and restore", "Yedekleme ve geri yükleme"))
+            && menu_row(
+                ui,
+                tr!("Backup and restore", "Yedekleme ve geri yükleme"),
+                Mark::Action(Symbol::Save),
+                &Trailing::Nothing,
+                true,
+            )
+            .clicked()
         {
             self.open_backup();
             ui.close();
         }
         let shortcuts = tr!("Keyboard shortcuts", "Klavye kısayolları");
         #[cfg(windows)]
-        submenu(
-            ui,
-            tr!("Shortcuts and tools", "Kısayollar ve araçlar"),
-            |ui| {
-                if plain_row(ui, tr!("Desktop tools", "Masaüstü Araçları"), Mark::None) {
+        {
+            let tools = tr!("Desktop tools", "Masaüstü Araçları");
+            let title = tr!("Shortcuts and tools", "Kısayollar ve araçlar");
+            let mut actions = |ui: &mut egui::Ui| {
+                if (matches(title) || matches(tools)) && Symbol::Settings.row(ui, tools) {
                     self.desktop.open = true;
                     ui.close();
                 }
-                if plain_row(ui, shortcuts, Mark::None) {
+                if (matches(title) || matches(shortcuts)) && Symbol::Keyboard.row(ui, shortcuts) {
                     self.open_help();
                     ui.close();
                 }
-            },
-        );
+            };
+            if query.is_empty() {
+                marked_submenu(ui, title, Mark::Action(Symbol::Keyboard), actions);
+            } else {
+                actions(ui);
+            }
+        }
         #[cfg(not(windows))]
-        if plain_row(ui, shortcuts, Mark::None) {
+        if matches(shortcuts) && Symbol::Keyboard.row(ui, shortcuts) {
             self.open_help();
             ui.close();
         }
-        submenu(ui, tr!("Language", "Dil"), |ui| {
+        let language = tr!("Language", "Dil");
+        let mut languages = |ui: &mut egui::Ui| {
             for choice in crate::i18n::Language::ALL {
+                if !matches(language) && !matches(choice.label()) {
+                    continue;
+                }
                 let mark = Mark::Radio(self.language == choice);
                 self.menu_entry(
                     ui,
@@ -946,33 +1053,74 @@ impl RustdownApp {
                     AppCommand::SetLanguage(choice),
                 );
             }
-        });
-        caption(ui, tr!("Theme", "Tema"));
-        for theme in ThemeChoice::ALL {
-            let mark = Mark::Radio(self.theme == theme);
-            self.menu_entry(ui, theme.label(), mark, true, AppCommand::SetTheme(theme));
+        };
+        if query.is_empty() {
+            marked_submenu(ui, language, Mark::Action(Symbol::Language), languages);
+        } else {
+            languages(ui);
         }
-        // The mode of newly opened files and new tabs.
-        caption(ui, tr!("New files open in", NEW_FILES_CAPTION));
-        for mode in std::iter::once(None).chain(Mode::ALL.map(Some)) {
-            let label = mode.map_or_else(
-                || tr!("Last used mode", NEW_FILES_LAST_USED),
-                Mode::short_label,
+        let theme_title = tr!("Theme", "Tema");
+        let show_theme =
+            matches(theme_title) || ThemeChoice::ALL.iter().any(|t| matches(t.label()));
+        let show_mode = matches(tr!("New files open in", NEW_FILES_CAPTION))
+            || matches(tr!("Last used mode", NEW_FILES_LAST_USED))
+            || Mode::ALL.iter().any(|m| matches(m.short_label()));
+        let themes = |app: &mut Self, ui: &mut egui::Ui| {
+            caption(ui, theme_title);
+            for theme in ThemeChoice::ALL {
+                let mark = Mark::Radio(app.theme == theme);
+                app.menu_entry(ui, theme.label(), mark, true, AppCommand::SetTheme(theme));
+            }
+        };
+        let modes = |app: &mut Self, ui: &mut egui::Ui| {
+            caption(ui, tr!("New files open in", NEW_FILES_CAPTION));
+            for mode in std::iter::once(None).chain(Mode::ALL.map(Some)) {
+                let label = mode.map_or_else(
+                    || tr!("Last used mode", NEW_FILES_LAST_USED),
+                    Mode::short_label,
+                );
+                let mark = Mark::Radio(app.new_files_mode == mode);
+                app.menu_entry(ui, label, mark, true, AppCommand::SetNewFilesMode(mode));
+            }
+        };
+        if show_theme && show_mode && ui.available_width() >= 390. {
+            settings_separator(ui);
+            ui.columns(2, |cols| {
+                themes(self, &mut cols[0]);
+                modes(self, &mut cols[1]);
+            });
+            settings_separator(ui);
+        } else {
+            if show_theme {
+                themes(self, ui);
+            }
+            if show_mode {
+                modes(self, ui);
+            }
+        }
+        if matches(tr!("Zoom", "Yakınlaştırma")) {
+            self.zoom_slider(ui);
+        }
+        if query.is_empty() {
+            settings_separator(ui);
+        }
+        if matches(tr!(
+            "Close window with last tab",
+            "Son sekmeyle pencereyi kapat"
+        )) {
+            self.menu_toggle(
+                ui,
+                tr!("Close window with last tab", "Son sekmeyle pencereyi kapat"),
+                self.close_window_with_last_tab,
+                AppCommand::ToggleCloseWindowWithLastTab,
             );
-            let mark = Mark::Radio(self.new_files_mode == mode);
-            self.menu_entry(ui, label, mark, true, AppCommand::SetNewFilesMode(mode));
         }
-        self.zoom_slider(ui);
-        settings_separator(ui);
-        self.menu_toggle(
-            ui,
-            tr!("Close window with last tab", "Son sekmeyle pencereyi kapat"),
-            self.close_window_with_last_tab,
-            AppCommand::ToggleCloseWindowWithLastTab,
-        );
 
         #[cfg(windows)]
-        if plain_row(
+        if matches(tr!(
+            "Minimize to tray on close",
+            "Kapatınca bildirim alanına küçült"
+        )) && plain_row(
             ui,
             tr!(
                 "Minimize to tray on close",
@@ -983,14 +1131,26 @@ impl RustdownApp {
             self.close_to_tray = !self.close_to_tray;
             self.save_preferences();
         }
-        self.windows_help_menu_items(ui);
-        settings_separator(ui);
+        self.windows_help_menu_items(ui, matches, query.is_empty());
+        if query.is_empty() {
+            settings_separator(ui);
+        }
         for (label, cmd) in SETTINGS_DOCUMENT_ITEMS {
+            if !matches(crate::i18n::menu_label(label)) {
+                continue;
+            }
             self.menu_item(ui, crate::i18n::menu_label(label), cmd);
         }
-        settings_separator(ui);
+        if query.is_empty() {
+            settings_separator(ui);
+        }
         let (label, cmd) = SETTINGS_ABOUT_ITEM;
-        self.menu_item(ui, crate::i18n::menu_label(label), cmd);
+        if matches(crate::i18n::menu_label(label)) {
+            self.menu_item(ui, crate::i18n::menu_label(label), cmd);
+        }
+        if ui.next_widget_position().y <= initial {
+            ui.weak(tr!("No results", "Sonuç bulunamadı"));
+        }
     }
 
     /// Settings → Zoom: a slider over the zoom range in the steps of
@@ -1064,6 +1224,11 @@ impl RustdownApp {
         let enabled = enabled
             && !(self.tab().reader.is_some() && cmd.requires_document())
             && !(self.tab().media.is_some() && cmd.blocked_in_preview());
+        let mark = if mark == Mark::None {
+            command_mark(&cmd)
+        } else {
+            mark
+        };
         let trailing = Trailing::shortcut_of(ui.ctx(), &cmd);
         let response = menu_row(ui, label, mark, &trailing, enabled);
         if response.clicked() {
@@ -1073,6 +1238,52 @@ impl RustdownApp {
             ui.close();
         }
     }
+}
+
+fn search_key(text: &str) -> String {
+    text.trim()
+        .to_lowercase()
+        .replace('\u{307}', "")
+        .replace('ı', "i")
+}
+
+const fn command_mark(cmd: &AppCommand) -> Mark {
+    use crate::editing::Tool;
+    use AppCommand as C;
+    Mark::Action(match cmd {
+        C::NewTab => Symbol::Add,
+        #[cfg(windows)]
+        C::ToggleSsh | C::ToggleTerminal => Symbol::Terminal,
+        C::OpenDialog | C::OpenPath(_) | C::ReopenClosedTab => Symbol::Open,
+        C::QuickOpen | C::Find | C::FindNext | C::FindPrevious | C::Tool(Tool::Palette) => {
+            Symbol::Search
+        }
+        C::Tool(Tool::Settings) | C::Windows(_) => Symbol::Settings,
+        C::Tool(Tool::Transforms) | C::FormatDocument => Symbol::Code,
+        C::Tool(_) | C::Replace => Symbol::Edit,
+        C::Save | C::SaveAll | C::SaveAs => Symbol::Save,
+        C::SaveToServer(_) => Symbol::Upload,
+        C::Print => Symbol::Print,
+        C::ExportPdf => Symbol::Download,
+        C::CloseActiveTab | C::CloseTab(_) | C::Exit => Symbol::Close,
+        C::Undo => Symbol::Undo,
+        C::Redo => Symbol::Redo,
+        C::Cut => Symbol::Cut,
+        C::Copy | C::CopyFormatted => Symbol::Copy,
+        C::Paste | C::PasteImage => Symbol::Paste,
+        C::Delete | C::ClearRecentFiles => Symbol::Delete,
+        C::SelectAll | C::SelectOccurrences | C::LineCursors => Symbol::SelectAll,
+        C::InsertTimeDate => Symbol::Clock,
+        C::Duplicate => Symbol::Duplicate,
+        C::GoToLine => Symbol::Move,
+        C::Explorer(_) => Symbol::Folder,
+        C::OpenBundled(_) => Symbol::Document,
+        C::ShowAbout | C::Help => Symbol::Info,
+        C::ZoomIn => Symbol::Add,
+        C::ZoomOut => Symbol::Collapse,
+        C::ZoomReset => Symbol::Refresh,
+        _ => return Mark::None,
+    })
 }
 
 /// An item without a shortcut, for popups whose actions are not
@@ -1105,10 +1316,19 @@ pub(crate) fn submenu<R>(
     label: &str,
     content: impl FnOnce(&mut egui::Ui) -> R,
 ) -> Option<R> {
+    marked_submenu(ui, label, Mark::None, content)
+}
+
+fn marked_submenu<R>(
+    ui: &mut egui::Ui,
+    label: &str,
+    mark: Mark,
+    content: impl FnOnce(&mut egui::Ui) -> R,
+) -> Option<R> {
     // The id the row is about to get (as egui's submenu button does).
     let submenu_id = SubMenu::id_from_widget_id(ui.next_auto_id());
     let open = MenuState::from_ui(ui, |state, _| state.open_item == Some(submenu_id));
-    let response = row_ui(ui, label, Mark::None, &Trailing::Submenu, open);
+    let response = row_ui(ui, label, mark, &Trailing::Submenu, open);
     SubMenu::new()
         .show(ui, &response, |ui| {
             slide_in(ui);
@@ -1189,7 +1409,7 @@ fn row_ui(
     } else {
         color
     };
-    paint_mark(painter, lead_icon_rect(&response).center(), mark, ink);
+    paint_mark(ui, &response, mark, ink);
     response
 }
 
@@ -1205,6 +1425,7 @@ pub(crate) fn text_offset(ui: &egui::Ui) -> f32 {
 
 /// Leave out the lead column in this popup: none of its items has a mark
 /// or an icon (as `WinUI` menus do).  Call before adding the items.
+#[cfg(test)]
 pub(crate) fn hide_lead_column(ui: &egui::Ui) {
     let id = lead_column_id(ui);
     ui.data_mut(|data| data.insert_temp(id, false));
@@ -1273,22 +1494,27 @@ fn caption(ui: &mut egui::Ui, text: &str) {
 }
 
 /// Draw a check mark or radio dot centred on `center`.
-fn paint_mark(painter: &Painter, center: Pos2, mark: Mark, color: Color32) {
+fn paint_mark(ui: &egui::Ui, response: &egui::Response, mark: Mark, color: Color32) {
+    let center = lead_icon_rect(response).center();
+    let painter = ui.painter();
     match mark {
         Mark::Action(icon) => icon.draw(painter, center, color),
-        Mark::Check(true) => {
-            let s = 4.0;
-            let points = vec![
-                center + vec2(-s, 0.0),
-                center + vec2(-s * 0.35, s * 0.7),
-                center + vec2(s, -s * 0.8),
-            ];
-            painter.add(egui::Shape::line(points, Stroke::new(1.5, color)));
+        Mark::Check(checked) => {
+            ui_style::controls::paint_check(ui, response, center, 15., checked, false);
         }
-        Mark::Radio(true) => {
-            painter.circle_filled(center, 3.0, color);
+        Mark::Radio(checked) => {
+            let accent = ui.visuals().hyperlink_color;
+            let edge = if checked {
+                accent
+            } else {
+                ui.visuals().weak_text_color()
+            };
+            painter.circle_stroke(center, 6.5, Stroke::new(1.2, edge));
+            if checked {
+                painter.circle_filled(center, 3.5, accent);
+            }
         }
-        Mark::None | Mark::Check(false) | Mark::Radio(false) => {}
+        Mark::None => {}
     }
 }
 
@@ -1722,6 +1948,70 @@ mod tests {
     }
 
     #[test]
+    fn settings_search_filters_and_resets_on_reopen() {
+        let mut ui = Harness::new();
+        let mut app = RustdownApp::default();
+        let gear = egui::Id::new(SETTINGS_BUTTON_ID);
+        let _ = open(&mut ui, &mut app, gear);
+        let output = ui.settle(&mut app);
+        let pos = text_box(&output, "Ayarlarda ara").center();
+        let _ = ui.hover(&mut app, pos);
+        assert!(egui::Popup::is_any_open(&ui.ctx), "hover closed search");
+        let _ = ui.button(&mut app, pos, egui::PointerButton::Primary, true);
+        assert!(egui::Popup::is_any_open(&ui.ctx), "press closed search");
+        let _ = ui.button(&mut app, pos, egui::PointerButton::Primary, false);
+        assert!(
+            app.desk.page.is_none(),
+            "search click opened editor settings"
+        );
+        assert!(
+            egui::Popup::is_any_open(&ui.ctx),
+            "clicking the field closed the menu"
+        );
+        assert!(ui.ctx.wants_keyboard_input(), "search field has no focus");
+        let _ = ui.frame(&mut app, vec![egui::Event::Text("KOYU".into())]);
+        let output = ui.settle(&mut app);
+        assert!(
+            find_text(&output, "Koyu").is_some(),
+            "query={:?}, open={}",
+            ui.ctx.data(|d| d.get_temp::<String>(gear.with("search"))),
+            egui::Popup::is_any_open(&ui.ctx)
+        );
+        assert!(find_text(&output, "Örnek belge").is_none());
+        let _ = ui.click_text(&mut app, "Koyu");
+        assert_eq!(app.theme, ThemeChoice::Dark);
+        let output = open_popup(&mut ui, &mut app, Opener::Button(SETTINGS_BUTTON_ID));
+        assert!(find_text(&output, "Örnek belge").is_some());
+        assert_eq!(search_key("  DİL  "), "dil");
+    }
+
+    #[test]
+    fn settings_search_and_first_action_keep_separate_hit_areas() {
+        for scale in [1.0, 1.25, 1.5] {
+            let mut ui = Harness::new();
+            ui.native_pixels_per_point = Some(scale);
+            let mut app = RustdownApp::default();
+            let gear = egui::Id::new(SETTINGS_BUTTON_ID);
+            let output = open(&mut ui, &mut app, gear);
+            assert!((ui.ctx.pixels_per_point() - scale).abs() < 0.01);
+            assert!(egui::Popup::is_any_open(&ui.ctx), "gear at scale {scale}");
+            let field = ui
+                .ctx
+                .read_response(gear.with("search").with("field"))
+                .map_or(Rect::NOTHING, |r| r.rect);
+            let first = text_box(&output, crate::editing::Tool::Settings.label());
+            let row_top = first.center().y - MENU_ROW_HEIGHT / 2.;
+            assert!(field.contains(text_box(&output, "Ayarlarda ara").center()));
+            assert!(
+                field.bottom() < row_top,
+                "scale {scale}: {field:?} overlaps {first:?}"
+            );
+            let _ = ui.click(&mut app, first.center());
+            assert_eq!(app.desk.page, Some(crate::editing::Tool::Settings));
+        }
+    }
+
+    #[test]
     fn settings_menu_runs_its_items() {
         let mut ui = Harness::new();
         let mut app = RustdownApp::default();
@@ -1988,10 +2278,10 @@ mod tests {
         popup_style(&mut style);
         let margin = egui::Frame::menu(&style).total_margin();
         let cases = [
-            (Opener::Title("Dosya"), ["Yeni sekme", "Aç…"], false),
-            (Opener::Title("Düzenle"), ["Geri al", "Yinele"], false),
+            (Opener::Title("Dosya"), ["Yeni sekme", "Aç…"], true),
+            (Opener::Title("Düzenle"), ["Geri al", "Yinele"], true),
             (Opener::Title("Görünüm"), ["Ham", "Bölünmüş"], true),
-            (Opener::ZoomSubmenu, ["Yakınlaştır", "Uzaklaştır"], false),
+            (Opener::ZoomSubmenu, ["Yakınlaştır", "Uzaklaştır"], true),
             (
                 Opener::Button(HEADING_DROPDOWN_ID),
                 ["Başlık 1", "Başlık 2"],
@@ -2164,11 +2454,16 @@ mod tests {
         let mut app = app_with_text("text");
         let output = open_popup(&mut ui, &mut app, Opener::Button(SETTINGS_BUTTON_ID));
         let column = text_box(&output, "Açık").left();
+        let second = text_box(&output, NEW_FILES_CAPTION).left();
+        assert!(second > column + 150.);
+        assert!((second - text_box(&output, NEW_FILES_LAST_USED).left()).abs() <= 1.);
+        assert!(
+            (text_box(&output, NEW_FILES_CAPTION).top() - text_box(&output, "Tema").top()).abs()
+                <= 1.
+        );
         for text in [
             "Tema",
             "Koyu",
-            NEW_FILES_CAPTION,
-            NEW_FILES_LAST_USED,
             "Yakınlaştırma",
             "Son sekmeyle pencereyi kapat",
             "Örnek belge",

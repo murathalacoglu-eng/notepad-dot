@@ -1,4 +1,5 @@
 use super::{Arc, Key, RustdownApp, Span, VecDeque, edit_line, egui, start};
+use crate::ui_style::controls::Controls as _;
 use regex::{Regex, RegexBuilder};
 use std::{
     path::PathBuf,
@@ -317,16 +318,16 @@ impl RustdownApp {
                 .changed();
         }
         ui.horizontal_wrapped(|ui| {
-            changed |= ui.checkbox(&mut search.regex, "Regex").changed();
+            changed |= ui.check(&mut search.regex, "Regex").changed();
             changed |= ui
-                .checkbox(&mut search.exact, "Aa")
+                .check(&mut search.exact, "Aa")
                 .on_hover_text(tr!("Match case", "Büyük/küçük harf"))
                 .changed();
             changed |= ui
-                .checkbox(&mut search.word, tr!("Whole word", "Tam kelime"))
+                .check(&mut search.word, tr!("Whole word", "Tam kelime"))
                 .changed();
             if ui
-                .checkbox(&mut search.remember, tr!("History", "Geçmiş"))
+                .check(&mut search.remember, tr!("History", "Geçmiş"))
                 .changed()
                 && !search.remember
             {

@@ -1,5 +1,6 @@
 use super::super::ui::{block, save_button};
 use super::{Center, Form, Op, Project, Result, now_local, parse, repository};
+use crate::ui_style::controls::Controls as _;
 use crate::{
     RustdownApp,
     menu::{self, Symbol},
@@ -26,6 +27,7 @@ pub(super) enum Action {
     New,
     Import,
     Schedule,
+    Rename(usize),
     Edit(usize),
     Duplicate(usize),
     Remove(usize),
@@ -53,6 +55,8 @@ fn edit_switches_from_new_or_other_record_without_dropping_dirty_fields() {
     let _ = ctx.run(egui::RawInput::default(), |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| {
             center.new_project();
+            center.git_action(ui, Action::Rename(1));
+            assert!(matches!(&center.git.form, Some(Form::Rename {index:1, name, focus:true}) if name=="two"));
             for i in [1, 0] {
                 center.git_action(ui, Action::Edit(i));
                 assert!(matches!(center.git.form.as_ref(), Some(Form::Edit(Some(row), p))
@@ -82,7 +86,7 @@ fn status(ui: &mut Ui, p: &Project) {
     ui.label(RichText::new("●").color(color))
         .on_hover_text(text);
 }
-fn more(ui: &mut Ui, i: usize, a: &mut Option<Action>) {
+fn more(ui: &mut Ui, i: usize, p: &Project, a: &mut Option<Action>) {
     if Symbol::Download.row(ui, "İndir") {
         *a = Some(Action::Download(Some(i)));
     }
@@ -93,13 +97,24 @@ fn more(ui: &mut Ui, i: usize, a: &mut Option<Action>) {
         *a = Some(Action::Folder(i));
     }
     menu::separator(ui);
-    if Symbol::Edit.key(ui, "Düzenle", "F2", true) {
+    if Symbol::Rename.key(ui, "Adını değiştir", "F2", true) {
+        *a = Some(Action::Rename(i));
+    }
+    if Symbol::Edit.row(ui, "Düzenle…") {
         *a = Some(Action::Edit(i));
     }
     if Symbol::Duplicate.row(ui, "Çoğalt") {
         *a = Some(Action::Duplicate(i));
     }
-    if Symbol::Close.row(ui, "Listeden kaldır") {
+    menu::separator(ui);
+    if Symbol::Copy.row(ui, "Depo adresini kopyala") {
+        ui.ctx().copy_text(p.url());
+    }
+    if Symbol::Path.row(ui, "Klasör yolunu kopyala") {
+        ui.ctx().copy_text(p.folder.clone());
+    }
+    menu::separator(ui);
+    if Symbol::Delete.row(ui, "Listeden kaldır…") {
         *a = Some(Action::Remove(i));
     }
 }
@@ -216,9 +231,9 @@ impl RustdownApp {
                                         action = Some(Action::Folder(i));
                                     }
                                     if crate::explorer_ui::rename_key(&row) {
-                                        action = Some(Action::Edit(i));
+                                        action = Some(Action::Rename(i));
                                     }
-                                    menu::context_menu(&row, |ui| more(ui, i, &mut action));
+                                    menu::context_menu(&row, |ui| more(ui, i, p, &mut action));
                                 })
                             });
                         }
@@ -274,7 +289,10 @@ impl RustdownApp {
                 return;
             }
             if center.git.editing()
-                && !matches!(a, Action::Edit(_) | Action::Duplicate(_) | Action::New)
+                && !matches!(
+                    a,
+                    Action::Edit(_) | Action::Rename(_) | Action::Duplicate(_) | Action::New
+                )
             {
                 center.git.shown = true;
                 center.dashboard.console = false;
@@ -348,7 +366,7 @@ fn edit(ui: &mut Ui, p: &mut Project) {
         }
     });
     field(ui, "Görünen ad", &mut p.label, "Varsayılan olarak depo adı");
-    ui.checkbox(
+    ui.check(
         &mut p.paused,
         "Toplu ve zamanlanmış indirmelerin dışında tut",
     );
@@ -365,6 +383,12 @@ impl Center {
     }
     fn switch_project(&mut self, a: Action) -> bool {
         if let Some(form) = &self.git.form {
+            if let Form::Rename { index, name, .. } = form
+                && name == self.plan.git.projects[*index].name()
+            {
+                self.git.form = None;
+                return true;
+            }
             if let Form::Edit(index, current) = form {
                 if matches!(a, Action::Edit(i) if *index == Some(i)) {
                     self.git.pending = None;
@@ -418,6 +442,14 @@ impl Center {
                     list.minute,
                 ));
             }
+            Action::Rename(i) => {
+                self.git.selected = i;
+                self.git.form = Some(Form::Rename {
+                    index: i,
+                    name: list.projects[i].name().to_owned(),
+                    focus: true,
+                });
+            }
             Action::Edit(i) => {
                 self.git.selected = i;
                 self.git.form = Some(Form::Edit(Some(i), list.projects[i].clone()));
@@ -439,6 +471,13 @@ impl Center {
         let list = &mut plan.git;
         let mut selected = self.git.selected;
         match form {
+            Form::Rename { index, name, .. } => {
+                if name.trim().is_empty() {
+                    return Err("Proje adını yazın.".into());
+                }
+                name.trim().clone_into(&mut list.projects[*index].label);
+                selected = *index;
+            }
             Form::Edit(index, p) => {
                 let mut p = Project {
                     repo: repository(&p.repo, ""),
@@ -519,6 +558,17 @@ impl Center {
             }
             let mut valid = true;
             match &mut form {
+                Form::Rename { index, name, focus } => {
+                    ui.strong("Proje adını değiştir");
+                    ui.weak(&self.plan.git.projects[*index].repo);
+                    let enter = ui
+                        .push_id(("git_name", *index), |ui| {
+                            crate::explorer_ui::label_input(ui, name, std::mem::take(focus))
+                        })
+                        .inner;
+                    valid = !name.trim().is_empty();
+                    save = valid && enter;
+                }
                 Form::Edit(index, p) => {
                     ui.heading(if index.is_some() {
                         "Projeyi düzenle"
@@ -590,7 +640,7 @@ impl Center {
                 if ui.button("Vazgeç").clicked() {
                     cancel = true;
                 }
-                save = if matches!(form, Form::Remove(_)) {
+                save |= if matches!(form, Form::Remove(_)) {
                     primary(ui, "Listeden kaldır", true, true)
                 } else {
                     save_button(ui, valid)
@@ -638,6 +688,7 @@ impl Center {
         let mut action = None;
         let mut send = None;
         let form_id = match &self.git.form {
+            Some(Form::Rename { index, .. }) => Some(Some(*index)),
             Some(Form::Edit(i, _)) => Some(*i),
             _ => None,
         };
@@ -701,7 +752,9 @@ impl Center {
                 ui.push_id(i,|ui|block(ui,|ui|{
                     ui.horizontal_wrapped(|ui|{
                         status(ui,p);
-                        ui.strong(p.name()).on_hover_text(&p.repo);
+                        let name = ui.add(egui::Label::new(RichText::new(p.name()).strong()).sense(egui::Sense::click())).on_hover_text(&p.repo);
+                        if crate::explorer_ui::rename_key(&name) { action=Some(Action::Rename(i)); }
+                        menu::context_menu(&name,|ui|more(ui,i,p,&mut action));
                         if !p.group.is_empty(){ui.weak(&p.group);}
                         ui.colored_label(BLUE,format!("⎇  {}",p.branch));
                         if p.paused{ui.weak("Elle");}
@@ -710,7 +763,7 @@ impl Center {
                         if ui.button("Düzenle").clicked(){action=Some(Action::Edit(i));}
                         if ui.button("Çoğalt").on_hover_text("Ayarları yeni bir projeye kopyala").clicked(){action=Some(Action::Duplicate(i));}
                         let button=ui.button("•••");
-                        menu::popup_menu(&button).show(|ui|more(ui,i,&mut action));
+                        menu::popup_menu(&button).show(|ui|more(ui,i,p,&mut action));
                     });
                     ui.horizontal_wrapped(|ui|{
                         if ui.link(&p.folder).clicked(){action=Some(Action::Folder(i));}

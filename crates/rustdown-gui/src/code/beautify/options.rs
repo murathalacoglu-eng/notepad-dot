@@ -1,4 +1,5 @@
 use super::{RustdownApp, Tool, parser};
+use crate::ui_style::controls::Controls as _;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::Path};
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -151,7 +152,7 @@ impl RustdownApp {
         if crate::menu::plain_row(
             ui,
             tr!("Code formatting", "Kod biçimlendirme"),
-            crate::menu::Mark::None,
+            crate::menu::Mark::Action(crate::menu::Symbol::Code),
         ) {
             self.code.formatter.settings = true;
             ui.close();
@@ -231,7 +232,7 @@ impl RustdownApp {
                             .selectable_value(&mut style.width, n, n.to_string())
                             .changed();
                     }
-                    update |= ui.checkbox(&mut style.tabs, "Tab").changed();
+                    update |= ui.check(&mut style.tabs, "Tab").changed();
                 });
                 update |= ui
                     .add(
@@ -240,7 +241,7 @@ impl RustdownApp {
                     )
                     .changed();
                 update |= ui
-                    .checkbox(&mut style.config, ".editorconfig · .prettierrc (JSON)")
+                    .check(&mut style.config, ".editorconfig · .prettierrc (JSON)")
                     .changed();
                 if update {
                     if scoped {
@@ -250,7 +251,7 @@ impl RustdownApp {
                     }
                 }
                 update |= ui
-                    .checkbox(
+                    .check(
                         &mut prefs.save,
                         tr!("Format on save", "Kaydederken biçimlendir"),
                     )

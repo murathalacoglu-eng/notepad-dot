@@ -2,6 +2,8 @@
 
 This repo is **Notepad.** (`NotepadDot.exe`), a native (non-webview) Notepad-style Markdown editor in Rust (no wasm/web build). It targets **Windows only**; Linux is used only as a dev/test host.
 
+For GUI changes, follow [the shared interface standard and review checklist](docs/arayuz-tasarim-standardi.md). Reuse the controls and menu symbols there and document new shared patterns.
+
 ## Project structure
 - `crates/rustdown-gui`: eframe/egui native GUI app (package `rustdown-app`, binary `Notepad.`)
   - `src/main.rs` — `RustdownApp` (tabs + app-wide settings), `update()` frame order

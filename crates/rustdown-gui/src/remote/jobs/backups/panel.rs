@@ -49,8 +49,17 @@ impl Center {
                 self.git.shown = true;
                 self.dashboard.console = false;
             }
-            if ui.selectable_label(self.dashboard.console, "CMD").clicked() {
+            let cmd = ui.selectable_label(self.dashboard.console, "CMD");
+            if cmd.clicked() {
                 action = Some(Action::Tab);
+            }
+            if self.dashboard.console && self.editor.files[self.editor.active].cmd {
+                let old = self.editor.active;
+                self.editor.console_header(ui, &cmd);
+                if old != self.editor.active {
+                    self.output.clear();
+                    self.message.clear();
+                }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.menu_button(RichText::new("＋").size(18.).color(BLUE), |ui| {
@@ -72,10 +81,6 @@ impl Center {
                 })
                 .response
                 .on_hover_text("Yeni görev");
-                if !self.dashboard.console && ui.link(crate::remote::jobs::guide::title()).clicked()
-                {
-                    self.editor.help = true;
-                }
             });
         });
         action

@@ -323,7 +323,7 @@ impl Browser {
             self.page(false);
         }
         ui.add_enabled_ui(ready, |ui| {
-            egui::ComboBox::from_id_salt("page_size")
+            crate::ui_style::controls::Choice::from_id_salt("page_size")
                 .width(66.)
                 .selected_text(self.limit.to_string())
                 .show_ui(ui, |ui| {

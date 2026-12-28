@@ -79,7 +79,7 @@ impl RustdownApp {
                     .button("×")
                     .on_hover_text(tr!("Close", "Kapat"))
                     .clicked();
-                egui::ComboBox::from_id_salt("paired-document")
+                crate::ui_style::controls::Choice::from_id_salt("paired-document")
                     .selected_text(tab.title().as_ref())
                     .width((ui.available_width() - 12.).max(70.))
                     .show_ui(ui, |ui| {

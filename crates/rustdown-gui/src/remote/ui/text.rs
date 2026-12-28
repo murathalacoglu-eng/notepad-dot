@@ -147,7 +147,7 @@ impl Remote {
             if ui
                 .add_enabled(
                     !edit.dirty,
-                    egui::Checkbox::new(
+                    crate::ui_style::controls::Check::new(
                         &mut include,
                         tr!("Include saved passwords", "Kayıtlı parolaları dahil et"),
                     ),

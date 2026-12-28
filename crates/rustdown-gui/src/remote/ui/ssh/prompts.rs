@@ -3,6 +3,7 @@ use super::{
     primary, sheet,
 };
 use crate::terminal::Request;
+use crate::ui_style::controls::Controls as _;
 
 fn change_dir(path: &str) -> Option<String> {
     // Only offer a POSIX-shell command for a single absolute path. Never
@@ -132,7 +133,7 @@ impl RustdownApp {
                 }
                 Prompt::Login(_, password, remember) => {
                     field(ui, tr!("Password", "Parola"), password, true, "");
-                    ui.checkbox(remember, tr!("Remember password", "Parolayı hatırla"));
+                    ui.check(remember, tr!("Remember password", "Parolayı hatırla"));
                     valid = !password.is_empty();
                 }
                 Prompt::Folder(_, path) => {

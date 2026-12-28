@@ -2,6 +2,7 @@ use super::{
     Account, Action, NameMode, Protocol, Remote, RustdownApp, err, join, safe_name, valid_path,
     vault,
 };
+use crate::ui_style::controls::Controls as _;
 use eframe::egui;
 mod accounts;
 pub(super) mod dialog;
@@ -443,7 +444,7 @@ impl Remote {
                         "",
                     );
                     caption(ui, tr!("Encoding", "Kodlama"));
-                    egui::ComboBox::from_id_salt("remote_encoding")
+                    crate::ui_style::controls::Choice::from_id_salt("remote_encoding")
                         .width(ui.available_width())
                         .selected_text(if a.codec.is_empty() { "Auto" } else { &a.codec })
                         .show_ui(ui, |ui| {
@@ -458,7 +459,7 @@ impl Remote {
                         });
                     if !a.protocol.ssh() {
                         caption(ui, tr!("File name encoding", "Dosya adı kodlaması"));
-                        egui::ComboBox::from_id_salt("ftp_names")
+                        crate::ui_style::controls::Choice::from_id_salt("ftp_names")
                             .width(ui.available_width())
                             .selected_text(if a.filename_codec.is_empty() {
                                 "UTF-8"
@@ -493,7 +494,7 @@ impl Remote {
                         let ask = tr!("Ask once per transfer", "Her aktarımda bir kez sor");
                         ui.horizontal_wrapped(|ui| {
                             caption(ui, label);
-                            egui::ComboBox::from_id_salt(label)
+                            crate::ui_style::controls::Choice::from_id_salt(label)
                                 .selected_text(policy.map_or(ask, |p| p.label(true)))
                                 .show_ui(ui, |ui| {
                                     ui.selectable_value(policy, None, ask);
@@ -782,13 +783,17 @@ impl Remote {
                                         && plain_row(
                                             ui,
                                             tr!("Move up", "Yukarı taşı"),
-                                            MenuMark::None,
+                                            MenuMark::Action(crate::menu::Symbol::Move),
                                         )
                                     {
                                         movement = Some((i, prior));
                                         ui.close();
                                     }
-                                    if plain_row(ui, tr!("Duplicate", "Çoğalt"), MenuMark::None) {
+                                    if plain_row(
+                                        ui,
+                                        tr!("Duplicate", "Çoğalt"),
+                                        MenuMark::Action(crate::menu::Symbol::Duplicate),
+                                    ) {
                                         let mut copy = a.clone();
                                         copy.id = vault::unique();
                                         copy.secret.clear();
@@ -799,7 +804,12 @@ impl Remote {
                                         self.message.clear();
                                         ui.close();
                                     }
-                                    if plain_row(ui, tr!("Remove", "Kaldır"), MenuMark::None) {
+                                    crate::menu::separator(ui);
+                                    if plain_row(
+                                        ui,
+                                        tr!("Remove", "Kaldır"),
+                                        MenuMark::Action(crate::menu::Symbol::Delete),
+                                    ) {
                                         self.remove = Some(a.id.clone());
                                         ui.close();
                                     }
@@ -924,7 +934,7 @@ impl Remote {
                     let mut checked = self.selected.contains(&a.id);
                     ui.push_id(&a.id, |ui| {
                         if ui
-                            .checkbox(&mut checked, &a.name)
+                            .check(&mut checked, &a.name)
                             .on_hover_text(&a.host)
                             .changed()
                         {
@@ -1006,62 +1016,57 @@ fn warning(ui: &mut egui::Ui) {
 impl RustdownApp {
     pub(crate) fn remote_menu(&mut self, ui: &mut egui::Ui) {
         self.link_menu(ui);
-        if ui.button(tr!("New connection", "Yeni bağlantı")).clicked() {
+        if crate::menu::Symbol::Add.row(ui, tr!("New connection", "Yeni bağlantı")) {
             self.remote.message.clear();
             self.remote.manager = true;
             self.remote.draft = Some(Account::new());
             ui.close();
         }
-        if ui
-            .button(tr!("Manage accounts", "Hesapları yönet"))
-            .clicked()
-        {
+        if crate::menu::Symbol::Settings.row(ui, tr!("Manage accounts", "Hesapları yönet")) {
             self.remote.manage_accounts(Scope::Files);
             ui.close();
         }
-        if ui
-            .button(tr!("Import / Export", "İçe aktar / Dışa aktar"))
-            .clicked()
-        {
+        if crate::menu::Symbol::Move.row(ui, tr!("Import / Export", "İçe aktar / Dışa aktar")) {
             self.remote.manager = true;
             self.remote.message.clear();
             self.remote.archive = true;
             self.remote.draft = None;
             ui.close();
         }
-        if ui
-            .button(tr!("Edit as text", "Metin olarak düzenle"))
-            .clicked()
-        {
+        if crate::menu::Symbol::Edit.row(ui, tr!("Edit as text", "Metin olarak düzenle")) {
             self.remote.open_text();
             ui.close();
         }
-        ui.separator();
+        crate::menu::separator(ui);
         let mut changed = false;
         let mut open = None;
-        for a in self
-            .remote
-            .accounts
-            .iter_mut()
-            .filter(|a| a.protocol != Protocol::Ssh)
-        {
-            ui.horizontal(|ui| {
-                changed |= ui
-                    .checkbox(&mut a.visible, &a.name)
-                    .on_hover_text(tr!("Show in sidebar", "Sol panelde göster"))
-                    .changed();
-                if ui
-                    .small_button(a.protocol.label())
-                    .on_hover_text(tr!("Connect", "Bağlan"))
-                    .clicked()
+        egui::ScrollArea::vertical()
+            .max_height((ui.ctx().content_rect().height() - 260.).clamp(80., 420.))
+            .show(ui, |ui| {
+                for a in self
+                    .remote
+                    .accounts
+                    .iter_mut()
+                    .filter(|a| a.protocol != Protocol::Ssh)
                 {
-                    a.visible = true;
-                    changed = true;
-                    open = Some(a.id.clone());
-                    ui.close();
+                    ui.horizontal(|ui| {
+                        changed |= ui
+                            .check(&mut a.visible, &a.name)
+                            .on_hover_text(tr!("Show in sidebar", "Sol panelde göster"))
+                            .changed();
+                        if ui
+                            .button(a.protocol.label())
+                            .on_hover_text(tr!("Connect", "Bağlan"))
+                            .clicked()
+                        {
+                            a.visible = true;
+                            changed = true;
+                            open = Some(a.id.clone());
+                            ui.close();
+                        }
+                    });
                 }
             });
-        }
         if changed {
             self.remote.save();
             if self

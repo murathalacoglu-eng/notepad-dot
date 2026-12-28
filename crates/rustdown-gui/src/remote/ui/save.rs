@@ -92,7 +92,7 @@ impl SaveTarget {
             )
         };
         dialog::caption(ui, tr!("Accounts", "Hesaplar"));
-        egui::ComboBox::from_id_salt("save_account")
+        crate::ui_style::controls::Choice::from_id_salt("save_account")
             .width(ui.available_width())
             .truncate()
             .selected_text(remote.get(&self.account).map_or_else(String::new, label))
@@ -115,7 +115,7 @@ impl SaveTarget {
         ui.horizontal(|ui| {
             dialog::caption(ui, tr!("Folder", "Klasör"));
             if let Some(view) = remote.views.get(&self.account) {
-                egui::ComboBox::from_id_salt("save_folders")
+                crate::ui_style::controls::Choice::from_id_salt("save_folders")
                     .width(ui.available_width())
                     .truncate()
                     .selected_text(tr!("Choose destination folder", "Hedef klasörü seçin"))
@@ -169,7 +169,7 @@ impl RustdownApp {
         if menu::menu_row(
             ui,
             save_label(),
-            menu::Mark::None,
+            menu::Mark::Action(menu::Symbol::Upload),
             &menu::Trailing::Nothing,
             tab.text_editor() && !self.remote.writing(tab.id),
         )

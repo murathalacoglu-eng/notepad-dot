@@ -1,9 +1,10 @@
+use crate::ui_style::controls::Controls as _;
 use crate::{
     RustdownApp,
     dialog::{self, Role},
     win_ffi::desktop,
 };
-use egui::{ComboBox, RichText, Ui};
+use egui::{RichText, Ui};
 use serde::{Deserialize, Serialize};
 
 pub(crate) const NAMES: [&str; 6] = [
@@ -52,10 +53,10 @@ impl Binding {
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
                     ui.set_min_width(165.);
-                    ui.checkbox(&mut self.enabled, NAMES[i]);
+                    ui.check(&mut self.enabled, NAMES[i]);
                 },
             );
-            ComboBox::from_id_salt(("desk_mod", i))
+            crate::ui_style::controls::Choice::from_id_salt(("desk_mod", i))
                 .width(129.)
                 .selected_text(
                     MODS.iter()
@@ -67,7 +68,7 @@ impl Binding {
                         ui.selectable_value(&mut self.modifiers, value, label);
                     }
                 });
-            ComboBox::from_id_salt(("desk_key", i))
+            crate::ui_style::controls::Choice::from_id_salt(("desk_key", i))
                 .width(68.)
                 .selected_text(key_name(self.key))
                 .show_ui(ui, |ui| {
@@ -143,7 +144,7 @@ impl Default for Capture {
             }),
             folder: dirs::desktop_dir().unwrap_or_default(),
             jpeg: true,
-            quality: 100,
+            quality: 80,
             remember: true,
             auto_copy: false,
             cursor: false,
@@ -153,9 +154,21 @@ impl Default for Capture {
 }
 impl Capture {
     fn draw(&mut self, ui: &mut Ui) {
-        ui.separator();
-        ui.strong("Ekran görüntüsü");
         ui.horizontal_wrapped(|ui| {
+            ui.label("Dosya biçimi");
+            ui.selectable_value(&mut self.jpeg, true, "JPG");
+            ui.selectable_value(&mut self.jpeg, false, "PNG");
+            if self.jpeg {
+                ui.label("JPG kalitesi");
+                ui.add(egui::DragValue::new(&mut self.quality).range(1..=100));
+            }
+        });
+        if self.jpeg {
+            ui.weak("Özgün çözünürlük · JPG kayıplı sıkıştırır. Küçük dosyalar için 80 önerilir.");
+        } else {
+            ui.weak("Özgün çözünürlük · PNG tüm pikselleri kayıpsız korur. Yazı ve arayüzler için uygundur.");
+        }
+        ui.horizontal(|ui| {
             if ui.button("Klasör seç…").clicked()
                 && let Some(dir) = rfd::FileDialog::new()
                     .set_directory(&self.folder)
@@ -163,24 +176,17 @@ impl Capture {
             {
                 self.folder = dir;
             }
-            ui.label(self.folder.display().to_string());
+            let path = self.folder.display().to_string();
+            ui.add(egui::Label::new(&path).truncate())
+                .on_hover_text(path);
         });
         ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut self.jpeg, false, "PNG");
-            ui.selectable_value(&mut self.jpeg, true, "JPEG");
-            if self.jpeg {
-                ui.label("Kalite");
-                ui.add(egui::DragValue::new(&mut self.quality).range(1..=100));
-            }
-            ui.checkbox(&mut self.notices, "Kaydetme bildirimi");
+            ui.check(&mut self.notices, "Kaydetme bildirimi");
+            ui.check(&mut self.cursor, "İmleci göster");
+            ui.check(&mut self.remember, "Son alanı hatırla");
+            ui.check(&mut self.auto_copy, "Seçince kopyala");
         });
-        ui.horizontal_wrapped(|ui| {
-            ui.checkbox(&mut self.cursor, "İmleci göster");
-            ui.checkbox(&mut self.remember, "Son alanı hatırla");
-            ui.checkbox(&mut self.auto_copy, "Seçince kopyala");
-        });
-        ui.weak("Ctrl+C tam boyutta, kayıpsız kopyalar. Ctrl+S seçilen biçimde klasöre kaydeder. Disk simgesiyle konum seçebilirsiniz. Görüntüler internete yüklenmez.");
-        ui.separator();
+        ui.weak("Ctrl+C her zaman tam boyutta kopyalar. Ctrl+S klasöre kaydeder. İnternete yükleme yapılmaz.");
     }
 }
 impl Settings {
@@ -216,9 +222,7 @@ impl Settings {
         self.minutes = self.minutes.clamp(1, 1440);
         self.format = self.format.min(2);
     }
-    fn draw(&mut self, ui: &mut Ui, languages: &mut Vec<(String, String)>) {
-        ui.spacing_mut().item_spacing = egui::vec2(8., 7.);
-        ui.spacing_mut().interact_size.y = 28.;
+    fn shortcuts(&mut self, ui: &mut Ui, languages: &mut Vec<(String, String)>) {
         ui.label("Kısayollar diğer uygulamalarda ve sistem tepsisinde de çalışır. Esc işlemi iptal eder.");
         for (i, b) in self
             .keys
@@ -246,7 +250,9 @@ impl Settings {
             }
         });
         ui.horizontal_wrapped(|ui| {
-            ui.strong("OCR dili");
+            ui.strong("OCR dili").on_hover_text(
+                "OCR için seçtiğiniz dilin metin tanıma paketi Windows’ta kurulu olmalıdır.",
+            );
             let caption = if self.language.is_empty() {
                 "Windows tercihi"
             } else {
@@ -255,7 +261,7 @@ impl Settings {
                     .find(|(id, _)| id == &self.language)
                     .map_or("Dil paketi eksik", |(_, label)| label)
             };
-            ComboBox::from_id_salt("ocr_language")
+            crate::ui_style::controls::Choice::from_id_salt("ocr_language")
                 .selected_text(caption)
                 .width(205.)
                 .show_ui(ui, |ui| {
@@ -276,9 +282,9 @@ impl Settings {
         {
             ui.colored_label(ui.visuals().warn_fg_color, "OCR dili bulunamadı. Windows’ta dilin metin tanıma paketini kurup Yenile’ye basın.");
         }
-        ui.label("Renk için tıklayın. Ölçüm ve OCR için alan seçin. Sonuç panoya kopyalanır. OCR için istediğiniz dilin metin tanıma paketi kurulu olmalıdır.");
-        self.capture.draw(ui);
-        ui.strong("Pano geçmişi");
+    }
+    fn history(&mut self, ui: &mut Ui) {
+        ui.check(&mut self.keys[3].enabled, "Pano geçmişini etkinleştir");
         ui.label("Açtıktan sonra kopyaladığınız en fazla 2 MB boyutundaki metinler ve resimler bellekte tutulur. Hassas işaretli içerikler atlanır. İşaretlenmeyen parolalar kaydedilebilir.");
         ui.add_enabled_ui(self.keys[3].enabled, |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -302,19 +308,26 @@ impl Settings {
     }
 }
 
+#[derive(Default, Clone, Copy, PartialEq, Eq, Hash)]
+enum Page {
+    #[default]
+    Shortcuts,
+    Screenshot,
+    History,
+}
 #[derive(Default)]
 pub(crate) struct Panel {
     pub settings: Settings,
     pub open: bool,
     languages: Option<Vec<(String, String)>>,
+    page: Page,
 }
 impl Panel {
     pub(crate) fn new(mut settings: Settings) -> Self {
         settings.normalize();
         Self {
             settings,
-            open: false,
-            languages: None,
+            ..Self::default()
         }
     }
 }
@@ -335,15 +348,40 @@ impl RustdownApp {
                     ui.label(RichText::new("Ayarlar için ana pencereyi kullanın.").strong());
                     return;
                 }
+                ui.spacing_mut().item_spacing = egui::vec2(8., 7.);
+                ui.spacing_mut().interact_size.y = 28.;
+                ui.horizontal_wrapped(|ui| {
+                    ui.selectable_value(
+                        &mut self.desktop.page,
+                        Page::Shortcuts,
+                        "Kısayollar ve OCR",
+                    );
+                    ui.selectable_value(
+                        &mut self.desktop.page,
+                        Page::Screenshot,
+                        "Ekran görüntüsü",
+                    );
+                    ui.selectable_value(&mut self.desktop.page, Page::History, "Pano geçmişi");
+                });
+                ui.separator();
                 egui::ScrollArea::vertical()
-                    .max_height((ctx.content_rect().height() - 168.).max(130.))
+                    .id_salt(("desktop_page", self.desktop.page))
+                    .max_height((ctx.content_rect().height() - 208.).max(130.))
                     .show(ui, |ui| {
-                        let languages = self
-                            .desktop
-                            .languages
-                            .get_or_insert_with(desktop::languages);
-                        self.desktop.settings.draw(ui, languages);
-                        if ui.button("Varsayılanlara dön").clicked() {
+                        let settings = &mut self.desktop.settings;
+                        match self.desktop.page {
+                            Page::Shortcuts => {
+                                let languages = self
+                                    .desktop
+                                    .languages
+                                    .get_or_insert_with(desktop::languages);
+                                settings.shortcuts(ui, languages);
+                            }
+                            Page::Screenshot => settings.capture.draw(ui),
+                            Page::History => settings.history(ui),
+                        }
+                        ui.separator();
+                        if ui.button("Tüm araçları varsayılana döndür").clicked() {
                             self.desktop.settings = Settings::default();
                         }
                     });
@@ -411,6 +449,7 @@ fn selected_language_and_limits_survive_restart() -> Result<(), Box<dyn std::err
     app.desktop.settings.language = "de-DE".into();
     app.desktop.settings.limit = 15;
     app.desktop.settings.minutes = 90;
+    app.desktop.settings.capture.quality = 97;
     let serialized = toml::to_string(&app.preferences())?;
     let prefs: crate::preferences::UserPreferences = toml::from_str(&serialized)?;
     let mut panel = Panel::new(prefs.desktop_tools);
@@ -433,11 +472,42 @@ fn selected_language_and_limits_survive_restart() -> Result<(), Box<dyn std::err
     };
     let _ = render(&mut app);
     let output = render(&mut app);
-    for label in ["Deutsch (de-DE)", "Pano geçmişi", "Renk biçimi", "Yenile"] {
+    for label in [
+        "Deutsch (de-DE)",
+        "Pano geçmişi",
+        "Renk biçimi",
+        "Yenile",
+        "Ekran görüntüsü",
+    ] {
         assert!(
             crate::test_harness::find_text(&output, label).is_some(),
             "{label}"
         );
+    }
+    for (page, labels) in [
+        (
+            Page::Screenshot,
+            ["JPG", "PNG", "Son alanı hatırla", "JPG kalitesi"],
+        ),
+        (
+            Page::History,
+            [
+                "Pano geçmişini etkinleştir",
+                "En fazla",
+                "Geçmişi temizle",
+                "kayıt  ·  Saklama süresi",
+            ],
+        ),
+    ] {
+        app.desktop.page = page;
+        let _ = render(&mut app);
+        let out = render(&mut app);
+        for label in labels {
+            assert!(
+                crate::test_harness::find_text(&out, label).is_some(),
+                "{label}"
+            );
+        }
     }
     Ok(())
 }

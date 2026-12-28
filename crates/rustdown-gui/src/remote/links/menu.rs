@@ -19,7 +19,7 @@ fn delete_option(ui: &mut egui::Ui, enabled: bool, on: &mut bool) -> bool {
     if *on {
         title = title.color(ui.visuals().error_fg_color);
     }
-    ui.add_enabled(enabled, egui::Checkbox::new(on, title))
+    ui.add_enabled(enabled, crate::ui_style::controls::Check::new(on, title))
         .changed()
 }
 impl Offer {

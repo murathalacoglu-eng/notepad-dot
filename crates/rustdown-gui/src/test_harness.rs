@@ -13,6 +13,7 @@ pub(crate) struct Harness {
     pub(crate) ctx: egui::Context,
     /// Reported to the app as the window's maximised state.
     pub(crate) maximized: bool,
+    pub(crate) native_pixels_per_point: Option<f32>,
     time: f64,
     sidebars: bool,
     screen: Rect,
@@ -27,6 +28,7 @@ impl Harness {
         Self {
             ctx,
             maximized: false,
+            native_pixels_per_point: None,
             time: 0.0,
             sidebars: false,
             screen: SCREEN,
@@ -65,11 +67,9 @@ impl Harness {
             events,
             ..Default::default()
         };
-        input
-            .viewports
-            .entry(egui::ViewportId::ROOT)
-            .or_default()
-            .maximized = Some(self.maximized);
+        let viewport = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+        viewport.maximized = Some(self.maximized);
+        viewport.native_pixels_per_point = self.native_pixels_per_point;
         self.time += 1.0 / 60.0;
         self.ctx.run(input, |ctx| {
             app.handle_close_request(ctx);

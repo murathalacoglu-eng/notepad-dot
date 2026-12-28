@@ -1,0 +1,58 @@
+# Notepad. arayüz bileşenleri ve kontrol listesi
+
+Renk değerleri ve genel ölçüler için [Windows arayüz standardına](windows-tasarim-standardi.md), örnek bir tablo tasarımı için [DB kılavuzuna](db-gorsel-yonetim-kilavuzu.md) bakın.
+
+## Her arayüz işi için başlangıç promptu
+
+> Notepad. içinde [ekran veya işlem] üzerinde çalış. Önce kullanıcının en sık yaptığı üç işi ve bunlara ulaşmak için gereken adımları çıkar. Aynı işi yapan mevcut ekranları karşılaştır. Ortak denetimleri kullan, yeni bir desen gerekiyorsa önce ortak bileşene ekle. Bir bakışta seçimi, bir sonraki eylemi ve riskli işlemi anlaşılır kıl. Arama, klavye ve sağ tık aynı işlemleri aynı ad ve simgeyle sunsun. Uzun açıklamaları araç ipucuna taşı. İşlem sırasında yerleşim sıçramasın. Veri kaybına karşı iptal ve doğrulama sağla. Dar ve geniş pencerede, açık ve koyu temada, ölçeklendirmede ve uzun çevirilerde dene. Hangi davranışları test ettiğini ve kalan istisnaları bildir.
+
+## Bileşen sözleşmesi
+
+| Denetim | Kural |
+| --- | --- |
+| Düğme | Normal form satırı 28 pt, yoğun araç satırı 24 pt. Aynı satırda aynı yükseklik ve 6–8 pt ara kullan. Genişlik etikete uyar. Birincil eylem için dolu mavi, ikincil için nötr zemin, kaldırma için kırmızı simge kullan. Sadece simge içeren düğmelere açıklama ekle. |
+| Onay kutusu | `ui_style::controls::Controls` ile `ui.check` veya `Check::new` kullan. Etikete tıklamak yeterli olmalı. Boş durumda görünür sınır, seçilide dolu zemin ve beyaz tik, kısmi seçimde çizgi, klavye odağında çevre çizgisi göster. |
+| Açılır liste | `ui_style::controls::Choice` kullan. Kapalı düğme dar olabilir. Açık liste için ekrana göre alan ayır, taşınca kaydırma çubuğunu fare beklemeden göster. Uzun seçeneği okuyabilmek ve son öğeyi seçebilmek için yeterli yer bırak. |
+| Ayarlar | Sık kullanılanları doğrudan erişilebilir tut. İlgili seçenekleri simgeli gruplara ayır. Aramayı geçici tut ve sonuç bulunamadığında temizleme yolu sun. İlgisiz ayarları değiştirme. |
+| Sağ tık | `menu::context_menu`, `Symbol::row`, `Symbol::key` ve `menu::separator` kullan. 30 pt satır, 15 pt simge ve sağda gerçek kısayol. Önce aç veya çalıştır, sonra düzenleme ve kopyalama, en sonda ayrı grupta kaldır. Boş gruplara ayırıcı koyma. F2 ad değiştirsin. Proje ve bağlantı adları değiştirilirken kaynak yolları korunsun. |
+| Renk | Açık tema değerleri için Windows standardındaki tabloyu kullan. Koyu ve özel temalarda metin, odak ve yüzey renklerini etkin temadan al. Durumu yalnız renkle anlatma. |
+
+Yoğun veri hücreleri, editör içindeki işaretler ve Windows'un kendi menüleri doğal ölçülerini korur. Yeni ekranın testinde aynı işlemi en az bir başka bölümle karşılaştır. Kontrol sırası ayarlar, editör, dosyalar, hızlı erişim, Git ve görevler, aktarım, uzak bağlantılar ve DB şeklindedir.
+
+## Örnek uygulama ve doğrulama
+
+Git projesi için `remote/jobs/projects/panel.rs` içindeki `more` işlevi kenar çubuğunda, proje başlığında ve üç nokta düğmesinde aynı menüyü kurar. Yeni komutları tek yerde tanımlayın.
+
+| Grup | Kullanıcıya sunulan işlemler | Simge kimlikleri |
+| --- | --- | --- |
+| Çalıştır | İndir, karşılaştır ve gönder, klasörü aç | `Download`, `Upload`, `Folder` |
+| Yönet | Adını değiştir (F2), düzenle, çoğalt | `Rename`, `Edit`, `Duplicate` |
+| Kopyala | Depo adresi, klasör yolu | `Copy`, `Path` |
+| Kaldır | Listeden kaldır ve onay bekle | `Delete` |
+
+Her değişiklikte `ui_style/controls.rs` ve `menu.rs` içindeki etkileşim testlerini çalıştırın. Açılır listenin son öğesine kaydırmayı, kutuyu etiketinden değiştirmeyi ve pasif denetimi sınayın. Araç çubuğu ikinci satıra geçtiğinde açılır menünün arkasındaki düğmeler fare hareketiyle tetiklenmemeli. Ayarlar aramasını kapatıp yeniden açınca tüm seçenekler geri gelmeli.
+
+## Yeni ekran eklerken
+
+Ortak tema `crates/rustdown-gui/src/ui_style.rs` içinde kurulur. Renk, kenarlık, yarıçap ve etkileşimler için `ui_style/fluent.rs` kullanılır. Panel içinde yeni bir tema başlatmayın. Windows ölçeklendirmesi için boyutları egui noktalarıyla verin.
+
+| Bölüm | Uygulama |
+| --- | --- |
+| Çalışma alanı | Beyaz belge yüzeyi, açık gri çevre, ince ayırıcı. Kod ve önizleme, belgenin yazı tipi tercihine uyar. |
+| Başlık ve gezinme | Sistem yazı tipi, koyu metin, seçili sekmede mavi işaret. Kısa başlıklar uzun başlıklara yer bırakır. Simgeye geçildiğinde tam adı araç ipucunda koruyun. |
+| Eylemler | Ekranın ana eylemi için `fluent::primary` kullanın. İkincil eylemlerde tema düğmeleri, menülerde `menu::Symbol` ve `menu::separator` kullanın. Kırmızıyı silme ve hata için ayırın. |
+| Listeler | `fluent::row_fill` seçimi, fareyle vurgulamayı ve dönüşümlü satır rengini bu öncelikle uygular. Seçimi sol kenardaki işaretle de belirtin. |
+| Veri | Sütun adını türün üzerine yerleştirin. Sayıları sağa, metni sola hizalayın. SQL, kaynak kod ve dosya yollarını gerektiğinde kopyalanabilir tutun. |
+| Özet | Kartları karşılaştırılabilir az sayıda değer için kullanın. Aynı satırdaki simgelerin, başlıkların ve değerlerin başlangıcını hizalayın. |
+| Boş durum | `fluent::empty_state` ile hiçbir kayıt eklenmemiş olması, aramada sonuç bulunmaması ve yükleme hatalarını ayrı gösterin. İlk kullanımda doğrudan eylem sunun. |
+| Formlar | Kısa etiketleri aynı hizada tutun. İçerik kayarken ana işlem görünür kalsın. Uzun metinler diğer eylemleri pencere dışına itmesin. |
+
+## Görsel kontrol
+
+Arama başlığı sabit olan menülerde `ui.set_max_height` çağrısını ilk satır çizilmeden önce yapın. Bu çağrı dikey yerleşim imlecini başa taşır. Yalnızca sonuç listesini kaydırın. %100, %125 ve %150 ekran ölçeğinde arama kutusunun alt kenarı ilk komutun tıklama alanının üstünde kalmalı. Arama kutusuna tıklamak komut çalıştırmamalı.
+
+1. Yeni ekranı 980 × 650 ve 1280 × 800 boyutlarında deneyin. Windows ekran ölçeği ve uzun çevirilerle de kontrol edin.
+2. Seçili, üzerine gelinmiş, odaklanmış, devre dışı ve hatalı durumları karşılaştırın. Klavyeyle işlem yaparken odağın görünür kaldığını doğrulayın.
+3. Boş liste, dolu liste ve arama sonucu görünümlerini açın. Seçim yapınca satırların konumu değişmemeli.
+4. Veritabanında uzun bir nesne adı, Türkçe metin, NULL, sayısal alan ve çok satırlı bir tanım deneyin. Gösterim için yapılan biçimlendirme özgün SQL'i değiştirmemeli.
+5. Testlerde örnek veriler kullanın. Ekran görüntülerini paylaşmadan önce kişisel dosya adlarını ve bağlantı bilgilerini kontrol edin.
