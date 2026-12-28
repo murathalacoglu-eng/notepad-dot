@@ -12,23 +12,32 @@ Edit PHP, JavaScript, Python, SQL and Markdown in one native Windows app. Manage
 
 **Windows 10 / 11 x64** · **12 languages** · **Portable ZIP or installer** · **MIT**
 
-| Download 2.3.1 | Choose this if you want to… |
+| Download 2.3.2 | Choose this if you want to… |
 | --- | --- |
-| **[Windows installer · Kurulum EXE](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v2.3.1/NotepadDot-2.3.1-setup.exe)** | Add a Start menu entry, register file types or enable Markdown preview in File Explorer. |
-| **[Portable edition · Taşınabilir ZIP](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v2.3.1/NotepadDot-2.3.1-portable.zip)** | Extract the ZIP and run `NotepadDot.exe`. Settings stay in the adjacent `data` folder. |
+| **[Windows installer · Kurulum EXE](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v2.3.2/NotepadDot-2.3.2-setup.exe)** | Add a Start menu entry, register file types or enable Markdown preview in File Explorer. |
+| **[Portable edition · Taşınabilir ZIP](https://github.com/murathalacoglu-eng/notepad-dot/releases/download/v2.3.2/NotepadDot-2.3.2-portable.zip)** | Extract the ZIP and run `NotepadDot.exe`. Settings stay in the adjacent `data` folder. |
 
 **Verify your download · İndirmeyi doğrulayın** — [GitHub Artifact Attestations](https://github.com/murathalacoglu-eng/notepad-dot/attestations) link the packages to the release workflow and source revision. Windows Authenticode signatures are not included. Run the matching [GitHub CLI](https://cli.github.com/) command in your download folder.
 
 ```powershell
-gh attestation verify .\NotepadDot-2.3.1-setup.exe --repo murathalacoglu-eng/notepad-dot --source-ref refs/tags/v2.3.1 --signer-workflow murathalacoglu-eng/notepad-dot/.github/workflows/release.yml
-gh attestation verify .\NotepadDot-2.3.1-portable.zip --repo murathalacoglu-eng/notepad-dot --source-ref refs/tags/v2.3.1 --signer-workflow murathalacoglu-eng/notepad-dot/.github/workflows/release.yml
+gh attestation verify .\NotepadDot-2.3.2-setup.exe --repo murathalacoglu-eng/notepad-dot --source-ref refs/tags/v2.3.2 --signer-workflow murathalacoglu-eng/notepad-dot/.github/workflows/release.yml
+gh attestation verify .\NotepadDot-2.3.2-portable.zip --repo murathalacoglu-eng/notepad-dot --source-ref refs/tags/v2.3.2 --signer-workflow murathalacoglu-eng/notepad-dot/.github/workflows/release.yml
 ```
 
-İndirdiğiniz dosyaya uygun komutu PowerShell’de çalıştırın. GitHub kaydı dosyanın hangi kaynak koddan ve iş akışından üretildiğini doğrular. Windows yayıncı imzası (Authenticode) bulunmadığı için Windows yayıncı uyarısı gösterebilir. [Sürüm sayfasında](https://github.com/murathalacoglu-eng/notepad-dot/releases/tag/v2.3.1) SHA-256 dosyaları da bulunur.
+İndirdiğiniz dosyaya uygun komutu PowerShell’de çalıştırın. GitHub kaydı dosyanın hangi kaynak koddan ve iş akışından üretildiğini doğrular. Windows yayıncı imzası (Authenticode) bulunmadığı için Windows yayıncı uyarısı gösterebilir. [Sürüm sayfasında](https://github.com/murathalacoglu-eng/notepad-dot/releases/tag/v2.3.2) SHA-256 dosyaları da bulunur.
 
-**[What’s new in 2.3.1 · Yenilikler](docs/releases/2.3.1.md)** · [Code](#code-editor) · [Large files](#large-file-editor-for-windows) · [File transfers](#ftp-ftps-and-sftp-editor-for-windows) · [SSH](#ssh-terminal--ssh-terminali) · [Markdown](#markdown-logs-and-everyday-text) · [Build](#build-from-source)
+**[What’s new in 2.3.2 · Yenilikler](docs/releases/2.3.2.md)** · [Code](#code-editor) · [Large files](#large-file-editor-for-windows) · [File transfers](#ftp-ftps-and-sftp-editor-for-windows) · [SSH](#ssh-terminal--ssh-terminali) · [Markdown](#markdown-logs-and-everyday-text) · [Build](#build-from-source)
 
-## New in 2.3.1 · Yenilikler
+## New in 2.3.2 · Yenilikler
+
+| Workspace | English | Türkçe |
+| --- | --- | --- |
+| **Settings · Ayarlar** | Type to find a setting. The search field stays above the first command at different display scales. | Bir ayarı bulmak için adını yazın. Arama kutusu farklı ekran ölçeklerinde ilk komutun üzerinde ayrı bir satırda kalır. |
+| **Git** | Press F2 to rename a project. Right-click to edit, duplicate or copy its GitHub URL and folder path. | F2 ile projeyi yeniden adlandırın. Düzenlemek, çoğaltmak veya depo adresini ve klasör yolunu kopyalamak için sağ tıklayın. |
+| **[CMD](docs/gorev-merkezi-kilavuzu.md)** | Switch command lists from the dropdown. Right-click the tab to rename or remove a list. | Açılır menüden komut listesini seçin. Listeyi yeniden adlandırmak veya kaldırmak için sekmeye sağ tıklayın. |
+| **[Screenshots · Ekran görüntüleri](docs/masaustu-araclari.md)** | Choose JPG quality or lossless PNG and see the saved file size. | JPG kalitesini ayarlayın veya kayıpsız PNG seçin. Dosya boyutunu kayıt bildiriminde görün. |
+
+### More features · Diğer özellikler
 
 | Workspace | English | Türkçe |
 | --- | --- | --- |
@@ -38,7 +47,7 @@ gh attestation verify .\NotepadDot-2.3.1-portable.zip --repo murathalacoglu-eng/
 | **[Desktop tools · Masaüstü araçları](docs/masaustu-araclari.md)** | Alt+C picks a color, Alt+M measures, Alt+T reads text and Ctrl+Shift+V opens clipboard history. | Alt+C renk seçer, Alt+M ölçer, Alt+T metni okur ve Ctrl+Shift+V pano geçmişini açar. |
 | **Notes · Notlar** | Save local Markdown notes and include them in encrypted application backups. | Yerel Markdown notlarını şifreli uygulama yedeğiyle taşıyın. |
 
-[Veritabanı kılavuzu](docs/veritabani-kullanim.md) · [Ağ envanteri](docs/ag-envanteri.md) · [User guide](https://murathalacoglu-eng.github.io/notepad-dot/en/guide/) · [2.3.1 release notes](docs/releases/2.3.1.md)
+[Veritabanı kılavuzu](docs/veritabani-kullanim.md) · [Ağ envanteri](docs/ag-envanteri.md) · [User guide](https://murathalacoglu-eng.github.io/notepad-dot/en/guide/) · [2.3.2 release notes](docs/releases/2.3.2.md)
 
 ### 2.1.0
 
