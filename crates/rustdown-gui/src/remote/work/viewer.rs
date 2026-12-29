@@ -1,8 +1,8 @@
 mod frame;
 mod screens;
+mod tools;
 use super::display::Zoom;
 use super::{Profile, Result, egui, err};
-use crate::ui_style::controls::Controls as _;
 use std::sync::{Arc, Mutex};
 use std::{
     sync::mpsc,
@@ -30,6 +30,7 @@ pub(super) struct Viewer {
     mods: [bool; 3],
     focus: bool,
     clipboard: bool,
+    tools: tools::Tools,
     pub name: String,
     pub error: String,
     pub active: bool,
@@ -172,6 +173,7 @@ impl Viewer {
             mods: [false; 3],
             focus: false,
             clipboard: p.clipboard,
+            tools: tools::Tools::default(),
             name: String::new(),
             error: String::new(),
             active: false,
@@ -183,8 +185,8 @@ impl Viewer {
                 Ok(Message::Name(name)) => self.name = name,
                 Ok(Message::Update(VncEvent::Text(s)))
                     if foreground
-                        && self.clipboard
-                        && !self.readonly
+                        && ctx.input(|i| i.focused)
+                        && self.accepts_files()
                         && self.focus
                         && s.len() <= 1024 * 1024 =>
                 {
@@ -203,7 +205,7 @@ impl Viewer {
                 Err(mpsc::TryRecvError::Empty) => break,
             }
         }
-        if foreground {
+        if foreground && !self.tools.paused {
             let update = if let Ok(mut frame) = self.frame.try_lock() {
                 if let Some(layout) = frame.screens.take() {
                     self.screens.update(layout);
@@ -255,6 +257,12 @@ impl Viewer {
         self.modifiers([false; 3]);
     }
     fn release(&mut self) {
+        if let Some(key) = self.tools.latched_key.take() {
+            self.key(key, false);
+        }
+        self.tools.latch = [false; 2];
+        self.tools.refocus = false;
+        self.tools.paste_down = false;
         if self.focus {
             self.modifiers([false; 3]);
             if self.buttons != 0 {
@@ -265,46 +273,12 @@ impl Viewer {
         }
     }
     pub const fn accepts_files(&self) -> bool {
-        self.clipboard && !self.readonly
+        self.clipboard && !self.readonly && !self.tools.paused
     }
     pub const fn focused(&self) -> bool {
         self.focus
     }
-    pub fn controls(&mut self, ui: &mut egui::Ui) {
-        if ui
-            .button("⟳")
-            .on_hover_text(tr!("Refresh", "Yenile"))
-            .clicked()
-        {
-            self.input(X11Event::FullRefresh);
-        }
-        if let Some(texture) = &self.texture {
-            let size = texture.size_vec2();
-            let before = self.screens.crop(size);
-            self.screens.controls(ui, size);
-            let crop = self.screens.crop(size);
-            self.zoom.controls(ui, crop.size());
-            if before != crop {
-                self.release();
-            }
-        }
-        if ui
-            .add_enabled(!self.readonly, egui::Button::new("Ctrl+Alt+Del"))
-            .clicked()
-        {
-            self.attention();
-        }
-        ui.menu_button("⋯", |ui| {
-            if ui
-                .check(&mut self.readonly, tr!("Read only", "Salt okunur"))
-                .changed()
-            {
-                self.release();
-            }
-            ui.check(&mut self.clipboard, tr!("Share clipboard", "Panoyu paylaş"));
-        });
-    }
-    pub fn show(&mut self, ui: &mut egui::Ui, fill: Option<bool>) {
+    pub fn show(&mut self, ui: &mut egui::Ui) {
         let Some(texture) = self.texture.as_ref() else {
             ui.spinner();
             return;
@@ -316,11 +290,10 @@ impl Viewer {
             (crop.min.to_vec2() / size).to_pos2(),
             (crop.max.to_vec2() / size).to_pos2(),
         );
-        self.zoom
-            .for_screen(fill)
-            .show(ui, crop.size(), |ui, rect| {
-                self.desktop(ui, rect, texture_id, uv, crop);
-            });
+        self.tools.area = ui.available_size();
+        self.zoom.show(ui, crop.size(), |ui, rect| {
+            self.desktop(ui, rect, texture_id, uv, crop);
+        });
     }
     fn desktop(
         &mut self,
@@ -333,18 +306,29 @@ impl Viewer {
         let rect_info = ui.allocate_rect(rect, egui::Sense::click_and_drag());
         ui.painter()
             .image(texture_id, rect, uv, egui::Color32::WHITE);
-        if self.readonly || !ui.is_enabled() || egui::Popup::is_any_open(ui.ctx()) {
+        if self.readonly
+            || self.tools.paused
+            || !ui.is_enabled()
+            || (!self.tools.refocus && egui::Popup::is_any_open(ui.ctx()))
+            || !ui.input(|i| i.focused)
+        {
             self.release();
             return;
         }
-        if rect_info.hovered() && ui.input(|i| i.pointer.any_pressed()) {
+        let refocus = std::mem::take(&mut self.tools.refocus);
+        if refocus || rect_info.hovered() && ui.input(|i| i.pointer.any_pressed()) {
             rect_info.request_focus();
             self.focus = true;
         }
-        if rect_info.clicked_elsewhere() || !rect_info.has_focus() {
+        if !refocus && (rect_info.clicked_elsewhere() || !rect_info.has_focus()) {
             self.release();
         }
-        if rect_info.hovered() || self.buttons != 0 {
+        let [ctrl, alt] = self.tools.latch;
+        if self.focus {
+            let m = ui.input(|i| i.modifiers);
+            self.modifiers([m.ctrl || ctrl, m.shift, m.alt || alt]);
+        }
+        if !refocus && (rect_info.hovered() || self.buttons != 0) {
             let (pos, buttons, delta, moved) = ui.input(|i| {
                 let ptr = &i.pointer;
                 (
@@ -367,23 +351,40 @@ impl Viewer {
                     ));
                 }
                 self.input(X11Event::PointerEvent((x, y, buttons).into()));
+                if buttons == 0 && (ctrl || alt) && ui.input(|i| i.pointer.any_released()) {
+                    self.tools.latch = [false; 2];
+                    self.modifiers([false; 3]);
+                }
             }
         }
         if !self.focus {
             return;
         }
+        let paste = ui.input(|i| {
+            i.events.iter().find_map(|e| match e {
+                egui::Event::Paste(text) => Some(text.clone()),
+                _ => None,
+            })
+        });
+        // File-only Windows clipboards may not generate egui's Paste event.
+        let down = crate::win_ffi::ctrl_v_down()
+            || ui.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::V));
+        let was_down = std::mem::replace(&mut self.tools.paste_down, down);
+        let pasting = (paste.is_some() || down) && !was_down;
+        if pasting && self.accepts_files() {
+            self.paste(paste);
+        }
         ui.input(|i| {
             let m = i.modifiers;
-            self.modifiers([m.ctrl, m.shift, m.alt]);
+            let mut used = false;
             for e in &i.events {
                 match e {
-                    egui::Event::Paste(text) if self.clipboard => {
-                        self.input(X11Event::CopyText(text.clone()));
-                        self.combo(118);
-                    }
+                    egui::Event::Key {
+                        key: egui::Key::V, ..
+                    } if (pasting || down || was_down) && self.accepts_files() => {}
                     egui::Event::Copy => self.combo(99),
                     egui::Event::Cut => self.combo(120),
-                    egui::Event::Text(s) if !m.ctrl || m.alt => {
+                    egui::Event::Text(s) if !ctrl && !alt && (!m.ctrl || m.alt) => {
                         let saved = self.mods;
                         self.modifiers([false; 3]);
                         for c in s.chars() {
@@ -402,12 +403,27 @@ impl Viewer {
                         ..
                     } => {}
                     egui::Event::Key { key, pressed, .. } => {
-                        if let Some(code) = keysym(*key, m.ctrl || m.alt) {
+                        let released = !*pressed
+                            && self.tools.latched_key.is_some()
+                            && keysym(*key, true) == self.tools.latched_key;
+                        if let Some(code) = keysym(*key, released || ctrl || alt || m.ctrl || m.alt)
+                        {
                             self.key(code, *pressed);
+                            if released {
+                                self.tools.latched_key = None;
+                            }
+                            if *pressed && (ctrl || alt) {
+                                self.tools.latched_key = Some(code);
+                            }
+                            used |= *pressed && (ctrl || alt);
                         }
                     }
                     _ => {}
                 }
+            }
+            if used {
+                self.tools.latch = [false; 2];
+                self.modifiers([m.ctrl, m.shift, m.alt]);
             }
         });
     }

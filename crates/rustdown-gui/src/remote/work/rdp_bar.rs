@@ -18,6 +18,7 @@ pub(super) enum Action {
     Close,
     Dock,
     Toggle,
+    Edit,
 }
 
 pub(super) fn show(
@@ -55,7 +56,7 @@ pub(super) fn show(
             if mode != Mode::Tab && row.small_button(tr!("Move to tab", "Sekmeye al")).clicked() {
                 action = Action::Dock;
             }
-            if profile.kind != Kind::Browser
+            if profile.kind == Kind::Rdp
                 && row
                     .selectable_label(*stretch, tr!("Stretch", "Yay"))
                     .clicked()
@@ -63,11 +64,29 @@ pub(super) fn show(
                 *stretch = !*stretch;
             }
             if let Some(v) = vnc {
-                row.menu_button("VNC", |ui| {
-                    ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                        v.controls(ui);
-                    })
-                });
+                if row.available_width() > 230.
+                    && super::sessions::action(
+                        &mut row,
+                        crate::menu::Symbol::Edit,
+                        tr!("Edit or save connection", "Bağlantıyı düzenle veya kaydet"),
+                        true,
+                    )
+                    .clicked()
+                {
+                    action = Action::Edit;
+                }
+                let width = (row.available_width() - 95.).min(780.);
+                if width >= 235. {
+                    row.allocate_ui_with_layout(
+                        egui::vec2(width, 28.),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            v.controls(ui, width);
+                        },
+                    );
+                } else {
+                    v.compact(&mut row);
+                }
             }
             let title = row.available_rect_before_wrap();
             if title.width() > 12. {

@@ -64,6 +64,26 @@ impl Screens {
             .and_then(|i| self.region(size, i))
             .unwrap_or_else(|| Rect::from_min_size(Pos2::ZERO, size))
     }
+    pub(super) fn quick(&mut self, ui: &mut Ui, size: Vec2) {
+        if self.count() < 2 {
+            return;
+        }
+        let all = tr!("All screens", "Tüm ekranlar");
+        ui.selectable_value(&mut self.current, None, tr!("All", "Tümü"))
+            .on_hover_text(all);
+        for i in 0..self.count().min(3) {
+            if let Some(area) = self.region(size, i) {
+                ui.selectable_value(&mut self.current, Some(i), (i + 1).to_string())
+                    .on_hover_text(format!(
+                        "{} {} · {} × {}",
+                        tr!("Screen", "Ekran"),
+                        i + 1,
+                        area.width() as u32,
+                        area.height() as u32
+                    ));
+            }
+        }
+    }
     pub(super) fn controls(&mut self, ui: &mut Ui, size: Vec2) {
         let label = tr!("Screen", "Ekran");
         let title = self

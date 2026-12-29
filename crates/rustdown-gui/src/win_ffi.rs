@@ -786,6 +786,18 @@ fn decode_file_list(data: &[u8]) -> Option<Vec<std::path::PathBuf>> {
         .collect();
     (!paths.is_empty()).then_some(paths)
 }
+/// Only called on a user paste action. Bound the temporary UTF-16 allocation.
+pub(crate) fn clipboard_text() -> Option<String> {
+    let _open = OpenedClipboard::open()?;
+    let bytes = clipboard_bytes_limited(u32::from(CF_UNICODETEXT), 2 * 1024 * 1024 + 2)?;
+    let words = bytes
+        .chunks_exact(2)
+        .map(|b| u16::from_le_bytes([b[0], b[1]]))
+        .take_while(|w| *w != 0);
+    char::decode_utf16(words)
+        .collect::<Result<String, _>>()
+        .ok()
+}
 pub(crate) fn clipboard_paths() -> Option<(Vec<std::path::PathBuf>, bool)> {
     let _open = OpenedClipboard::open()?;
     let paths = decode_file_list(&clipboard_bytes(15)?)?;

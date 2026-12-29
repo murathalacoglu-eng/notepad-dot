@@ -7,7 +7,7 @@ use super::{
 use crate::{menu::Symbol, tab::Tab};
 use egui::{Context, Key, Ui};
 use std::time::Duration;
-fn action(ui: &mut Ui, symbol: Symbol, hint: &str, enabled: bool) -> egui::Response {
+pub(super) fn action(ui: &mut Ui, symbol: Symbol, hint: &str, enabled: bool) -> egui::Response {
     let response = ui.add_enabled(
         enabled,
         egui::Button::new("")
@@ -29,7 +29,7 @@ fn action(ui: &mut Ui, symbol: Symbol, hint: &str, enabled: bool) -> egui::Respo
             .rect_filled(response.rect, 5., color.gamma_multiply(0.12));
     }
     symbol.draw(ui.painter(), response.rect.center(), color);
-    response.on_hover_text(hint)
+    response.on_hover_text(hint).on_disabled_hover_text(hint)
 }
 
 fn endpoint(ui: &mut Ui, address: &str, reserved: f32) {
@@ -158,6 +158,12 @@ impl Session {
             self.profile = p.clone();
             self.address = p.address();
         } else if self.profile.same(p) {
+            if let Engine::Vnc(v) = &mut self.engine
+                && p.clipboard != self.profile.clipboard
+            {
+                self.profile.clipboard = p.clipboard;
+                v.set_clipboard(p.clipboard);
+            }
             self.profile.notes.clone_from(&p.notes);
             self.profile.name.clone_from(&p.name);
             if !p.remember {
@@ -504,7 +510,7 @@ impl Workspace {
             if self.desktop_cover {
                 let fill = Some(self.stretch);
                 match &mut s.engine {
-                    Engine::Vnc(v) => v.show(ui, fill),
+                    Engine::Vnc(v) => v.show(ui),
                     Engine::Rdp(_) => s.render_rdp(ui, id, &mut self.shown, fill),
                     _ => {}
                 }
@@ -730,7 +736,11 @@ impl Workspace {
             } else {
                 let viewer = matches!(s.engine, Engine::Vnc(_));
                 let reserved = if viewer && wide {
-                    601.
+                    if ui.available_width() > 1170. {
+                        985.
+                    } else {
+                        645.
+                    }
                 } else if compact {
                     206.
                 } else {
@@ -741,11 +751,10 @@ impl Workspace {
                 }
                 if let Engine::Vnc(v) = &mut s.engine {
                     if wide {
-                        v.controls(ui);
+                        let width = (ui.available_width() - 245.).max(235.);
+                        v.controls(ui, width);
                     } else {
-                        ui.menu_button("VNC", |ui| {
-                            v.controls(ui);
-                        });
+                        v.compact(ui);
                     }
                     if wide {
                         ui.menu_button("FTP/SFTP", |ui| {
@@ -971,7 +980,7 @@ impl Workspace {
                         self.error = problem;
                     }
                 }
-                Engine::Vnc(v) => v.show(ui, None),
+                Engine::Vnc(v) => v.show(ui),
                 Engine::Rdp(_) => s.render_rdp(ui, id, &mut self.shown, None),
                 Engine::Web(_) => {
                     self.shown.push((id, rect));
@@ -1235,9 +1244,6 @@ impl RustdownApp {
             ctx.request_repaint_after(Duration::from_millis(200));
         }
         let active_workspace = work.sessions.contains_key(&id);
-        // With CF_HDROP but no Unicode text, egui-winit may omit Paste entirely.
-        let down = active_workspace && ctx.input(|i| i.focused) && crate::win_ffi::ctrl_v_down();
-        let paste_pressed = !std::mem::replace(&mut work.paste_down, down) && down;
         for (tab, s) in &mut work.sessions {
             if let Engine::Web(w) = &s.engine
                 && w.take_fill_failure()
@@ -1303,6 +1309,10 @@ impl RustdownApp {
         if fullscreen && work.desktop_cover {
             if let Some(s) = work.sessions.get_mut(&id) {
                 match s.caption(ctx, &mut work.stretch, rdp_bar::Mode::Tab) {
+                    rdp_bar::Action::Edit => {
+                        work.dialog = Some(Dialog::Edit(s.latest(&work.book).clone()));
+                        ctx.request_repaint();
+                    }
                     rdp_bar::Action::Close => close = Some(id),
                     rdp_bar::Action::Toggle => {
                         work.expand = Some(id);
@@ -1379,73 +1389,57 @@ impl RustdownApp {
                         && let Some(session) = work.sessions.get(&t)
                         && session.ready
                         && session.profile.kind != Kind::Browser
+                        && let Some(source) = egui::DragAndDrop::payload::<std::path::PathBuf>(ctx)
                     {
-                        if let Some(source) = egui::DragAndDrop::payload::<std::path::PathBuf>(ctx)
-                        {
-                            let accepts = session.accepts_files();
-                            let prompt = if !accepts {
-                                tr!(
-                                    "Clipboard sharing is off or this session is read-only.",
-                                    "Pano paylaşımı kapalı veya oturum salt okunur."
-                                )
-                            } else if session.profile.kind == Kind::Rdp {
-                                tr!(
-                                    "Drop to copy, then paste in the remote folder with Ctrl+V",
-                                    "Kopyalamak için bırakın, uzak klasörde Ctrl+V ile yapıştırın"
-                                )
-                            } else {
-                                tr!(
-                                    "Drop to choose an FTP/SFTP destination",
-                                    "FTP/SFTP hedefi seçmek için bırakın"
-                                )
-                            };
-                            let over = ui.rect_contains_pointer(rect);
-                            let ink = ui.visuals().text_color();
-                            ui.painter().rect_filled(
-                                rect,
-                                8.,
-                                ui.visuals()
-                                    .selection
-                                    .bg_fill
-                                    .gamma_multiply(if accepts && over { 0.18 } else { 0.07 }),
-                            );
-                            ui.centered_and_justified(|ui| {
-                                ui.label(
-                                    egui::RichText::new(format!(
-                                        "{}\n{prompt}",
-                                        session.profile.name
-                                    ))
+                        let accepts = session.accepts_files();
+                        let prompt = if !accepts {
+                            tr!(
+                                "Clipboard sharing is off or this session is read-only.",
+                                "Pano paylaşımı kapalı veya oturum salt okunur."
+                            )
+                        } else if session.profile.kind == Kind::Rdp {
+                            tr!(
+                                "Drop to copy, then paste in the remote folder with Ctrl+V",
+                                "Kopyalamak için bırakın, uzak klasörde Ctrl+V ile yapıştırın"
+                            )
+                        } else {
+                            tr!(
+                                "Drop to choose an FTP/SFTP destination",
+                                "FTP/SFTP hedefi seçmek için bırakın"
+                            )
+                        };
+                        let over = ui.rect_contains_pointer(rect);
+                        let ink = ui.visuals().text_color();
+                        ui.painter().rect_filled(
+                            rect,
+                            8.,
+                            ui.visuals()
+                                .selection
+                                .bg_fill
+                                .gamma_multiply(if accepts && over { 0.18 } else { 0.07 }),
+                        );
+                        ui.centered_and_justified(|ui| {
+                            ui.label(
+                                egui::RichText::new(format!("{}\n{prompt}", session.profile.name))
                                     .color(ink)
                                     .strong(),
-                                );
-                            });
-                            if over && accepts && ctx.input(|i| i.pointer.primary_released()) {
-                                let paths = crate::explorer_ui::manager::paths(ctx, &source);
-                                egui::DragAndDrop::clear_payload(ctx);
-                                file_drop = Some((
-                                    session.profile.kind,
-                                    session.profile.host.clone(),
-                                    paths,
-                                ));
-                            }
-                            return;
+                            );
+                        });
+                        if over && accepts && ctx.input(|i| i.pointer.primary_released()) {
+                            let paths = crate::explorer_ui::manager::paths(ctx, &source);
+                            egui::DragAndDrop::clear_payload(ctx);
+                            file_drop =
+                                Some((session.profile.kind, session.profile.host.clone(), paths));
                         }
-                        if session.accepts_files()
-                            && let Engine::Vnc(v) = &session.engine
-                            && v.focused()
-                            && ctx.input(|i| {
-                                paste_pressed
-                                    || i.events.iter().any(|e| matches!(e, egui::Event::Paste(_)))
-                                    || i.modifiers.ctrl && i.key_pressed(Key::V)
-                            })
-                            && let Some((paths, _)) = crate::win_ffi::clipboard_paths()
-                        {
-                            file_drop = Some((Kind::Vnc, session.profile.host.clone(), paths));
-                            return;
-                        }
+                        return;
                     }
                     if work.display(ui, t, parent) {
                         close = Some(t);
+                    } else if let Some(session) = work.sessions.get_mut(&t)
+                        && let Engine::Vnc(v) = &mut session.engine
+                        && let Some(paths) = v.take_files()
+                    {
+                        file_drop = Some((Kind::Vnc, session.profile.host.clone(), paths));
                     }
                 });
             }
@@ -1500,7 +1494,7 @@ impl RustdownApp {
         let active = self.tab().id;
         let work = &mut self.remote.work;
         if !work.modal()
-            && let Some(id) = work.browser_after_dialog.take()
+            && let Some(id) = work.return_to_window.take()
             && let Some(window) = work.sessions.get(&id).and_then(|s| s.window.as_ref())
             && ctx.input(|i| i.focused)
         {

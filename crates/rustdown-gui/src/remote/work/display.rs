@@ -30,6 +30,23 @@ pub(super) struct Zoom {
     percent: u16, // zero fits the viewport
 }
 impl Zoom {
+    pub(super) fn step(&mut self, up: bool, available: Vec2, pixels: Vec2, ppp: f32) {
+        let percent = if matches!(self.percent, 0 | u16::MAX) {
+            let ratio = available / pixels;
+            (100. * ppp * ratio.min_elem()).round() as u16
+        } else {
+            self.percent
+        };
+        const STEPS: [u16; 10] = [25, 50, 75, 90, 100, 110, 125, 150, 200, 250];
+        self.percent = if up {
+            STEPS.into_iter().find(|v| *v > percent).unwrap_or(250)
+        } else {
+            STEPS.into_iter().rev().find(|v| *v < percent).unwrap_or(25)
+        };
+    }
+    pub(super) const fn actual_or_fit(&mut self) {
+        self.percent = if self.percent == 100 { 0 } else { 100 };
+    }
     pub(super) fn controls(&mut self, ui: &mut Ui, size: Vec2) {
         let title = if self.percent == u16::MAX {
             tr!("Fill", "Doldur").to_owned()
@@ -216,6 +233,22 @@ mod tests {
             zoom.for_screen(None).scaled(area, desktop, 1.),
             desktop * 0.5
         );
+    }
+    #[test]
+    fn zoom_steps_use_the_actual_fit_ratio_and_reset_at_native_size() {
+        let mut zoom = Zoom::default();
+        let size = egui::vec2(1920., 1080.);
+        let area = size / 2.;
+        zoom.step(true, area, size, 1.);
+        assert_eq!(zoom.percent, 75);
+        zoom.step(false, area, size, 1.);
+        assert_eq!(zoom.percent, 50);
+        zoom.actual_or_fit();
+        assert_eq!(zoom.percent, 100);
+        zoom.actual_or_fit();
+        assert_eq!(zoom.percent, 0);
+        zoom.step(true, area, size, 2.);
+        assert_eq!(zoom.percent, 110);
     }
     #[test]
     fn fit_preserves_aspect_and_native_zoom_respects_dpi() {

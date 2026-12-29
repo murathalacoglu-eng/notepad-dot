@@ -79,6 +79,7 @@ impl Desktop {
                 return Ok(Action::Close);
             }
             let work = &mut app.remote.work;
+            let blocked = work.modal();
             let s = work.sessions.get_mut(&id).ok_or("Session")?;
             s.poll(ctx, true);
             let browser = s.profile.kind == Kind::Browser;
@@ -155,7 +156,12 @@ impl Desktop {
                                     ctx.pixels_per_point(),
                                 );
                             }
-                            Engine::Vnc(v) => v.show(ui, Some(self.stretch)),
+                            Engine::Vnc(v) => {
+                                if blocked {
+                                    ui.disable();
+                                }
+                                v.show(ui);
+                            }
                             Engine::Failed(problem) => {
                                 let problem = problem.clone();
                                 ui.vertical_centered(|ui| {
@@ -283,7 +289,7 @@ impl Desktop {
             s.place(area.filter(|_| !hide), ctx.pixels_per_point());
         }
         if modal && !blocked {
-            work.browser_after_dialog = Some(id);
+            work.return_to_window = Some(id);
             activate_editor(parent);
         }
         result
@@ -410,7 +416,17 @@ impl RustdownApp {
             let Some(mut window) = s.window.take() else {
                 continue;
             };
-            match window.show(ctx, parent, id, self) {
+            let action = window.show(ctx, parent, id, self);
+            if let Some(s) = self.remote.work.sessions.get_mut(&id)
+                && let Engine::Vnc(v) = &mut s.engine
+                && let Some(files) = v.take_files()
+            {
+                let host = s.profile.host.clone();
+                self.remote.desktop_drop(ctx, Kind::Vnc, host, files);
+                self.remote.work.return_to_window = Some(id);
+                activate_editor(parent);
+            }
+            match action {
                 Ok(Action::Close) => {
                     if let Some(s) = self.remote.work.sessions.remove(&id)
                         && s.profile.kind == Kind::Browser
@@ -425,6 +441,18 @@ impl RustdownApp {
                     }
                 }
                 Ok(Action::Dock) => self.dock_tab(id),
+                Ok(Action::Edit) => {
+                    let work = &mut self.remote.work;
+                    let blocked = work.modal();
+                    if let Some(s) = work.sessions.get_mut(&id) {
+                        s.window = Some(window);
+                        if !blocked {
+                            work.dialog = Some(Dialog::Edit(s.latest(&work.book).clone()));
+                            work.return_to_window = Some(id);
+                            activate_editor(parent);
+                        }
+                    }
+                }
                 Err(e) => {
                     self.remote.work.error = format!(
                         "{} · {e}",
