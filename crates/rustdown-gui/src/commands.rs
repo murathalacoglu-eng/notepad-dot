@@ -47,6 +47,8 @@ pub(crate) enum AppCommand {
     NextTab,
     PrevTab,
     ActivateTab(TabId),
+    #[cfg(windows)]
+    ToggleDesktopButton(TabId),
 
     // ── Edit ──
     // Undo … Select all act on the active editor; see `edit_ops`.
@@ -419,6 +421,10 @@ impl RustdownApp {
             AppCommand::Exit => self.request_exit(),
             AppCommand::NextTab => self.cycle_tab(true),
             AppCommand::PrevTab => self.cycle_tab(false),
+            #[cfg(windows)]
+            AppCommand::ToggleDesktopButton(id) => {
+                self.remote.work.toggle_taskbar(id);
+            }
             AppCommand::ActivateTab(id) => {
                 if let Some(index) = self.tab_index(id) {
                     self.activate_tab(index);

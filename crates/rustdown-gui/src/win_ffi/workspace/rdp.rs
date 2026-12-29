@@ -13,6 +13,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 #[derive(Clone, Copy, PartialEq)]
 struct Placement {
+    generation: u64,
+    parent: isize,
     area: Option<egui::Rect>,
     scale: f32,
     canvas: Option<egui::Rect>,
@@ -21,6 +23,7 @@ struct Placement {
 }
 type Status = Result<bool, String>;
 enum Event {
+    Parent(u64),
     Ready(bool),
     Fullscreen,
     ExitFullscreen,
@@ -28,6 +31,9 @@ enum Event {
 type Update = Result<Event, String>;
 
 pub(crate) struct Rdp {
+    parent: isize,
+    generation: u64,
+    acknowledged: u64,
     positions: mpsc::Sender<Placement>,
     events: mpsc::Receiver<Update>,
     shown: Option<Placement>,
@@ -61,6 +67,9 @@ impl Rdp {
             })
             .map_err(|e| e.to_string())?;
         Ok(Self {
+            parent,
+            generation: 0,
+            acknowledged: 0,
             positions,
             events,
             shown: None,
@@ -78,6 +87,7 @@ impl Rdp {
     pub(crate) fn poll(&mut self) -> Status {
         loop {
             match self.events.try_recv() {
+                Ok(Ok(Event::Parent(generation))) => self.acknowledged = generation,
                 Ok(Ok(Event::Fullscreen)) => self.fullscreen = Some(true),
                 Ok(Ok(Event::ExitFullscreen)) => self.fullscreen = Some(false),
                 Ok(Ok(Event::Ready(value))) => {
@@ -100,8 +110,19 @@ impl Rdp {
         }
         Ok(self.ready)
     }
+    pub(crate) fn switch_parent(&mut self, parent: isize) -> bool {
+        if self.parent != parent {
+            self.parent = parent;
+            self.generation += 1;
+            self.place(None, 1.);
+            return false;
+        }
+        self.acknowledged == self.generation
+    }
     pub(crate) fn place(&mut self, area: Option<egui::Rect>, scale: f32) {
         let update = Placement {
+            generation: self.generation,
+            parent: self.parent,
             area,
             scale,
             canvas: area.and(self.canvas),
@@ -133,6 +154,8 @@ fn run(
     profile.password.zeroize();
     let mut client = client.map_err(|e| e.to_string())?;
     let mut position = initial;
+    let mut attached = parent;
+    let mut acknowledged = 0;
     let mut connected = None;
     let mut check = Instant::now();
     let mut started = None;
@@ -142,6 +165,19 @@ fn run(
                 Ok(next) => position = next,
                 Err(mpsc::TryRecvError::Disconnected) => return Ok(()),
                 Err(mpsc::TryRecvError::Empty) => break,
+            }
+        }
+        if position.parent != attached {
+            client.place(None, 1., None, None);
+            client
+                .reparent(position.parent)
+                .map_err(|e| e.to_string())?;
+            attached = position.parent;
+        }
+        if acknowledged != position.generation {
+            acknowledged = position.generation;
+            if tx.send(Ok(Event::Parent(acknowledged))).is_err() {
+                return Ok(());
             }
         }
         client.place(
@@ -256,6 +292,17 @@ mod tests {
             pump(None);
         };
         // The listener deliberately never answers. UI work must continue.
+        let second = super::super::tests::parent()?;
+        for target in [second.0.0 as isize, host.0.0 as isize] {
+            while !session.switch_parent(target) {
+                if Instant::now() >= until {
+                    return Err("No acknowledgement from RDP on window change".into());
+                }
+                session.poll()?;
+                pump(None);
+            }
+            session.place(Some(area), 1.);
+        }
         for _ in 0..8 {
             let start = Instant::now();
             assert!(!session.poll()?);

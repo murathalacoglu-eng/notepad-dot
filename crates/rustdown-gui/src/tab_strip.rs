@@ -373,6 +373,12 @@ fn tab_button(
         if can_rename && Symbol::Rename.key(ui, tr!("Rename", "Yeniden adlandır"), "F2", true) {
             rename = true;
         }
+        #[cfg(windows)]
+        if let Some(label) = app.remote.work.taskbar_label(tab.id)
+            && Symbol::Taskbar.row(ui, label)
+        {
+            cmds.push(AppCommand::ToggleDesktopButton(tab.id));
+        }
         if tab.connection.is_none() {
             if tab.remote.is_some() || tab.doc.path.is_some() {
                 if Symbol::Folder.row(

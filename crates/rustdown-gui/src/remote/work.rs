@@ -163,6 +163,11 @@ pub(crate) struct Profile {
     notes: String,
     pub remember: bool,
     pub clipboard: bool,
+    #[serde(default = "separate_desktop")]
+    taskbar: bool,
+    // Browser windows are opt-in, including profiles from before window support.
+    #[serde(default, skip_serializing_if = "browser_window_default")]
+    browser_taskbar: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     resolution: Option<[u16; 2]>,
     #[serde(skip_serializing_if = "RdpColorDepth::is_default")]
@@ -171,6 +176,14 @@ pub(crate) struct Profile {
     open: OpenWith,
     pub certificate: Option<Certificate>,
     shared: bool,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // Serde passes a reference to skip_serializing_if.
+const fn browser_window_default(value: &bool) -> bool {
+    !*value
+}
+const fn separate_desktop() -> bool {
+    true
 }
 
 fn rejected_message() -> &'static str {
@@ -219,6 +232,13 @@ fn within(path: &str, base: &str) -> bool {
     path == base || path.strip_prefix(base).is_some_and(|v| v.starts_with('/'))
 }
 impl Profile {
+    fn separate_window(&self) -> bool {
+        if self.kind == Kind::Browser {
+            self.browser_taskbar
+        } else {
+            self.taskbar
+        }
+    }
     #[cfg(test)]
     pub(crate) fn test_key(&mut self) {
         self.id = vault::unique();
@@ -228,6 +248,7 @@ impl Profile {
             kind,
             port: kind.port(),
             clipboard: true,
+            taskbar: kind != Kind::Browser,
             remember: true,
             id: vault::unique(),
             ..Self::default()
@@ -248,6 +269,9 @@ impl Profile {
         Ok(p)
     }
     fn normalize(&mut self) -> Result<()> {
+        if self.kind == Kind::Browser {
+            self.taskbar = false;
+        }
         self.group = clean_group(&self.group);
         self.user = self.user.trim().to_owned();
         self.name = self.name.trim().to_owned();
@@ -524,7 +548,8 @@ pub(crate) struct Workspace {
     sessions: HashMap<u64, sessions::Session>,
     dirty: bool,
     error: String,
-    focus_address: bool,
+    focus_address: Option<u64>,
+    browser_after_dialog: Option<u64>,
     focus_quick: bool,
     show_transfer: bool,
     paste_files: Option<u64>,
@@ -536,9 +561,9 @@ pub(crate) struct Workspace {
     vertical: bool,
     exit_ok: bool,
     fullscreen: Option<(u64, bool)>,
+    desktop_cover: bool,
     stretch: bool,
     exit_bar_until: f64,
-    rdp_bar: rdp_bar::Bar,
     rdp_keys: Option<crate::win_ffi::LocalKey>,
     expand: Option<u64>,
 }
@@ -635,6 +660,11 @@ mod tests {
             serde_json::from_str(r#"{"kind":"Rdp","host":"lab.example","port":3389}"#)
                 .map_err(err)?;
         assert_eq!(old.color_depth as u8, 16);
+        assert!(old.taskbar);
+        let mut docked = old.clone();
+        docked.taskbar = false;
+        let json = serde_json::to_string(&docked).map_err(err)?;
+        assert!(!serde_json::from_str::<Profile>(&json).map_err(err)?.taskbar);
         assert!(
             !serde_json::to_string(&old)
                 .map_err(err)?

@@ -1,5 +1,6 @@
 //! The main HWND owns its notification icon. No second message loop.
 mod icon;
+pub(crate) mod taskbar;
 use super::wide;
 use std::{cell::Cell, ptr};
 use windows_sys::Win32::{

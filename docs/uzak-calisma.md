@@ -12,12 +12,24 @@ Sağ kenardaki **RDP**, **VNC** veya **TARAYICI** sekmesini açın. Sekmeyi baş
 | Sık kullanılan bağlantı | **+** düğmesiyle ad, grup, adres ve notları girin. **Favori** seçeneği kaydı listenin üstüne alır. |
 | Açık oturumlar | İki veya daha fazla oturumda üstteki yerleşim düğmeleriyle yan yana, alt alta veya dört bölmede çalışın. **1** tek görünüme döner. |
 
+## RDP, VNC ve dahili tarayıcı pencereleri
+
+Dahili tarayıcı varsayılan olarak ana pencerede bir sekme açar. Belirli bir siteyi kendi penceresinde açmak için bağlantı ayarlarında **Görev çubuğunda ayrı göster** seçeneğini işaretleyin. RDP ve VNC için bu seçenek varsayılan olarak açıktır.
+
+Ayrı pencere ekranın ortasında açılır ve boyutunu değiştirebilirsiniz. Klasörler, aktarımlar ve bağlantı listeleri ana pencerede kalır. Aynı oturum iki yerde birden görünmez.
+
+- Mavi simge RDP’yi, mor simge VNC’yi, turkuaz simge tarayıcıyı gösterir. IPv4 adresinin son bölümü simgede görünür. Örneğin `192.168.1.114` için **114** yazılır. Diğer adreslerde **R**, **V** veya dünya simgesi kullanılır.
+- Dahili tarayıcıda **Ctrl+L** adres çubuğunu seçer. **Sekmeye al** ile sayfayı yeniden yüklemeden ana pencereye taşıyabilirsiniz. Chrome veya sistem tarayıcısıyla açılacak şekilde kaydettiğiniz adresler seçtiğiniz uygulamada açılır.
+- İnce başlık çubuğu her zaman görünür. Sağ üstteki **Ekranı kapla** düğmesiyle büyüttüğünüzde Windows görev çubuğu da görünür kalır. **F11** veya **Ctrl+Alt+Enter** ile iki boyut arasında geçiş yapabilirsiniz. **Esc** ile normal pencereye dönersiniz.
+- **Sekmeye al** bağlantıyı ana pencereye taşır. Tekrar ayırmak için sekmeye sağ tıklayıp **Görev çubuğunda ayrı göster** seçin. Oturumu kapatmak için **×** düğmesini kullanın.
+- Her zaman sekmede açmak için bağlantıyı düzenleyip **Görev çubuğunda ayrı göster** işaretini kaldırın ve kaydedin. Açık oturumu geçici olarak taşımak bu tercihi değiştirmez.
+
 ## Bağlantıları düzenleme
 
 - FTP/SFTP, SSH, RDP, VNC ve TARAYICI panellerinde **+** düğmesinin sağındaki **Hesapları yönet** simgesine tıklayın. İlgili hesap listesi açılır. Üstteki sekmelerden diğer bağlantı türlerine geçebilirsiniz.
 - Hesaba sağ tıklayarak bağlantı açabilir, adresi kopyalayabilir, kaydı düzenleyebilir veya kaldırabilirsiniz. **Çoğalt** ile açılan yeni formda parolayı yeniden girin.
 - Kayıtlı VNC hesabına çift tıkladığınızda bağlantı doğrudan başlar. Parola yoksa veya sunucu parolayı reddederse giriş penceresi açılır. **Parolayı hatırla** işaretliyse düzeltilen parola başarılı bağlantıdan sonra saklanır.
-- **F11** etkin uzak masaüstünü tek başına tam ekranda gösterir. Önceki düzene dönmek için **F11** veya **Esc** tuşuna basın. Fareyi üst kenara götürdüğünüzde **Tam ekrandan çık** düğmesi görünür. Tam ekranda görüntü oranı korunur. Ekran oranları farklıysa kenarlarda boşluk kalabilir. Görüntüyü tüm alana genişletmek için **Ekrana yay** seçeneğini işaretleyin. Çıkışta pencerenin önceki büyütme ayarı geri gelir.
+- Ana sekmede **F11** etkin uzak masaüstünü büyütür ve diğer panelleri gizler. Başlık çubuğu görünür kalır. Önceki düzene dönmek için **F11** veya **Esc** tuşuna basın. Görüntü oranı korunduğu için kenarlarda boşluk kalabilir. Görüntünün tüm alanı doldurması için **Yay** seçeneğini kullanın.
 - Kayda bir kere tıklayınca adres ve notlar görünür. Çift tıklama bağlantıyı açar. Aynı hedef ve kullanıcı için açık sekmeye geçersiniz. Bağlantı henüz kuruluyorsa o sekmede bekleyebilir veya **×** ile iptal edebilirsiniz. Başarısız bir bağlantıyı yeniden denediğinizde aynı sekme kullanılır.
 - **F2** kaydı düzenler. **Delete** ile seçilen kaydı kaldırabilirsiniz. Geçmiş bölümünden silme işlemi kayıtlı hesabı korur.
 - Grup alanına `Firma/Ofis/Sunucular` yazın veya yanındaki okla mevcut gruplardan birini seçin. Kaydı başka gruba sürükleyerek taşıyın. Ctrl tuşunu basılı tutarak sürüklerseniz kopyası oluşturulur. Bir grubu sildiğinizde içindeki hesaplar ana listeye taşınır.

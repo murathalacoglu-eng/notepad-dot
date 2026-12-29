@@ -51,15 +51,15 @@ impl Badge {
     pub(super) fn new() -> Option<Self> {
         // SAFETY: this metric is a scalar. Bound dimensions before allocating.
         let extent = unsafe { GetSystemMetrics(SM_CXSMICON) }.clamp(16, 64);
-        let side = extent as u32;
+        Self::from_image(&notebook(extent as u32))
+    }
+    #[allow(unsafe_code)]
+    pub(super) fn from_image(image: &RgbaImage) -> Option<Self> {
+        let side = image.width();
+        let extent = i32::try_from(side).ok()?;
         let mut png = Vec::new();
         PngEncoder::new(&mut png)
-            .write_image(
-                notebook(side).as_raw(),
-                side,
-                side,
-                image::ExtendedColorType::Rgba8,
-            )
+            .write_image(image.as_raw(), side, side, image::ExtendedColorType::Rgba8)
             .ok()?;
         let len = u32::try_from(png.len()).ok()?;
         // SAFETY: the complete, locally encoded PNG icon resource remains

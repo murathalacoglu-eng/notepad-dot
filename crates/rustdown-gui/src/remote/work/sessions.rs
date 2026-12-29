@@ -1,8 +1,9 @@
+mod detached;
+use super::rdp_bar;
 use super::{
     Dialog, Kind, OpenWith, Profile, Rdp, RustdownApp, SidebarPage, Web, WebAction, Workspace,
     egui, err, viewer, web_url,
 };
-use crate::ui_style::controls::Controls as _;
 use crate::{menu::Symbol, tab::Tab};
 use egui::{Context, Key, Ui};
 use std::time::Duration;
@@ -47,6 +48,7 @@ fn endpoint(ui: &mut Ui, address: &str, reserved: f32) {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DesktopAction {
+    Taskbar,
     Edit,
     Favorite,
     Reconnect,
@@ -63,6 +65,8 @@ enum Engine {
     Failed(String),
 }
 pub(super) struct Session {
+    window: Option<detached::Desktop>,
+    window_pending: Option<bool>,
     pub profile: Profile,
     pub ready: bool,
     engine: Engine,
@@ -84,6 +88,8 @@ impl Session {
             })
             .map(|item| zeroize::Zeroizing::new(item.password.clone()));
         Self {
+            window: None,
+            window_pending: p.separate_window().then_some(true),
             address: p.address(),
             last_url: String::new(),
             profile: p,
@@ -128,6 +134,11 @@ impl Session {
     }
     pub(super) fn saved(&mut self, p: &Profile) {
         self.was_saved = true;
+        if self.profile.separate_window() != p.separate_window() && self.profile.same_target(p) {
+            self.window_pending = Some(p.separate_window());
+            self.profile.taskbar = p.taskbar;
+            self.profile.browser_taskbar = p.browser_taskbar;
+        }
         if self.profile.kind == Kind::Rdp
             && !self.ready
             && (!self.profile.same(p)
@@ -171,10 +182,10 @@ impl Session {
     fn label(&self) -> String {
         format!("{}  ·  {}", self.profile.kind.label(), self.profile.name)
     }
-    fn poll(&mut self, ctx: &Context, foreground: bool) -> bool {
+    fn poll(&mut self, ctx: &Context, foreground: bool) {
         let mut failure = None;
         match &mut self.engine {
-            Engine::Boot | Engine::Rejected | Engine::Failed(_) => return false,
+            Engine::Boot | Engine::Rejected | Engine::Failed(_) => return,
             Engine::Web(w) => {
                 let s = w.data();
                 if !s.error.is_empty() {
@@ -210,7 +221,7 @@ impl Session {
                     self.replace = None;
                     self.engine = Engine::Rejected;
                     self.ready = false;
-                    return false;
+                    return;
                 }
                 if !v.error.is_empty() {
                     failure = Some(v.error.clone());
@@ -225,12 +236,6 @@ impl Session {
             self.engine = Engine::Failed(e);
             self.ready = false;
         }
-        if self.ready && !self.recorded {
-            self.recorded = true;
-            true
-        } else {
-            false
-        }
     }
     const fn accepts_files(&self) -> bool {
         self.ready
@@ -240,6 +245,12 @@ impl Session {
                 _ => false,
             }
     }
+    fn button_label() -> &'static str {
+        tr!("Show separately on taskbar", "Görev çubuğunda ayrı göster")
+    }
+    fn taskbar_action(ui: &mut Ui) -> bool {
+        action(ui, Symbol::Taskbar, Self::button_label(), true).clicked()
+    }
     fn rdp_toolbar(&mut self, ui: &mut Ui, color: egui::Color32) -> Option<DesktopAction> {
         use egui::{Align, Button, Color32, Layout, RichText, vec2};
         let mut result = None;
@@ -248,7 +259,7 @@ impl Session {
         let zoom = width >= 350. && self.ready;
         let edit = width >= 210.;
         let reconnect = width >= 445.;
-        let hint = tr!("Full screen", "Tam ekran");
+        let hint = tr!("Fill screen", "Ekranı kapla");
         let shortcut = format!("{hint}  ·  Ctrl+Alt+Enter  /  F11");
         let address = self.profile.address();
         let status = if self.ready {
@@ -283,6 +294,9 @@ impl Session {
                 if !zoom && self.ready {
                     self.rdp_zoom.controls(ui, self.rdp_size);
                 }
+                if !wide && Symbol::Taskbar.row(ui, Self::button_label()) {
+                    result = Some(DesktopAction::Taskbar);
+                }
                 if Symbol::Copy.row(ui, tr!("Copy address", "Adresi kopyala")) {
                     ui.ctx().copy_text(address.clone());
                     ui.close();
@@ -310,6 +324,9 @@ impl Session {
                 }
             } else if self.ready && action(ui, Symbol::Fullscreen, &shortcut, true).clicked() {
                 result = Some(DesktopAction::Fullscreen);
+            }
+            if wide && Self::taskbar_action(ui) {
+                result = Some(DesktopAction::Taskbar);
             }
             if zoom {
                 self.rdp_zoom.controls(ui, self.rdp_size);
@@ -370,6 +387,19 @@ impl Session {
         result
     }
 
+    fn caption(
+        &mut self,
+        ctx: &Context,
+        stretch: &mut bool,
+        mode: rdp_bar::Mode,
+    ) -> rdp_bar::Action {
+        let vnc = if let Engine::Vnc(v) = &mut self.engine {
+            Some(v)
+        } else {
+            None
+        };
+        rdp_bar::show(ctx, &self.profile, vnc, stretch, mode)
+    }
     fn render_rdp(
         &mut self,
         ui: &mut Ui,
@@ -409,6 +439,14 @@ impl Workspace {
             None
         }
     }
+    pub(crate) fn taskbar_label(&self, id: u64) -> Option<&'static str> {
+        self.sessions.get(&id).map(|_| Session::button_label())
+    }
+    pub(crate) fn toggle_taskbar(&mut self, id: u64) {
+        if let Some(s) = self.sessions.get_mut(&id) {
+            s.window_pending = Some(s.window.is_none());
+        }
+    }
     pub(crate) const fn fullscreen(&self) -> bool {
         self.fullscreen.is_some()
     }
@@ -416,9 +454,23 @@ impl Workspace {
         let enable = if let Some((_, previous)) = self.fullscreen.take() {
             previous
         } else {
-            self.rdp_bar = super::rdp_bar::Bar::default();
-            self.exit_bar_until = ctx.input(|i| i.time) + 2.5;
-            self.fullscreen = Some((id, ctx.input(|i| i.viewport().fullscreen.unwrap_or(false))));
+            self.desktop_cover = self
+                .sessions
+                .get(&id)
+                .is_some_and(|s| s.profile.kind != Kind::Browser);
+            self.exit_bar_until = if self.desktop_cover {
+                0.
+            } else {
+                ctx.input(|i| i.time) + 2.5
+            };
+            let previous = ctx.input(|i| {
+                if self.desktop_cover {
+                    i.viewport().maximized
+                } else {
+                    i.viewport().fullscreen
+                }
+            });
+            self.fullscreen = Some((id, previous.unwrap_or(false)));
             true
         };
         self.expand = None;
@@ -429,7 +481,11 @@ impl Workspace {
         {
             w.set_expanded(self.fullscreen.is_some());
         }
-        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(enable));
+        ctx.send_viewport_cmd(if self.desktop_cover {
+            egui::ViewportCommand::Maximized(enable)
+        } else {
+            egui::ViewportCommand::Fullscreen(enable)
+        });
         ctx.request_repaint();
     }
     pub(crate) fn confirm_exit(&mut self) -> bool {
@@ -443,7 +499,17 @@ impl Workspace {
         let Some(s) = self.sessions.get_mut(&id) else {
             return false;
         };
-        if self.fullscreen.is_some() && s.ready {
+        let detached = ui.ctx().viewport_id() != egui::ViewportId::ROOT;
+        if !detached && self.fullscreen.is_some() && s.ready {
+            if self.desktop_cover {
+                let fill = Some(self.stretch);
+                match &mut s.engine {
+                    Engine::Vnc(v) => v.show(ui, fill),
+                    Engine::Rdp(_) => s.render_rdp(ui, id, &mut self.shown, fill),
+                    _ => {}
+                }
+                return false;
+            }
             let mut area = ui.available_rect_before_wrap();
             // Child windows cover egui widgets and don't deliver pointer moves
             // to the parent. Reveal the exit strip using client coordinates.
@@ -452,22 +518,6 @@ impl Workspace {
                 .filter(|_| parent != 0)
                 .map(|(x, y)| egui::pos2(x as f32, y as f32) / ui.ctx().pixels_per_point())
                 .or_else(|| ui.input(|i| i.pointer.hover_pos()));
-            if let Engine::Rdp(client) = &mut s.engine {
-                let bar = self.rdp_bar.show(
-                    ui,
-                    pointer,
-                    &mut self.exit_bar_until,
-                    &mut self.stretch,
-                    &s.profile.name,
-                );
-                client.toolbar = bar.rect;
-                if bar.exit || bar.disconnect {
-                    self.expand = Some(id);
-                    ui.ctx().request_repaint();
-                }
-                s.render_rdp(ui, id, &mut self.shown, Some(self.stretch));
-                return bar.disconnect;
-            }
             if pointer.is_some_and(|p| {
                 area.contains(p)
                     && p.y - area.top() <= if now < self.exit_bar_until { 42. } else { 6. }
@@ -494,22 +544,11 @@ impl Workspace {
                     self.expand = Some(id);
                     ui.ctx().request_repaint();
                 }
-                if s.profile.kind != Kind::Browser {
-                    row.check(
-                        &mut self.stretch,
-                        egui::RichText::new(tr!("Stretch to fill", "Ekrana yay"))
-                            .color(egui::Color32::WHITE),
-                    );
-                }
                 area.min.y = strip.max.y;
                 ui.set_clip_rect(area);
             }
-            let fill = Some(self.stretch);
-            match &mut s.engine {
-                Engine::Vnc(v) => v.show(ui, fill),
-                Engine::Rdp(_) => s.render_rdp(ui, id, &mut self.shown, fill),
-                Engine::Web(_) => self.shown.push((id, area)),
-                _ => {}
+            if matches!(s.engine, Engine::Web(_)) {
+                self.shown.push((id, area));
             }
             return false;
         }
@@ -517,10 +556,16 @@ impl Workspace {
         let mut edit = false;
         let mut restart = false;
         let mut capture = false;
+        let mut toggle_button = false;
         let mut connect = false;
         let mut save = false;
         let wide = ui.available_width() >= 720.;
-        let compact = ui.available_width() < 390.;
+        let compact = ui.available_width()
+            < if s.profile.kind == Kind::Browser {
+                520.
+            } else {
+                390.
+            };
         let tiny = ui.available_width() < 275.;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 3.;
@@ -535,6 +580,7 @@ impl Workspace {
             };
             if s.profile.kind == Kind::Rdp {
                 match s.rdp_toolbar(ui, color) {
+                    Some(DesktopAction::Taskbar) => toggle_button = true,
                     Some(DesktopAction::Edit) => edit = true,
                     Some(DesktopAction::Favorite) => save = true,
                     Some(DesktopAction::Reconnect) => restart = true,
@@ -617,7 +663,7 @@ impl Workspace {
                     .id_salt(("address", id))
                     .show(ui);
                 let r = output.response;
-                if self.focus_address {
+                if self.focus_address == Some(id) {
                     r.request_focus();
                     output
                         .state
@@ -627,7 +673,7 @@ impl Workspace {
                             egui::text::CCursor::new(s.address.chars().count()),
                         )));
                     output.state.store(ui.ctx(), r.id);
-                    self.focus_address = false;
+                    self.focus_address = None;
                 }
                 connect = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                 if !tiny {
@@ -684,11 +730,11 @@ impl Workspace {
             } else {
                 let viewer = matches!(s.engine, Engine::Vnc(_));
                 let reserved = if viewer && wide {
-                    570.
+                    601.
                 } else if compact {
-                    175.
+                    206.
                 } else {
-                    260.
+                    291.
                 };
                 if !tiny {
                     endpoint(ui, &s.profile.address(), reserved);
@@ -742,11 +788,21 @@ impl Workspace {
             if !s.profile.notes.is_empty() {
                 pencil.on_hover_text(&s.profile.notes);
             }
+            if detached {
+                return;
+            }
+            if !tiny {
+                toggle_button = Session::taskbar_action(ui);
+            }
             if !tiny || s.profile.kind != Kind::Browser {
                 capture = action(
                     ui,
                     Symbol::Fullscreen,
-                    tr!("Full screen · F11", "Tam ekran · F11"),
+                    if s.profile.kind == Kind::Browser {
+                        tr!("Full screen · F11", "Tam ekran · F11")
+                    } else {
+                        tr!("Fill screen · F11", "Ekranı kapla · F11")
+                    },
                     s.ready,
                 )
                 .clicked();
@@ -926,6 +982,9 @@ impl Workspace {
                 Engine::Rejected | Engine::Boot => {}
             }
         }
+        if toggle_button {
+            self.toggle_taskbar(id);
+        }
         close
     }
 }
@@ -983,7 +1042,8 @@ impl RustdownApp {
             .is_some_and(crate::win_ffi::LocalKey::take_press)
             && is_rdp;
         let native = self.remote.work.sessions.iter_mut().find_map(|(tab, s)| {
-            if let Engine::Rdp(client) = &mut s.engine
+            if s.window.is_none()
+                && let Engine::Rdp(client) = &mut s.engine
                 && let Some(toggle) = client.take_fullscreen()
                 && (toggle || expanded && *tab == id)
             {
@@ -1066,7 +1126,7 @@ impl RustdownApp {
         if let Engine::Web(w) = &session.engine {
             if shortcut == Some(76) || ctrl && ctx.input(|i| i.key_pressed(Key::L)) {
                 Web::focus_parent(self.windows.parent_window());
-                self.remote.work.focus_address = true;
+                self.remote.work.focus_address = Some(id);
                 return true;
             }
             if ctx.input(|i| i.key_pressed(Key::F5) || i.modifiers.ctrl && i.key_pressed(Key::R)) {
@@ -1092,7 +1152,7 @@ impl RustdownApp {
         let work = &mut self.remote.work;
         work.shown.clear();
         work.sessions
-            .retain(|id, _| self.tabs.iter().any(|t| t.id == *id));
+            .retain(|id, s| s.window.is_some() || self.tabs.iter().any(|t| t.id == *id));
         if let Some(p) = work.launch.take() {
             let reconnect = std::mem::take(&mut work.reconnect);
             let existing = work
@@ -1108,7 +1168,19 @@ impl RustdownApp {
                             .then_some(*id)
                     })
                 });
-            if let Some(index) = existing.and_then(|id| self.tab_index(id)) {
+            if let Some(id) = existing
+                && let Some(s) = work.sessions.get_mut(&id)
+                && let Some(mut window) = s.window.take()
+            {
+                window.focus();
+                if s.failed() || (s.profile.id == p.id && (reconnect || !s.matches(&p))) {
+                    let saved = work.book.items.iter().find(|item| item.id == p.id);
+                    *s = Session::new(p, saved);
+                    s.window_pending = None;
+                    window.refresh_icon(&s.profile);
+                }
+                s.window = Some(window);
+            } else if let Some(index) = existing.and_then(|id| self.tab_index(id)) {
                 let saved = self
                     .remote
                     .work
@@ -1121,6 +1193,8 @@ impl RustdownApp {
                         || (session.profile.id == p.id && (reconnect || !session.matches(&p))))
                 {
                     *session = Session::new(p, saved);
+                    // Reconnecting the same tab keeps its one-off choice.
+                    session.window_pending = None;
                     self.tabs[index].connection = Some(session.label());
                     if session.profile.kind == Kind::Browser {
                         self.tabs[index].browser_id = Some(session.profile.id.clone());
@@ -1135,17 +1209,23 @@ impl RustdownApp {
                     .items
                     .iter()
                     .find(|item| item.id == p.id);
-                let s = Session::new(p, saved);
+                let mut s = Session::new(p, saved);
                 let tab = Tab {
                     connection: Some(s.label()),
                     browser_id: (s.profile.kind == Kind::Browser).then(|| s.profile.id.clone()),
                     ..Tab::default()
                 };
-                self.remote.work.sessions.insert(tab.id, s);
-                self.add_tab(tab);
+                let tab_id = tab.id;
+                if s.window_pending.take() == Some(true) && self.can_detach(ctx) {
+                    s.window = Some(detached::Desktop::new(&s.profile));
+                } else {
+                    self.add_tab(tab);
+                }
+                self.remote.work.sessions.insert(tab_id, s);
             }
             ctx.request_repaint();
         }
+        self.desktop_windows(ctx);
         let id = self.tab().id;
         let parent = self.windows.parent_window();
         let modal = self.dialog_open();
@@ -1164,14 +1244,18 @@ impl RustdownApp {
             {
                 work.error=tr!("Could not fill this form. Use the key button to copy your login.","Bu form doldurulamadı. Anahtar düğmesinden giriş bilgilerini kopyalayabilirsiniz.").into();
             }
-            if s.poll(
-                ctx,
-                !block
-                    && (*tab == id
-                        || active_workspace
-                            && work.fullscreen.is_none()
-                            && work.split.contains(tab)),
-            ) {
+            if s.window.is_none() {
+                s.poll(
+                    ctx,
+                    !block
+                        && (*tab == id
+                            || active_workspace
+                                && work.fullscreen.is_none()
+                                && work.split.contains(tab)),
+                );
+            }
+            if s.ready && !s.recorded {
+                s.recorded = true;
                 work.book.record(&s.profile);
                 if s.profile.kind != Kind::Browser {
                     if let Some(item) = work
@@ -1216,7 +1300,18 @@ impl RustdownApp {
         let mut close = None;
         let mut file_drop = None;
         let fullscreen = work.fullscreen();
-        if fullscreen {
+        if fullscreen && work.desktop_cover {
+            if let Some(s) = work.sessions.get_mut(&id) {
+                match s.caption(ctx, &mut work.stretch, rdp_bar::Mode::Tab) {
+                    rdp_bar::Action::Close => close = Some(id),
+                    rdp_bar::Action::Toggle => {
+                        work.expand = Some(id);
+                        ctx.request_repaint();
+                    }
+                    _ => {}
+                }
+            }
+        } else if fullscreen {
             ctx.request_repaint_after(Duration::from_millis(50));
         }
         let mut panel = egui::CentralPanel::default();
@@ -1224,7 +1319,14 @@ impl RustdownApp {
             panel = panel.frame(egui::Frame::NONE.fill(egui::Color32::BLACK));
         }
         panel.show(ctx, |ui| {
-            if !fullscreen && work.sessions.len() > 1 {
+            if !fullscreen
+                && work
+                    .sessions
+                    .values()
+                    .filter(|s| s.window.is_none())
+                    .nth(1)
+                    .is_some()
+            {
                 ui.horizontal(|ui| {
                     if ui.selectable_label(work.split.is_empty(), "1").clicked() {
                         work.split.clear();
@@ -1397,6 +1499,13 @@ impl RustdownApp {
         let parent = self.windows.parent_window();
         let active = self.tab().id;
         let work = &mut self.remote.work;
+        if !work.modal()
+            && let Some(id) = work.browser_after_dialog.take()
+            && let Some(window) = work.sessions.get(&id).and_then(|s| s.window.as_ref())
+            && ctx.input(|i| i.focused)
+        {
+            window.focus();
+        }
         // The embedded control may consume keys before our STA sees them.
         // Stop handling them immediately when hidden, editing a form or outside RDP.
         let expanded = work.fullscreen();
@@ -1416,6 +1525,9 @@ impl RustdownApp {
             work.rdp_keys = None;
         }
         for (id, session) in &mut work.sessions {
+            if session.window.is_some() {
+                continue;
+            }
             let area = work
                 .shown
                 .iter()
@@ -1434,6 +1546,43 @@ impl RustdownApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_browser_profiles_use_tabs_and_explicit_window_choice_survives_restore()
+    -> Result<(), String> {
+        let mut old: Profile = serde_json::from_str(
+            r#"{"kind":"Browser","host":"https://demo.invalid","port":443,"taskbar":false}"#,
+        )
+        .map_err(err)?;
+        old.normalize()?;
+        assert!(!old.separate_window());
+        old.browser_taskbar = true;
+        let mut restored: Profile =
+            serde_json::from_str(&serde_json::to_string(&old).map_err(err)?).map_err(err)?;
+        restored.normalize()?;
+        assert!(restored.separate_window());
+        Ok(())
+    }
+    #[test]
+    fn desktops_open_in_windows_and_browser_in_a_tab_until_changed() -> Result<(), String> {
+        let mut work = Workspace::default();
+        for kind in [Kind::Rdp, Kind::Vnc, Kind::Browser] {
+            let mut profile = Profile::quick(kind, "demo.invalid")?;
+            let separate = kind != Kind::Browser;
+            assert_eq!(profile.separate_window(), separate);
+            profile.normalize()?;
+            let mut session = Session::new(profile.clone(), None);
+            assert_eq!(session.window_pending, separate.then_some(true));
+            profile.taskbar = false;
+            profile.browser_taskbar = !separate;
+            session.saved(&profile);
+            assert_eq!(session.window_pending, Some(!separate));
+            work.sessions.insert(1, session);
+            assert!(work.taskbar_label(1).is_some());
+        }
+        assert!(work.taskbar_label(2).is_none());
+        Ok(())
+    }
 
     #[test]
     fn editing_a_bad_rdp_port_reuses_one_tab_and_its_saved_password() -> Result<(), String> {
@@ -1643,7 +1792,7 @@ mod tests {
             if step == 0 {
                 let title = find_text(&output, "Office").ok_or("no name")?;
                 let addr = find_text(&output, "demo.example:3391").ok_or("no address")?;
-                pos = find_text(&output, tr!("Full screen", "Tam ekran"))
+                pos = find_text(&output, tr!("Fill screen", "Ekranı kapla"))
                     .ok_or("no fullscreen")?
                     .center();
                 assert!(title.right() < addr.left() && addr.right() < pos.x && pos.x > 800.);
@@ -1721,10 +1870,16 @@ mod tests {
             app.remote.work.sessions.insert(id, s);
             for via_escape in [false, true] {
                 app.remote.work.expand = Some(id);
-                let _ = ctx.run(crate::diagnostics::diagnostics_raw_input(), |ctx| {
+                let output = ctx.run(crate::diagnostics::diagnostics_raw_input(), |ctx| {
                     app.workspace_keys(ctx);
                 });
                 assert!(app.remote.work.fullscreen());
+                let commands = &output.viewport_output[&egui::ViewportId::ROOT].commands;
+                assert!(commands.iter().any(|cmd| if kind == Kind::Browser {
+                    matches!(cmd, egui::ViewportCommand::Fullscreen(true))
+                } else {
+                    matches!(cmd, egui::ViewportCommand::Maximized(true))
+                }));
                 let mut input = crate::diagnostics::diagnostics_raw_input();
                 if via_escape {
                     input.events.push(egui::Event::Key {

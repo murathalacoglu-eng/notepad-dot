@@ -204,7 +204,7 @@ const fn title_icon(px: u32) -> egui::ImageSource<'static> {
 }
 
 /// One caption button: hover fill (red for Close) and its glyph.
-fn caption_button(
+pub(crate) fn caption_button(
     ui: &egui::Ui,
     bar: Rect,
     button: CaptionButton,

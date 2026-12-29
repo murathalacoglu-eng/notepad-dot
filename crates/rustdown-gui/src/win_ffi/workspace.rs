@@ -134,6 +134,18 @@ struct RdpControl {
 }
 impl RdpControl {
     #[allow(unsafe_code)]
+    fn reparent(&self, parent: isize) -> Result<()> {
+        // SAFETY: the STA owns this child, and both top-level windows stay
+        // alive until it has acknowledged the move.
+        unsafe {
+            windows::Win32::UI::WindowsAndMessaging::SetParent(
+                self.viewport.0,
+                Some(HWND(parent as _)),
+            )?;
+        }
+        Ok(())
+    }
+    #[allow(unsafe_code)]
     pub(crate) fn new(parent: isize, p: &Profile, width: i32, height: i32) -> Result<Self> {
         let ole = Apartment::start()?;
         if parent == 0 {
@@ -387,6 +399,7 @@ pub(crate) enum WebAction {
     Zoom(f64),
 }
 pub(crate) struct Web {
+    parent: isize,
     state: Rc<RefCell<WebState>>,
     shown: Option<RECT>,
     _ole: Apartment,
@@ -745,10 +758,32 @@ impl Web {
             )?;
         }
         Ok(Self {
+            parent,
             state,
             shown: None,
             _ole: ole,
         })
+    }
+    /// Keep both windows alive while the asynchronous controller is starting.
+    #[allow(unsafe_code)]
+    pub(crate) fn reparent(&mut self, parent: isize) -> Result<bool> {
+        if self.parent == parent {
+            return Ok(true);
+        }
+        if parent == 0 {
+            return Err(fail());
+        }
+        let Some(controller) = self.state.borrow().control.clone() else {
+            return Ok(false);
+        };
+        self.place(None, 1.);
+        // SAFETY: WebView2 and both live top-level windows belong to this UI STA.
+        // Move the controller itself to keep navigation and unsaved form state.
+        unsafe {
+            controller.SetParentWindow(HWND(parent as _))?;
+        }
+        self.parent = parent;
+        Ok(true)
     }
     pub(crate) fn set_expanded(&self, value: bool) {
         self.state.borrow_mut().expanded = value;
@@ -860,6 +895,11 @@ fn automatic_trust_is_local_exact_and_revocable() -> std::io::Result<()> {
     site.set(false)?;
     assert!(!site.enabled());
     Ok(())
+}
+#[cfg(test)]
+pub(crate) fn test_parent() -> Result<(isize, impl Drop)> {
+    let window = tests::parent()?;
+    Ok((window.0.0 as isize, window))
 }
 #[cfg(test)]
 mod tests {
@@ -1082,6 +1122,7 @@ mod tests {
     #[allow(unsafe_code)]
     fn native_desktop_browser_loopback() -> std::result::Result<(), Box<dyn std::error::Error>> {
         use std::io::{Read as _, Write as _};
+        let other = parent()?;
         let parent = parent()?;
         let base = tempfile::tempdir()?;
         let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
@@ -1090,7 +1131,8 @@ mod tests {
         let mut p = Profile::default();
         p.host = host;
         p.test_key();
-        let control = Web::with_base(parent.0.0 as isize, &p, base.path())?;
+        let mut control = Web::with_base(parent.0.0 as isize, &p, base.path())?;
+        assert!(!control.reparent(other.0.0 as isize)?);
         // A speculative browser connection can precede the real GET. Serve
         // every request until navigation finishes, with bounded waits.
         let (stop, stopped) = std::sync::mpsc::channel::<()>();
@@ -1116,6 +1158,17 @@ mod tests {
         worker.join().map_err(|_| "loopback server stopped")??;
         navigation?;
         assert_eq!(control.data().title, "NotepadQA");
+        let controller = control.data().control.clone().ok_or("missing controller")?;
+        for target in [other.0, parent.0] {
+            assert!(control.reparent(target.0 as isize)?);
+            let mut actual = HWND::default();
+            // SAFETY: this test owns the live controller and the output HWND slot.
+            unsafe {
+                controller.ParentWindow(&raw mut actual)?;
+            }
+            assert_eq!(target, actual);
+            assert_eq!(control.data().title, "NotepadQA");
+        }
         let site = control.site().ok_or("missing site")?;
         assert_eq!(site, p.host.trim_end_matches('/'));
         assert!(!control.can_fill(&site));

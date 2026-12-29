@@ -840,11 +840,27 @@ impl Workspace {
                             ui.check(&mut p.favorite, tr!("Favorite", "Favori"));
                             if p.kind != Kind::Browser {
                                 ui.check(&mut p.clipboard, tr!("Share clipboard", "Panoyu paylaş"));
+                                ui.check(
+                                    &mut p.taskbar,
+                                    tr!(
+                                        "Show separately on taskbar",
+                                        "Görev çubuğunda ayrı göster"
+                                    ),
+                                );
                             }
                         });
                         if p.kind == Kind::Browser {
                             ui.weak(tr!("Remember this password to include it in encrypted backups. WebView2-only passwords stay on this PC.","Şifreli yedeğe eklemek için Parolayı hatırla seçeneğini işaretleyin. Yalnız WebView2’deki parolalar bu bilgisayarda kalır."));
                             browsers(ui, &mut p.open);
+                            if p.open == OpenWith::Internal {
+                                ui.check(
+                                    &mut p.browser_taskbar,
+                                    tr!(
+                                        "Show separately on taskbar",
+                                        "Görev çubuğunda ayrı göster"
+                                    ),
+                                );
+                            }
                             if !p.group.is_empty() {
                                 ui.check(
                                     &mut p.shared,

@@ -144,6 +144,8 @@ pub(crate) enum Mark {
 /// Stable action identities, independent of the active translation.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Symbol {
+    #[cfg(windows)]
+    Taskbar,
     SiteKey,
     Settings,
     Keyboard,
@@ -202,6 +204,17 @@ impl Symbol {
     pub(crate) fn draw(self, painter: &Painter, center: Pos2, color: Color32) {
         // Segoe Fluent Icons and MDL2, with a text fallback for older systems.
         let (code, fallback) = match self {
+            #[cfg(windows)]
+            Self::Taskbar => {
+                let stroke = Stroke::new(1.45, color);
+                let rect = Rect::from_center_size(center, egui::vec2(16., 13.));
+                painter.rect_stroke(rect, 2., stroke, egui::StrokeKind::Inside);
+                painter.hline(rect.x_range(), rect.bottom() - 4., stroke);
+                for x in [-4., 0., 4.] {
+                    painter.circle_filled(center + egui::vec2(x, 4.), 0.9, color);
+                }
+                return;
+            }
             Self::SiteKey => {
                 let stroke = Stroke::new(1.65, color);
                 let at = |x, y| center + egui::vec2(x, y);

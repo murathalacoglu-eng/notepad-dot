@@ -20,6 +20,7 @@ Windows test grubundaki `new_profile_storage_requires_a_backup_decision` bilinen
 | about.rs | Yalnız ayar konumunu gösterir. |
 | remote.rs | FTP, SFTP ve SSH kayıtları ile bağlantı eşleşmeleri kasada taşınır. |
 | remote/vault.rs | Hatırlanan hesap parolaları, RDP, VNC, Tarayıcı, DB, gruplar ve kayıtlı geçmiş yeni hesapta korunur. |
+| remote/work.rs | RDP, VNC ve dahili tarayıcı profillerinin görev çubuğu tercihi şifreli yedekte taşınır. `browser_taskbar` alanı yoksa dahili tarayıcı sekmede açılır. `taskbar` alanı yoksa RDP ve VNC ayrı pencerede açılır. Harici tarayıcı seçimi korunur. Canlı pencere tanıtıcıları ve oturuma özel geçici seçimler taşınmaz. |
 | remote/work/sites.rs | Anahtar simgesiyle kaydedilen site girişleri adres, kullanıcı adı ve parolayla şifreli kasada durur. Yedek biçimi 3 bu girişleri taşır. 1 ve 2 sürümleri yüklenirken hedefin site girişleri korunur. Düz metin bağlantı listesine eklenmez. |
 | remote/jobs.rs | Görevler, Git, CMD komutları, DB yedek planları ve çalışma geçmişi taşınır. Harici SQL arşivlerinin silme listesi yeni makinede sıfırlanır. |
 | remote/jobs/transfer.rs | Şifreli taşıma, bekleyen işlem ve önceki profil. İç içe yedek oluşturulmaz. |

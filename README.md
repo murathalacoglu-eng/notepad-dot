@@ -59,11 +59,13 @@ The **DB** panel introduced MySQL, MariaDB, PostgreSQL and SQLite. Open a local 
 
 - **Quick Access** opens from the status bar next to Transfers. Drop shortcuts, apps, files and folders into groups. Sort by name, target type or extension. Switch to List to compare full paths.
 - **Organize in batches.** Choose Select, Ctrl-click individual entries or Shift-click a range. Drag the selection onto a group or choose **Group from selection**. Delete removes launcher entries only. Ctrl+Z and Ctrl+Y undo and redo up to 20 changes during the session.
-- **Remote desktops and web consoles** open in tabs alongside your editor. Use grouped RDP, VNC and browser accounts, F11 for a full-screen desktop and the built-in browser for management pages. The embedded browser requires Microsoft WebView2 Runtime.
+- **Remote desktops and web consoles** support grouped accounts. Press F11 to expand a session or restore its previous size. The built-in browser requires Microsoft WebView2 Runtime.
+- **The built-in browser** opens in a tab by default. Enable **Show separately on taskbar** for any site to give it a separate window. Move the page back to a tab without reloading it.
+- **RDP and VNC** open in centered, resizable windows by default. Each separate window has a taskbar icon showing the last octet for IPv4 addresses. The title bar and Windows taskbar stay visible when maximized.
 - **Markdown** now supports text and background colors and paragraph alignment. Selection formatting uses HTML in the document. Panel colors apply only to your view.
 - **Return to your current tab.** Close the window to hide it in the Windows notification area. Click the tray or pinned taskbar icon to return. Right-click the tray icon and choose Exit to quit. Turn this behavior off in Settings if preferred.
 
-**Türkçe** · Alt çubuktaki **Hızlı Erişim** alanına program, dosya ve klasörlerinizi bırakın. Tür filtresiyle örneğin yalnızca klasörleri gösterin. **Seç → Tümünü seç → Seçimden grup** ile kendi grubunuzu oluşturun. Toplu kaldırma asıl dosyaları korur. RDP, VNC ve tarayıcı oturumlarını aynı pencerede yönetin. Pencereyi kapattığınızda saatin yanındaki simgeden veya görev çubuğundan geri dönebilirsiniz.
+**Türkçe** · Alt çubuktaki **Hızlı Erişim** alanına program, dosya ve klasörlerinizi bırakın. Tür filtresiyle örneğin yalnızca klasörleri gösterin. **Seç → Tümünü seç → Seçimden grup** ile kendi grubunuzu oluşturun. Toplu kaldırma asıl dosyaları korur. Dahili tarayıcı sekmede, RDP ve VNC ayrı pencerelerde açılır. Her bağlantı için **Görev çubuğunda ayrı göster** seçeneğini değiştirebilirsiniz. Ana pencereyi kapattığınızda saatin yanındaki simgeden veya görev çubuğundan geri dönebilirsiniz.
 
 [Hızlı Erişim kılavuzu](docs/editor-kilavuzu.md) · [Uzak bağlantılar](docs/uzak-calisma.md) · [Tüm sürüm notları](docs/releases/2.0.0.md)
 
