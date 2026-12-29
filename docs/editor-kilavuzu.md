@@ -9,6 +9,14 @@
 5. Ctrl+F ile sağ üstteki arama alanını aç. Mevcut sorgu seçilir. Yeni aramayı doğrudan yazabilirsin. Bu özellik büyük dosyalarda da çalışır.
 6. Ctrl+Alt+F3 ile gelişmiş aramayı aç. Örneğin Regex seçiliyken `ürün-(\d+)` ara ve değiştirme alanına `stok-$1` yaz. Aramayı çalıştır. Önizlemeyi kontrol ettikten sonra Tümünü değiştir’i kullan.
 
+## Notları klasörlerde grupla
+
+1. **Notlar** panelinde üstteki klasör düğmesine bas. Bir ad yazıp Enter’a bas. Bu düğme ana düzeyde klasör oluşturur. Alt klasör için mevcut klasöre sağ tıkla ve **Yeni klasör** seç.
+2. Klasör seçiliyken **+** ile o klasörde not oluştur. Mevcut bir notu klasöre sürükle veya sağ tıkla ve **Klasöre taşı** menüsünden hedefi seç. Klasör dışına çıkarmak için **Ana liste** seç. Notun ilk satırını görmek için imleci adının üzerine getir.
+3. Klasöre tıklayarak açıp kapat. F2 adını değiştirir. Bir klasörü başka bir klasöre sürüklediğinde alt klasörleri de taşınır. Arama kapalı klasörlerde de çalışır. Aramayı temizleyince önceki görünüm geri gelir.
+
+Bu klasörler notları panelde gruplar. Diskteki Markdown dosyalarının yolları değişmez. **Klasörü kaldır** işlemi alt klasörleri de kaldırır ve içlerindeki notları ana listede korur. Normal not silme komutu dosyayı siler. Klasör düzeni ve notlar şifreli yedeğe dahildir.
+
 ## Hızlı Erişim
 
 Alt çubukta Aktarımlar’ın yanındaki dört kareye tıkla. Hızlı Erişim tek sekmede açılır. PROGRAMLAR veya KLASÖRLER grubunu seçip masaüstünden bir ya da birkaç kısayol, dosya veya klasör bırak. Alt çubuktaki simgeye de bırakabilirsin. Ekleme sırasında program çalıştırılmaz.

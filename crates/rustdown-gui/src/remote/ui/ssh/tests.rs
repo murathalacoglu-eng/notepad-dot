@@ -2,6 +2,62 @@ use super::*;
 use crate::terminal::{Request, Screen};
 use std::sync::{Mutex, mpsc};
 
+#[test]
+fn ssh_folder_drag_search_and_collapse_leave_live_session_alone()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::{
+        explorer::SidebarPage,
+        groups::Kind,
+        test_harness::{Harness, find_text},
+    };
+    let mut app = RustdownApp::default();
+    let mut h = Harness::with_sidebars();
+    app.explorer.pinned = true;
+    app.show_sidebar_page(SidebarPage::Ssh);
+    app.remote.accounts = vec![Account {
+        protocol: Protocol::Ssh,
+        id: "account-1".into(),
+        name: "SSH Fixture".into(),
+        host: "host1.example.org".into(),
+        user: "test".into(),
+        ..Account::new()
+    }];
+    let (slot, _rx) = fake_slot(1);
+    app.remote.ssh.tabs.push(slot);
+    app.remote.work.book.ssh_groups = toml::from_str("folders = ['Ofis']")?;
+    let frame = h.settle(&mut app);
+    let origin = find_text(&frame, "SSH Fixture")
+        .ok_or("missing profile")?
+        .center();
+    let folder = find_text(&frame, "Ofis").ok_or("missing folder")?.center();
+    h.drag(&mut app, origin, folder - origin);
+    let r = &mut app.remote;
+    r.work.book.ssh_groups = r
+        .ssh
+        .groups
+        .finish(&h.ctx, &r.work.book.ssh_groups, Kind::Ssh)
+        .ok_or("drop")?;
+    assert_eq!(r.work.book.ssh_groups.group("account-1"), "Ofis");
+    let frame = h.settle(&mut app);
+    h.click(
+        &mut app,
+        find_text(&frame, "Ofis").ok_or("moved folder")?.center(),
+    );
+    let r = &mut app.remote;
+    r.work.book.ssh_groups = r
+        .ssh
+        .groups
+        .finish(&h.ctx, &r.work.book.ssh_groups, Kind::Ssh)
+        .ok_or("collapse")?;
+    assert!(find_text(&h.settle(&mut app), "SSH Fixture").is_none());
+    app.remote.ssh.search = "fixture".into();
+    assert!(find_text(&h.settle(&mut app), "SSH Fixture").is_some());
+    app.remote.ssh.search.clear();
+    assert!(find_text(&h.settle(&mut app), "SSH Fixture").is_none());
+    assert_eq!(app.remote.ssh.tabs[0].account, "account-1");
+    Ok(())
+}
+
 fn fake_slot(id: u64) -> (Slot, mpsc::Receiver<Request>) {
     let (sender, rx) = mpsc::sync_channel(8);
     let screen = Screen {

@@ -577,11 +577,16 @@ impl Remote {
                     picked.clone_from(&self.active);
                 }
                 for a in self.accounts.iter().filter(|a| self.ftp_row(a)) {
+                    let mut label = format!("[{}]  {}", a.protocol.label(), a.name);
+                    #[cfg(windows)]
+                    {
+                        let folder = self.work.book.ftp_groups.group(&a.id);
+                        if !folder.is_empty() {
+                            label = format!("{folder} / {label}");
+                        }
+                    }
                     if ui
-                        .selectable_label(
-                            self.active.as_ref() == Some(&a.id),
-                            format!("[{}]  {}", a.protocol.label(), a.name),
-                        )
+                        .selectable_label(self.active.as_ref() == Some(&a.id), label)
                         .on_hover_text(&a.host)
                         .clicked()
                         && self.active.as_ref() != Some(&a.id)
@@ -598,19 +603,40 @@ impl Remote {
     }
     fn account_rows(&mut self, ui: &mut egui::Ui) {
         ui.separator();
-        if !self.accounts.iter().any(|a| self.ftp_row(a)) {
-            if crate::ui_style::fluent::empty_state(
+        use crate::groups::{Kind, Row as GroupRow};
+        let labels = self.labels();
+        #[cfg(windows)]
+        let groups = &self.work.book.ftp_groups;
+        #[cfg(not(windows))]
+        let groups = &crate::groups::Groups::default();
+        if self.active.is_none() || !self.ftp_filter.is_empty() {
+            explorer_ui::name_filter(
                 ui,
-                crate::menu::Symbol::Connect,
-                tr!("No connections yet", "Henüz bağlantı yok"),
-                Some(tr!("New connection", "Yeni bağlantı")),
-            ) {
-                self.manager = true;
-                self.message.clear();
-                self.draft = Some(super::Account::new());
-            }
-            return;
+                ui.id().with("ftp_account_search"),
+                &mut self.ftp_filter,
+                None,
+            );
         }
+        let query = crate::notes::fold(self.ftp_filter.trim());
+        let rows = groups.rows(
+            &query,
+            labels.iter().enumerate().map(|(index, (id, name))| {
+                let matches = query.is_empty()
+                    || crate::notes::fold(name).contains(&query)
+                    || self.get(id).is_some_and(|a| {
+                        crate::notes::fold(&format!(
+                            "{}@{}:{} {}",
+                            a.user,
+                            a.host,
+                            a.port,
+                            a.protocol.label()
+                        ))
+                        .contains(&query)
+                    });
+                (index, id.as_str(), matches)
+            }),
+        );
+        let mut create = false;
         let height = if self.active.is_some() {
             (ui.available_height() * 0.32).clamp(58., 204.)
         } else {
@@ -623,13 +649,64 @@ impl Remote {
             .auto_shrink([false, true])
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 1.;
-                for (id, name) in self.labels() {
+                if rows.is_empty() {
+                    let (symbol, hint) = if query.is_empty() {
+                        (
+                            menu::Symbol::Connect,
+                            tr!("No connections yet", "Henüz bağlantı yok"),
+                        )
+                    } else {
+                        (menu::Symbol::Search, tr!("No results", "Sonuç yok"))
+                    };
+                    create |= crate::ui_style::fluent::empty_state(
+                        ui,
+                        symbol,
+                        hint,
+                        Some(tr!("New connection", "Yeni bağlantı")),
+                    );
+                }
+                for row in rows {
+                    let (index, depth) = match row {
+                        GroupRow::Folder(g, closed) => {
+                            #[cfg(windows)]
+                            {
+                                create |= self
+                                    .ftp_panel
+                                    .folder(
+                                        ui,
+                                        &self.work.book.ftp_groups,
+                                        Kind::Ftp,
+                                        &g,
+                                        closed,
+                                        !query.is_empty(),
+                                    )
+                                    .0;
+                            }
+                            continue;
+                        }
+                        GroupRow::Item(index, depth) => (index, depth),
+                    };
+                    let (id, name) = labels[index].clone();
                     let Some(a) = self.get(&id) else {
                         continue;
                     };
                     let expanded = self.active.as_ref() == Some(&id);
-                    let text = format!("[{}:{}]", a.protocol.label(), name);
-                    let response = account_row(ui, &text, expanded, self.views.contains_key(&id));
+                    #[cfg(windows)]
+                    let response = ui
+                        .push_id(&id, |ui| {
+                            use crate::remote::work::tree::{self, Node};
+                            tree::row_detail(
+                                ui,
+                                Node::Entry(Kind::Ftp, self.views.contains_key(&id)),
+                                depth,
+                                &name,
+                                expanded,
+                                Some(a.protocol.label()),
+                            )
+                        })
+                        .inner;
+                    #[cfg(not(windows))]
+                    let response = account_row(ui, &name, expanded, self.views.contains_key(&id));
                     if response.clicked() {
                         picked = Some(id.clone());
                     }
@@ -644,6 +721,9 @@ impl Remote {
                             self.enqueue(&id, p, op);
                         }
                     }
+                    #[cfg(windows)]
+                    self.ftp_panel
+                        .item(&response, &self.work.book.ftp_groups, Kind::Ftp, &id);
                     if crate::remote::rename::key(&response) {
                         self.rename_account = Some(crate::remote::rename::Prompt::new(&id, &name));
                     }
@@ -674,6 +754,9 @@ impl Remote {
                         {
                             self.ssh.open(&id, None, false);
                         }
+                        #[cfg(windows)]
+                        self.ftp_panel
+                            .move_menu(ui, &self.work.book.ftp_groups, &id);
                         if let Some(action) = self
                             .get(&id)
                             .and_then(|a| super::accounts::account_menu(ui, a))
@@ -692,6 +775,10 @@ impl Remote {
                     ));
                 }
             });
+        if create {
+            self.manage_accounts(super::Scope::Files);
+            self.draft = Some(super::Account::new());
+        }
         if let Some(id) = picked {
             if self.peer.as_ref() == Some(&id) {
                 self.peer = None;
@@ -1164,6 +1251,7 @@ impl Remote {
     }
 }
 
+#[cfg(not(windows))]
 fn account_row(ui: &mut egui::Ui, text: &str, expanded: bool, listed: bool) -> egui::Response {
     use egui::{Rect, Stroke, StrokeKind, vec2};
     let (rect, response) =

@@ -35,6 +35,7 @@ Windows test grubundaki `new_profile_storage_requires_a_backup_decision` bilinen
 | network.rs | Ağ envanteri, tercihler ve geçmiş SQLite anlık kopyasıyla taşınır. |
 | network/insight.rs | Windows bağlantı noktalarını okur. Sistem kaydı taşınmaz. |
 | notes.rs | Notlar birleştirilir. Aynı adlı farklı içerikler ayrı tutulur. |
+| groups.rs, explorer.rs, remote/work.rs | Notların sanal klasörleri, kapalı dallar ve dosya adı eşleştirmeleri ayarlardaki `explorer.note_groups` içinde saklanır. İçe aktarımda aynı adlı notun yeni dosya adı kullanılır. SSH ve FTP/SFTP klasörleri, kapalı dallar ve hesap kimlikleri kasada `Book.ssh_groups` ve `Book.ftp_groups` alanlarında ayrı tutulur. Üç yapı da şifreli profil yedeğine dahildir. Grup içermeyen eski veriler ana listede açılır. Arama, seçili grup, iletişim kutusu ve sürükleme durumu geçicidir. |
 | tab.rs | Adlandırılmış geçici taslaklar notlar gibi birleştirilir. |
 | session.rs | Ana pencerenin metin sekmeleri ve kaydedilmemiş metinleri taşınır. Medya, geçici önizleme ve büyük dosya gövdeleri dışarıda kalır. |
 | spell/dictionaries.rs | Kişisel sözlük taşınır. Sistem dil paketleri ayrıca kurulur. |

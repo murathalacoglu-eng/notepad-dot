@@ -145,14 +145,14 @@ impl Workspace {
         ));
     }
     pub(in crate::remote) fn group_actions(&mut self, ui: &mut Ui, k: Kind) {
-        if crate::explorer_ui::icon_button(
+        let folder = crate::explorer_ui::icon_button(
             ui,
             crate::explorer_ui::Icon::OpenFolder,
             tr!("New folder", "Yeni klasör"),
-        )
-        .clicked()
-        {
-            self.new_folder(k);
+        );
+        self.drop_at(k, "", &folder);
+        if folder.clicked() {
+            self.dialog = Some(Dialog::Folder(k, String::new(), String::new(), false));
         }
         if ui
             .small_button("◷")
@@ -256,7 +256,7 @@ impl Workspace {
             .max_height(height)
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 0.;
+                ui.spacing_mut().item_spacing.y = 1.;
                 // Index once per panel. Drawing a large imported tree must not scan
                 // all saved profiles again for every visible row.
                 let by_id: HashMap<_, _> = self
@@ -282,18 +282,6 @@ impl Workspace {
                             }
                         });
                 }
-                let root = tree::row(
-                    ui,
-                    tree::Node::Root,
-                    0,
-                    tr!("Connections", "Bağlantılar"),
-                    false,
-                );
-                if root.clicked() {
-                    self.panels[i].selected.clear();
-                    self.panels[i].group.clear();
-                }
-                self.drop_at(k, "", &root);
                 let mut folders = BTreeSet::new();
                 let mut lists: std::collections::BTreeMap<String, Vec<String>> =
                     std::collections::BTreeMap::new();
@@ -392,6 +380,12 @@ impl Workspace {
                                 Some(Dialog::Folder(k, g.clone(), group_name(&g).into(), true));
                         }
                         separator(ui);
+                        if g.contains('/')
+                            && Symbol::Move.row(ui, tr!("Move to root", "Ana listeye taşı"))
+                        {
+                            self.dirty |= self.book.move_group(k, &g, group_name(&g));
+                            self.panels[i].group = group_name(&g).into();
+                        }
                         if Symbol::Delete.row(ui, tr!("Delete", "Sil")) {
                             self.dialog = Some(Dialog::RemoveFolder(k, g.clone()));
                         }
@@ -580,6 +574,15 @@ impl Workspace {
             separator(ui);
             if crate::remote::rename::menu(ui) {
                 self.rename = Some(crate::remote::rename::Prompt::new(id, &p.name));
+            }
+            if !recent
+                && !p.group.is_empty()
+                && Symbol::Move.row(ui, tr!("Move to root", "Ana listeye taşı"))
+            {
+                p.group.clear();
+                p.shared = false;
+                self.save(p.clone());
+                self.panels[i].group.clear();
             }
             if Symbol::Edit.row(ui, tr!("Edit connection", "Bağlantıyı düzenle")) {
                 self.dialog = Some(Dialog::Edit(p.clone()));
@@ -784,8 +787,7 @@ impl Workspace {
                                                 prefixes(&mut groups, &entry.group);
                                             }
                                         }
-                                        if ui.button(tr!("Connections", "Bağlantılar")).clicked()
-                                        {
+                                        if ui.button(tr!("Root", "Ana liste")).clicked() {
                                             p.group.clear();
                                             ui.close();
                                         }

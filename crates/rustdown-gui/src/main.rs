@@ -74,6 +74,7 @@ mod folder_search;
 mod format;
 mod format_toolbar;
 mod goto_line;
+mod groups;
 mod help;
 mod i18n;
 mod icons;

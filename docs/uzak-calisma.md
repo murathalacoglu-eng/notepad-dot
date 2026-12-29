@@ -12,6 +12,14 @@ Sağ kenardaki **RDP**, **VNC** veya **TARAYICI** sekmesini açın. Sekmeyi baş
 | Sık kullanılan bağlantı | **+** düğmesiyle ad, grup, adres ve notları girin. **Favori** seçeneği kaydı listenin üstüne alır. |
 | Açık oturumlar | İki veya daha fazla oturumda üstteki yerleşim düğmeleriyle yan yana, alt alta veya dört bölmede çalışın. **1** tek görünüme döner. |
 
+## SSH ve FTP/SFTP bağlantılarını gruplama
+
+**SSH** veya **FTP/SFTP** panelinin üstündeki klasör düğmesiyle grup oluşturun. Alt grup için klasöre sağ tıklayıp **Yeni klasör** seçin. Bağlantı formunda **SSH klasörü** veya **FTP/SFTP klasörü** alanını kullanın. Var olan bağlantıyı sürükleyin veya sağ tıklayıp **Klasöre taşı** seçin. Hesabı klasör dışına çıkarmak için **Klasöre taşı → Ana liste** seçin. Alt klasörlerde, RDP, VNC ve Tarayıcı kayıtlarında sağ tıklayıp **Ana listeye taşı** seçebilirsiniz.
+
+Klasörleri F2 ile yeniden adlandırabilir, sürükleyerek başka bir grubun altına taşıyabilirsiniz. Arama klasör adını, bağlantı adını ve adresini tarar. **Klasörü kaldır** alt grupları da kaldırır. İçlerindeki hesaplar ana listede kalır. Aynı SFTP hesabı dosya panelinde ve SSH panelinde farklı gruplarda yer alabilir. Hesabı gruplamak sunucudaki dosyaları taşımaz ve açık oturumları kapatmaz.
+
+Oklar dalları açıp kapatır. Adresi görmek için bağlantının üzerine gelin. SSH’de çift tıklayarak oturumu açın. FTP/SFTP panelinde tek tıklamayla uzak klasörlere geçin. Hesap menüsündeki klasör yolu aynı adlı bağlantıları ayırt etmenizi sağlar.
+
 ## RDP, VNC ve dahili tarayıcı pencereleri
 
 Dahili tarayıcı varsayılan olarak ana pencerede bir sekme açar. Belirli bir siteyi kendi penceresinde açmak için bağlantı ayarlarında **Görev çubuğunda ayrı göster** seçeneğini işaretleyin. RDP ve VNC için bu seçenek varsayılan olarak açıktır.

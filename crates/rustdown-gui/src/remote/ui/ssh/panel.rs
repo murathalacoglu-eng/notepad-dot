@@ -272,15 +272,19 @@ impl Remote {
                 );
             });
         ui.add_space(5.);
-        let filter = self.ssh.search.trim().to_lowercase();
+        use crate::groups::{Kind, Row};
+        let filter = crate::notes::fold(self.ssh.search.trim());
+        let groups = &self.work.book.ssh_groups;
+        let mut create = false;
         let mut account_action = None;
         let mut edit = None;
         let mut found = false;
         let w = &mut self.ssh;
         let matches = |a: &crate::remote::Account, address: &str| {
             filter.is_empty()
-                || a.name.to_lowercase().contains(&filter)
-                || address.to_lowercase().contains(&filter)
+                || crate::notes::fold(&a.name).contains(&filter)
+                || crate::notes::fold(address).contains(&filter)
+                || crate::notes::fold(groups.group(&a.id)).contains(&filter)
         };
         if let Some(a) = self
             .accounts
@@ -323,86 +327,70 @@ impl Remote {
         egui::ScrollArea::vertical()
             .id_salt("ssh_accounts")
             .show(ui, |ui| {
-                for a in self
-                    .accounts
-                    .iter()
-                    .filter(|a| a.visible && a.shell_enabled())
-                {
+                ui.spacing_mut().item_spacing.y = 1.;
+                let rows = groups.rows(
+                    &filter,
+                    self.accounts
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, a)| a.visible && a.shell_enabled())
+                        .map(|(index, a)| {
+                            (
+                                index,
+                                a.id.as_str(),
+                                matches(a, &format!("{}@{}:{}", a.user, a.host, a.port)),
+                            )
+                        }),
+                );
+                found = !rows.is_empty();
+                for row in rows {
+                    let (index, depth) = match row {
+                        Row::Folder(g, closed) => {
+                            let (add, clear) = w.groups.folder(
+                                ui,
+                                groups,
+                                Kind::Ssh,
+                                &g,
+                                closed,
+                                !filter.is_empty(),
+                            );
+                            if clear {
+                                w.selected = None;
+                            }
+                            create |= add;
+                            continue;
+                        }
+                        Row::Item(index, depth) => (index, depth),
+                    };
+                    let a = &self.accounts[index];
                     let address = format!("{}@{}:{}", a.user, a.host, a.port);
-                    if !matches(a, &address) {
-                        continue;
-                    }
-                    found = true;
                     let count = w
                         .tabs
                         .iter()
                         .filter(|s| s.account == a.id && s.ready())
                         .count();
                     let clicked = w.selected.as_ref() == Some(&a.id);
-                    let (rect, r) =
-                        ui.allocate_exact_size(vec2(ui.available_width(), 51.), Sense::click());
-                    let vis = ui.visuals();
-                    let rect = rect.shrink2(vec2(5., 1.));
-                    if clicked || r.hovered() {
-                        ui.painter().rect_filled(
-                            rect,
-                            6.,
-                            if clicked {
-                                vis.selection.bg_fill.gamma_multiply(0.35)
-                            } else {
-                                vis.widgets.hovered.weak_bg_fill
-                            },
-                        );
-                    }
-                    let color = if count > 0 {
-                        online()
+                    use crate::remote::work::tree::{self, Node};
+                    let detail = if count > 0 {
+                        Some(format!("● {count}"))
+                    } else if a.environment.is_empty() {
+                        None
                     } else {
-                        vis.weak_text_color()
+                        Some(a.environment.clone())
                     };
-                    let center = rect.left_center() + vec2(15., 0.);
-                    crate::connection_icon::ssh(ui.painter(), center, vis.dark_mode);
-                    if count > 0 {
-                        ui.painter()
-                            .circle_filled(center + vec2(6., 5.), 4., vis.panel_fill);
-                        ui.painter().circle_filled(center + vec2(6., 5.), 3., color);
-                    }
-                    let suffix = if a.environment.is_empty() {
-                        a.protocol.label()
-                    } else {
-                        a.environment.as_str()
-                    };
-                    let tag = if count == 0 {
-                        suffix.to_owned()
-                    } else {
-                        format!("{suffix} · {count}")
-                    };
-                    let bounds = ui.painter().text(
-                        rect.right_top() + vec2(-7., 7.),
-                        egui::Align2::RIGHT_TOP,
-                        tag,
-                        egui::FontId::proportional(11.),
-                        color,
-                    );
-                    let start = rect.left_top() + vec2(31., 5.);
-                    let p = ui.painter().with_clip_rect(rect);
-                    p.with_clip_rect(egui::Rect::from_min_max(
-                        start,
-                        egui::pos2((bounds.left() - 4.).max(start.x), rect.bottom()),
-                    ))
-                    .text(
-                        start,
-                        egui::Align2::LEFT_TOP,
-                        &a.name,
-                        egui::FontId::proportional(14.),
-                        vis.strong_text_color(),
-                    );
-                    p.text(
-                        start + vec2(0., 21.),
-                        egui::Align2::LEFT_TOP,
-                        &address,
-                        egui::FontId::proportional(12.),
-                        vis.weak_text_color(),
-                    );
+                    let r = ui
+                        .push_id(&a.id, |ui| {
+                            tree::row_detail(
+                                ui,
+                                Node::Entry(Kind::Ssh, count > 0),
+                                depth,
+                                &a.name,
+                                clicked,
+                                detail.as_deref(),
+                            )
+                        })
+                        .inner;
+                    w.groups.item(&r, groups, Kind::Ssh, &a.id);
                     if crate::remote::rename::key(&r) {
                         account_action =
                             Some((a.id.clone(), super::super::accounts::AccountAction::Rename));
@@ -420,13 +408,17 @@ impl Remote {
                         if menu::Symbol::Terminal.row(ui, tr!("New session", "Yeni oturum")) {
                             w.open(&a.id, None, true);
                         }
+                        w.groups.move_menu(ui, groups, &a.id);
                         if let Some(action) = super::super::accounts::account_menu(ui, a) {
                             account_action = Some((a.id.clone(), action));
                         }
                     });
-                    r.on_hover_text(format!("{}\n{address}", a.name));
+                    r.on_hover_text(format!("{}\n{address}\n{}", a.name, a.environment).trim_end());
                 }
             });
+        if create {
+            self.new_ssh();
+        }
         if let Some((id, action)) = account_action {
             self.account_action(&id, action, crate::remote::profiles_text::Scope::Ssh);
         }

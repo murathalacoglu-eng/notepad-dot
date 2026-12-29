@@ -6,13 +6,14 @@ use egui::{
 };
 
 #[derive(Clone, Copy)]
-pub(in crate::remote) enum Node {
+pub(crate) enum Node {
     Database(bool, bool),
     Server(bool, bool),
     Schema(bool),
     Table,
     Folder(bool),
     Host(Kind, bool),
+    Entry(crate::groups::Kind, bool),
     History(bool),
     Root,
 }
@@ -51,18 +52,12 @@ pub(super) fn label(p: &Profile) -> String {
     }
 }
 
-pub(in crate::remote) const ROW_HEIGHT: f32 = 20.;
+pub(crate) const ROW_HEIGHT: f32 = 20.;
 
-pub(in crate::remote) fn row(
-    ui: &mut Ui,
-    node: Node,
-    depth: usize,
-    label: &str,
-    selected: bool,
-) -> Response {
+pub(crate) fn row(ui: &mut Ui, node: Node, depth: usize, label: &str, selected: bool) -> Response {
     row_detail(ui, node, depth, label, selected, None)
 }
-pub(in crate::remote) fn row_detail(
+pub(crate) fn row_detail(
     ui: &mut Ui,
     node: Node,
     depth: usize,
@@ -112,7 +107,7 @@ pub(in crate::remote) fn row_detail(
         paint.vline(line, rect.y_range(), guide);
     }
     if level > 0 {
-        let end = if matches!(node, Node::Host(..)) {
+        let end = if matches!(node, Node::Host(..) | Node::Entry(..)) {
             x + 9.
         } else {
             x - 5.
@@ -123,18 +118,14 @@ pub(in crate::remote) fn row_detail(
     let mut offset = 12.;
     match node {
         Node::Folder(closed) | Node::History(closed) => {
-            let center_box = pos2(x, y);
             let outline = Stroke::new(1., ui.visuals().weak_text_color());
-            paint.rect_stroke(
-                Rect::from_center_size(center_box, vec2(10., 10.)),
-                2.,
-                outline,
-                StrokeKind::Inside,
+            paint.text(
+                pos2(x, y),
+                Align2::CENTER_CENTER,
+                if closed { "▸" } else { "▾" },
+                FontId::proportional(13.),
+                accent,
             );
-            paint.hline(x - 3.0..=x + 3., y, outline);
-            if closed {
-                paint.vline(x, y - 3.0..=y + 3., outline);
-            }
             let center = pos2(x + 16., y);
             if matches!(node, Node::History(_)) {
                 paint.circle_stroke(center, 6., Stroke::new(1.4, accent));
@@ -183,10 +174,19 @@ pub(in crate::remote) fn row_detail(
             }
             offset = 28.;
         }
-        Node::Host(k, running) => {
+        Node::Host(_, running) | Node::Entry(_, running) => {
             let center = pos2(if depth > 0 { x + 16. } else { x + 1. }, y);
             offset = center.x - x + 11.;
-            k.paint_scaled(&paint, center, dark, 0.82);
+            match node {
+                Node::Host(k, _) => k.paint_scaled(&paint, center, dark, 0.82),
+                Node::Entry(crate::groups::Kind::Notes, _) => {
+                    crate::explorer_ui::paint_note(&paint, center, accent);
+                }
+                Node::Entry(crate::groups::Kind::Ssh, _) => {
+                    crate::connection_icon::ssh(&paint, center, dark);
+                }
+                _ => crate::explorer_ui::paint_ftp(&paint, center, accent),
+            }
             if running {
                 let dot = center + vec2(6., 4.);
                 paint.circle_filled(dot, 3.5, ui.visuals().panel_fill);

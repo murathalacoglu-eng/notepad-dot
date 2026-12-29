@@ -242,6 +242,7 @@ impl Remote {
             return true;
         }
         self.desktop.modal()
+            || self.ftp_panel.modal()
             || self.edit_favorite.is_some()
             || self.rename_account.is_some()
             || self.manager
@@ -293,6 +294,30 @@ impl Remote {
                 warning(ui);
             }
             field(ui, tr!("Name", "Ad"), &mut a.name, false, "");
+            #[cfg(windows)]
+            {
+                let existing = self.get(&a.id).is_some();
+                if a.protocol != Protocol::Ssh {
+                    caption(ui, tr!("FTP/SFTP folder", "FTP/SFTP klasörü"));
+                    self.ftp_panel.picker(
+                        ui,
+                        &self.work.book.ftp_groups,
+                        &mut self.draft_ftp_group,
+                        &a.id,
+                        existing,
+                    );
+                }
+                if a.protocol.ssh() {
+                    caption(ui, tr!("SSH folder", "SSH klasörü"));
+                    self.ssh.groups.picker(
+                        ui,
+                        &self.work.book.ssh_groups,
+                        &mut self.ssh.draft_group,
+                        &a.id,
+                        existing,
+                    );
+                }
+            }
             let password_label = if a.protocol.ssh() && !a.key.is_empty() {
                 tr!("Key passphrase", "Anahtar parolası")
             } else {
@@ -550,6 +575,27 @@ impl Remote {
                     } else {
                         self.accounts.push(a.clone());
                     }
+                    #[cfg(windows)]
+                    let old_groups = (
+                        self.work.book.ssh_groups.clone(),
+                        self.work.book.ftp_groups.clone(),
+                    );
+                    #[cfg(windows)]
+                    if a.protocol != Protocol::Ssh
+                        && let Some((_, g)) = &self.draft_ftp_group
+                    {
+                        self.work.book.ftp_groups.assign(&a.id, g);
+                    } else {
+                        self.work.book.ftp_groups.assign(&a.id, "");
+                    }
+                    #[cfg(windows)]
+                    if a.protocol.ssh()
+                        && let Some((_, g)) = &self.ssh.draft_group
+                    {
+                        self.work.book.ssh_groups.assign(&a.id, g);
+                    } else {
+                        self.work.book.ssh_groups.assign(&a.id, "");
+                    }
                     if self.save() {
                         self.views.remove(&a.id);
                         if self.failed.as_ref().is_some_and(|j| j.account == a.id) {
@@ -572,6 +618,10 @@ impl Remote {
                         }
                     } else {
                         self.accounts = before;
+                        #[cfg(windows)]
+                        {
+                            (self.work.book.ssh_groups, self.work.book.ftp_groups) = old_groups;
+                        }
                     }
                 }
             }
@@ -581,6 +631,11 @@ impl Remote {
         });
         if keep {
             self.draft = Some(a);
+        }
+        #[cfg(windows)]
+        if !keep {
+            self.ssh.draft_group = None;
+            self.draft_ftp_group = None;
         }
     }
     fn profiles(&mut self, ui: &mut egui::Ui, open: &[String]) {
@@ -606,6 +661,15 @@ impl Remote {
                         .into();
                     } else if let Some(index) = self.accounts.iter().position(|a| a.id == id) {
                         let removed = self.accounts.remove(index);
+                        #[cfg(windows)]
+                        let previous = (
+                            self.work.book.ssh_groups.clone(),
+                            self.work.book.ftp_groups.clone(),
+                        );
+                        #[cfg(windows)]
+                        self.work.book.ftp_groups.assign(&id, "");
+                        #[cfg(windows)]
+                        self.work.book.ssh_groups.assign(&id, "");
                         if self.save() {
                             self.views.remove(&id);
                             self.selected.retain(|s| s != &id);
@@ -616,6 +680,10 @@ impl Remote {
                             self.remove = None;
                         } else {
                             self.accounts.insert(index, removed);
+                            #[cfg(windows)]
+                            {
+                                (self.work.book.ssh_groups, self.work.book.ftp_groups) = previous;
+                            }
                         }
                     }
                 }
@@ -1176,6 +1244,22 @@ impl RustdownApp {
         }
         let r = &mut self.remote;
         if r.conflict_dialog(ctx) {
+            return;
+        }
+        #[cfg(windows)]
+        if r.ftp_panel.modal() {
+            if let Some(groups) =
+                r.ftp_panel
+                    .finish(ctx, &r.work.book.ftp_groups, crate::groups::Kind::Ftp)
+            {
+                let previous = std::mem::replace(&mut r.work.book.ftp_groups, groups);
+                if !r.save() {
+                    r.work.book.ftp_groups = previous;
+                    r.ftp_panel.selected.clear();
+                    let message = r.message.clone();
+                    self.notify(ctx, &message);
+                }
+            }
             return;
         }
         if r.rename_account.is_some() {

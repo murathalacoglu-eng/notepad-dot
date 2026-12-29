@@ -98,6 +98,12 @@ pub(crate) struct Entry {
     search: String,
 }
 impl Entry {
+    pub(crate) fn key(&self) -> &str {
+        self.path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default()
+    }
     pub fn matches(&self, query: &str) -> bool {
         self.search.contains(query)
     }

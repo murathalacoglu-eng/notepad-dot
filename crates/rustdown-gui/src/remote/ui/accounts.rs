@@ -52,6 +52,12 @@ impl Remote {
                 }
             }
             #[cfg(windows)]
+            if scope == Scope::Ssh {
+                self.ssh.groups.button(ui);
+            } else if scope == Scope::Files {
+                self.ftp_panel.button(ui);
+            }
+            #[cfg(windows)]
             if let Scope::Desktop(k) = scope {
                 self.work.group_actions(ui, k);
             }

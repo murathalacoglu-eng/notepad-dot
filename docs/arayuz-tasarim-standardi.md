@@ -19,6 +19,10 @@ Renk değerleri ve genel ölçüler için [Windows arayüz standardına](windows
 
 Yoğun veri hücreleri, editör içindeki işaretler ve Windows'un kendi menüleri doğal ölçülerini korur. Yeni ekranın testinde aynı işlemi en az bir başka bölümle karşılaştır. Kontrol sırası ayarlar, editör, dosyalar, hızlı erişim, Git ve görevler, aktarım, uzak bağlantılar ve DB şeklindedir.
 
+## Not ve bağlantı grupları
+
+Notlar, SSH ve FTP/SFTP için `groups::Panel` kullanın. Satırlar RDP, VNC, Tarayıcı ve DB ile aynı `remote::work::tree` çizimini, 20 pt yüksekliği, 1 pt satır aralığını ve dallanma çizgilerini kullanır. Kapalı klasörde sağa, açık klasörde aşağı bakan ok gösterin. Ağacın başına ek bir kök satırı koymayın. Başlıktaki düğme ana klasör, klasörün sağ tık menüsü alt klasör oluşturur. Ana listeye taşıma komutunu sağ tık menüsünde sunun. Arama sırasında eşleşen dalları geçici olarak açın. Klasör kaldırma onayında kayıtların ana listeye döneceğini belirtin.
+
 ## Örnek uygulama ve doğrulama
 
 Git projesi için `remote/jobs/projects/panel.rs` içindeki `more` işlevi kenar çubuğunda, proje başlığında ve üç nokta düğmesinde aynı menüyü kurar. Yeni komutları tek yerde tanımlayın.

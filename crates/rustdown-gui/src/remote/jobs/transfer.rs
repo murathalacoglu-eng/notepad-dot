@@ -110,10 +110,25 @@ impl Paths {
         b.check()?;
         Ok(b)
     }
-    fn apply(&self, b: &Bundle) -> Result<()> {
+    fn apply(&self, b: &Bundle, local: Option<&Bundle>) -> Result<()> {
         b.check()?;
         let network = b.database()?;
-        vault::write(&self.settings, b.settings.as_bytes())?;
+        let added = notes::merge(&self.root.join("Notes"), &b.notes)?;
+        if let Some(previous) = local {
+            let mut incoming: UserPreferences = toml::from_str(&b.settings).map_err(err)?;
+            let mut groups = toml::from_str::<UserPreferences>(&previous.settings)
+                .map_err(err)?
+                .explorer
+                .note_groups;
+            groups.merge_notes(&incoming.explorer.note_groups, &added);
+            incoming.explorer.note_groups = groups;
+            vault::write(
+                &self.settings,
+                toml::to_string(&incoming).map_err(err)?.as_bytes(),
+            )?;
+        } else {
+            vault::write(&self.settings, b.settings.as_bytes())?;
+        }
         vault::save_store(&self.vault, &b.accounts, &b.book)?;
         b.plan.save(&self.plan())?;
         replace_optional(
@@ -121,7 +136,6 @@ impl Paths {
             b.dictionary.as_deref().map(str::as_bytes),
         )?;
         replace_optional(&self.db(), network.as_deref())?;
-        let added = notes::merge(&self.root.join("Notes"), &b.notes)?;
         if let Some(data) = &b.portable {
             data.restore(self, added)?;
         }
@@ -154,7 +168,7 @@ impl Paths {
             }
         }
         if marker.try_exists().map_err(err)? {
-            self.apply(&Self::protected(&self.previous())?)?;
+            self.apply(&Self::protected(&self.previous())?, None)?;
             replace_optional(&self.pending(), None)?;
             fs::remove_file(marker).map_err(err)?;
             return Ok("Yarım kalan yükleme geri alındı.".into());
@@ -200,8 +214,8 @@ impl Paths {
         }
         self.protect(&previous, &self.previous())?;
         vault::write(&marker, b"1")?;
-        if let Err(e) = self.apply(&incoming) {
-            self.apply(&previous)
+        if let Err(e) = self.apply(&incoming, Some(&previous)) {
+            self.apply(&previous, None)
                 .map_err(|_| "Geri alma tamamlanamadı. Dosyalar korunuyor, yeniden açın.")?;
             replace_optional(&self.pending(), None)?;
             fs::remove_file(marker).map_err(err)?;
@@ -448,6 +462,8 @@ mod tests {
             ..Account::new()
         };
         let workspace:Book=serde_json::from_value(serde_json::json!({
+            "ssh_groups":{"folders":["Ofis","Ofis/Test"],"closed":["Ofis"],"members":{(account.id.clone()):"Ofis/Test"}},
+            "ftp_groups":{"folders":["FTP","FTP/Siteler"],"closed":["FTP"],"members":{(account.id.clone()):"FTP/Siteler"}},
             "vnc_defaults":{"jpeg":3,"compression":7,"disable_clipboard":true,"scale":150},
             "sites":[{"site":"https://portal.invalid:8843","user":"demo","password":"test-site-only"}],
             "items":[
@@ -530,6 +546,10 @@ mod tests {
                     pinned: true,
                 },
             );
+        prefs.explorer.note_groups = serde_json::from_value(serde_json::json!({
+            "folders":["Firma","Firma/İş","Boş"],"closed":["Firma"],"members":{"Özel.md":"Firma/İş"}
+        }))
+        .map_err(err)?;
         let src = a.root.join("Notes");
         let dst = b.root.join("Notes");
         fs::create_dir_all(&src).map_err(err)?;
@@ -639,6 +659,10 @@ mod tests {
         let restored: UserPreferences =
             toml::from_str(&fs::read_to_string(&c.settings).map_err(err)?).map_err(err)?;
         assert_eq!(restored.explorer.places, prefs.explorer.places);
+        assert_eq!(restored.explorer.note_groups, prefs.explorer.note_groups);
+        let (accounts, book) = vault::load_store(&c.vault)?;
+        assert_eq!(book.ssh_groups.group(&accounts[0].id), "Ofis/Test");
+        assert_eq!(book.ftp_groups.group(&accounts[0].id), "FTP/Siteler");
         assert_eq!(
             serde_json::to_value(Plan::load(&c.plan())?).map_err(err)?,
             serde_json::to_value(&plan).map_err(err)?
@@ -766,6 +790,11 @@ mod tests {
         let imported: UserPreferences =
             toml::from_str(&fs::read_to_string(&b.settings).map_err(err)?).map_err(err)?;
         assert_eq!(imported.explorer.places, prefs.explorer.places);
+        assert_eq!(
+            imported.explorer.note_groups.group("Özel (2).md"),
+            "Firma/İş"
+        );
+        assert_eq!(imported.explorer.note_groups.group("Özel.md"), "");
         assert!((imported.zoom_factor - 1.25).abs() < f32::EPSILON);
         assert_eq!(
             serde_json::to_value(imported.quick_access).map_err(err)?["groups"][0]["links"][0]["label"],

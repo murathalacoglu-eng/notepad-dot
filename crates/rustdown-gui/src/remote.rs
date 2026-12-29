@@ -461,6 +461,10 @@ pub(crate) struct Remote {
     pub(crate) edit_favorite: Option<(String, Option<String>)>,
     pub(crate) folder_prefs_changed: bool,
     peer: Option<String>,
+    ftp_panel: crate::groups::Panel,
+    ftp_filter: String,
+    #[cfg(windows)]
+    draft_ftp_group: Option<(String, String)>,
     comparison: Option<compare::Comparison>,
     #[cfg(windows)]
     pub(crate) ssh: ui::ssh::Workspace,
@@ -1732,6 +1736,45 @@ mod tests {
         assert_eq!(origin.account, id);
         assert_eq!(origin.path, "/www/app.php");
         assert!(!app.tab().doc.dirty && app.remote.confirm.is_none());
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn ftp_group_drag_never_uploads_or_changes_ssh_membership() -> Result<()> {
+        use crate::{
+            groups::Kind,
+            test_harness::{Harness, find_text},
+        };
+        let mut app = RustdownApp::default();
+        let mut h = Harness::with_sidebars();
+        app.explorer.pinned = true;
+        let a = Account {
+            name: "SFTP Fixture".into(),
+            host: "test.invalid".into(),
+            ..Account::new()
+        };
+        let id = a.id.clone();
+        app.remote.accounts.push(a);
+        app.remote.work.book.ftp_groups = toml::from_str("folders = ['Siteler']").map_err(err)?;
+        app.remote.work.book.ssh_groups = toml::from_str("folders = ['Kabuk']").map_err(err)?;
+        app.remote.work.book.ssh_groups.assign(&id, "Kabuk");
+        app.remote.resume_panel();
+        app.show_remote_sidebar();
+        let frame = h.settle(&mut app);
+        let from = find_text(&frame, "SFTP Fixture").ok_or("profile")?.center();
+        let to = find_text(&frame, "Siteler").ok_or("folder")?.center();
+        h.drag(&mut app, from, to - from);
+        let remote = &mut app.remote;
+        remote.work.book.ftp_groups = remote
+            .ftp_panel
+            .finish(&h.ctx, &remote.work.book.ftp_groups, Kind::Ftp)
+            .ok_or("drop")?;
+        assert_eq!(remote.work.book.ftp_groups.group(&id), "Siteler");
+        assert_eq!(remote.work.book.ssh_groups.group(&id), "Kabuk");
+        assert!(remote.active.is_none() && remote.queue.is_empty() && remote.running.is_none());
+        remote.ftp_filter = "siteler".into();
+        assert!(find_text(&h.settle(&mut app), "SFTP Fixture").is_some());
         Ok(())
     }
 

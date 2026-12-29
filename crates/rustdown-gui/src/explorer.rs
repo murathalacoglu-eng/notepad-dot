@@ -361,6 +361,7 @@ pub(crate) enum SidebarEvent {
 #[allow(clippy::struct_excessive_bools)] // Independent settings in the existing TOML table.
 pub struct ExplorerPreferences {
     pub(crate) places: crate::remote::desktop::Places,
+    pub(crate) note_groups: crate::groups::Groups,
     /// The panel is shown (View → Explorer).
     pub visible: bool,
     pub(crate) page: SidebarPage,
@@ -384,6 +385,7 @@ impl Default for ExplorerPreferences {
     fn default() -> Self {
         Self {
             places: crate::remote::desktop::Places::default(),
+            note_groups: crate::groups::Groups::default(),
             visible: false,
             page: SidebarPage::Folders,
             hidden_tabs: Vec::new(),
@@ -422,6 +424,8 @@ pub(crate) struct ExplorerState {
     pub(crate) drafts: FileList<PathBuf>,
     pub(crate) notes: FileList<crate::notes::Entry>,
     pub(crate) note_query: String,
+    pub(crate) note_groups: crate::groups::Groups,
+    pub(crate) note_panel: crate::groups::Panel,
     collapsed: bool,
     hide_at: Option<f64>,
     /// Active tab (id and path) the tree last revealed; the tree re-syncs
@@ -602,6 +606,12 @@ impl RustdownApp {
             ExplorerCommand::NewNote => match crate::notes::create() {
                 Ok(path) => {
                     self.explorer.note_query.clear();
+                    if let Some(key) = path.file_name().and_then(|n| n.to_str()) {
+                        self.explorer
+                            .note_groups
+                            .assign(key, &self.explorer.note_panel.selected);
+                        self.save_preferences();
+                    }
                     self.explorer.notes.refresh();
                     self.open_path(path);
                     self.focus_editor = true;
@@ -787,6 +797,7 @@ impl RustdownApp {
     /// root is reopened only if it still exists.
     pub(crate) fn restore_explorer(&mut self, prefs: &ExplorerPreferences, folder: Option<&Path>) {
         self.remote.desktop.places.clone_from(&prefs.places);
+        self.explorer.note_groups.clone_from(&prefs.note_groups);
         self.explorer.tab_order.clone_from(&prefs.tab_order);
         self.explorer.panel_widths = prefs
             .panel_widths
@@ -833,6 +844,7 @@ impl RustdownApp {
             .unwrap_or_default();
         ExplorerPreferences {
             places,
+            note_groups: self.explorer.note_groups.clone(),
             visible: self.show_explorer,
             page: self.explorer.page,
             hidden_tabs: self.explorer.hidden_tabs.clone(),
@@ -1593,7 +1605,7 @@ struct FilePrompt {
 }
 impl ExplorerState {
     pub(crate) const fn file_prompt_open(&self) -> bool {
-        self.file_prompt.is_some() || self.nav.dialog_open()
+        self.file_prompt.is_some() || self.nav.dialog_open() || self.note_panel.modal()
     }
 }
 impl RustdownApp {
@@ -1613,6 +1625,14 @@ impl RustdownApp {
             .nav
             .dialog(ctx, &mut self.remote.desktop.places)
         {
+            self.save_preferences();
+        }
+        if let Some(groups) = self.explorer.note_panel.finish(
+            ctx,
+            &self.explorer.note_groups,
+            crate::groups::Kind::Notes,
+        ) {
+            self.explorer.note_groups = groups;
             self.save_preferences();
         }
         let Some(mut prompt) = self.explorer.file_prompt.take() else {
@@ -1749,6 +1769,15 @@ impl RustdownApp {
             }
         }
         if note {
+            if let Some(old) = path.file_name().and_then(|n| n.to_str()) {
+                self.explorer.note_groups.rekey(
+                    old,
+                    target
+                        .as_deref()
+                        .and_then(Path::file_name)
+                        .and_then(|n| n.to_str()),
+                );
+            }
             self.explorer.notes.refresh();
         }
         let recent_target = target.as_deref().map(crate::tab::canonical_path);
@@ -1874,6 +1903,8 @@ mod tests {
         };
         app.explorer.pinned = true;
         app.show_sidebar_page(SidebarPage::Notes);
+        app.explorer.note_groups = toml::from_str("folders = ['Ofis', 'Ofis/Belgeler']")?;
+        app.explorer.note_panel.selected = "Ofis/Belgeler".into();
         app.explorer.note_query = "test".to_owned();
         let output = h.settle(&mut app);
         let header =
@@ -1896,6 +1927,15 @@ mod tests {
         assert!(app.explorer.note_query.is_empty());
         assert!(app.tab().is_note());
         let first = app.tab().doc.path.clone().ok_or("missing note")?;
+        assert_eq!(
+            app.explorer.note_groups.group(
+                first
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .ok_or("filename")?
+            ),
+            "Ofis/Belgeler"
+        );
         assert!(app.focus_editor);
         for events in [Vec::new(), vec![egui::Event::Text("İzmir çiçek".into())]] {
             let _ = h.ctx.run(
@@ -1927,6 +1967,7 @@ mod tests {
         assert_eq!(entries.len(), 2);
         assert_eq!(entries.iter().filter(|e| e.matches("izmir")).count(), 1);
         let mut restored = RustdownApp::default();
+        restored.restore_explorer(&app.explorer_preferences(), None);
         run(&mut restored, ExplorerCommand::OpenFile(first.clone()));
         run(&mut restored, ExplorerCommand::OpenFile(first.clone()));
         assert_eq!(restored.tabs.len(), 1);
@@ -1946,6 +1987,10 @@ mod tests {
                 Some(&dir.join("Toplantı.md"))
             );
             assert_eq!(fs::read_to_string(dir.join("Toplantı.md"))?, "İzmir çiçek");
+            assert_eq!(
+                restored.explorer.note_groups.group("Toplantı.md"),
+                "Ofis/Belgeler"
+            );
         }
         Ok(())
     }
@@ -2689,6 +2734,7 @@ mod tests {
     fn preferences_restore_root_only_if_it_exists() {
         let dir = sample_dir("app-prefs");
         let prefs = ExplorerPreferences {
+            note_groups: crate::groups::Groups::default(),
             places: crate::remote::desktop::Places::default(),
             visible: false,
             page: SidebarPage::Recent,
@@ -2710,6 +2756,7 @@ mod tests {
         assert_eq!(app.explorer_preferences(), prefs);
 
         let gone = ExplorerPreferences {
+            note_groups: crate::groups::Groups::default(),
             places: crate::remote::desktop::Places::default(),
             visible: true,
             page: SidebarPage::Folders,

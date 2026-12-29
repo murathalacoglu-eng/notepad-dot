@@ -9,7 +9,7 @@ mod rdp_bar;
 mod sessions;
 mod sites;
 mod transfer;
-pub(super) mod tree;
+pub(crate) mod tree;
 mod viewer;
 mod vnc_options;
 #[derive(Clone)]
@@ -440,6 +440,8 @@ pub(super) struct Book {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     sites: Vec<sites::Login>,
     pub(super) databases: super::database::Book,
+    pub(super) ssh_groups: crate::groups::Groups,
+    pub(super) ftp_groups: crate::groups::Groups,
     items: Vec<Profile>,
     folders: BTreeSet<(Kind, String)>,
     collapsed: BTreeSet<(Kind, String)>,

@@ -72,6 +72,8 @@ pub(crate) struct Workspace {
     focus: bool,
     large: bool,
     search: String,
+    pub(super) groups: crate::groups::Panel,
+    pub(super) draft_group: Option<(String, String)>,
     selected: Option<String>,
     pending: Option<Open>,
     prompt: Option<Prompt>,
@@ -85,7 +87,7 @@ impl Workspace {
     }
 
     pub(crate) const fn modal(&self) -> bool {
-        self.prompt.is_some()
+        self.prompt.is_some() || self.groups.modal()
     }
     pub(crate) const fn visible(&self) -> bool {
         self.active.is_some()

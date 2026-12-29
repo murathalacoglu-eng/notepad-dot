@@ -70,6 +70,18 @@ impl Remote {
 
 impl RustdownApp {
     pub(crate) fn ssh_dialogs(&mut self, ctx: &egui::Context) {
+        if let Some(groups) = self.remote.ssh.groups.finish(
+            ctx,
+            &self.remote.work.book.ssh_groups,
+            crate::groups::Kind::Ssh,
+        ) {
+            let previous = std::mem::replace(&mut self.remote.work.book.ssh_groups, groups);
+            if !self.remote.save() {
+                self.remote.work.book.ssh_groups = previous;
+                self.remote.ssh.groups.selected.clear();
+                self.remote.ssh.prompt = Some(Prompt::Message(self.remote.message.clone()));
+            }
+        }
         let Some(mut prompt) = self.remote.ssh.prompt.take() else {
             return;
         };
