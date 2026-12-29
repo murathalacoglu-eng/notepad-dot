@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use vnc::{Rect, VncEvent};
 #[derive(Default)]
 pub(super) struct Frame {
+    palette: Option<Box<[egui::Color32; 256]>>,
     size: [usize; 2],
     pub(super) screens: Option<Vec<vnc::ScreenLayout>>,
     pub(super) pixels: Vec<egui::Color32>,
@@ -13,6 +14,21 @@ pub(super) struct Frame {
 }
 #[allow(clippy::many_single_char_names)] // x, y, w and h are pixel coordinates and extents.
 impl Frame {
+    pub(super) fn new(low_color: bool) -> Self {
+        let palette = low_color.then(|| {
+            Box::new(std::array::from_fn(|i| {
+                egui::Color32::from_rgb(
+                    ((i & 7) * 255 / 7) as u8,
+                    (((i >> 3) & 7) * 255 / 7) as u8,
+                    ((i >> 6) * 85) as u8,
+                )
+            }))
+        });
+        Self {
+            palette,
+            ..Self::default()
+        }
+    }
     fn check(&self, r: Rect) -> Result<[usize; 4]> {
         let [x, y, w, h] = [r.x, r.y, r.width, r.height].map(usize::from);
         if w == 0 || h == 0 || x + w > self.size[0] || y + h > self.size[1] {
@@ -30,6 +46,19 @@ impl Frame {
     fn raw(&mut self, r: Rect, data: &[u8]) -> Result<()> {
         let area = self.check(r)?;
         let [x, y, w, h] = area;
+        if let Some(palette) = &self.palette {
+            if data.len() != w * h {
+                return Err("VNC · RGB332".into());
+            }
+            for (n, src) in data.chunks_exact(w).enumerate() {
+                let start = (y + n) * self.size[0] + x;
+                for (dst, &index) in self.pixels[start..start + w].iter_mut().zip(src) {
+                    *dst = palette[usize::from(index)];
+                }
+            }
+            self.mark(area);
+            return Ok(());
+        }
         if data.len() != w * h * 4 {
             return Err("VNC · pixels".into());
         }
@@ -143,6 +172,26 @@ impl Frame {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn low_colour_palette_preserves_rgb_channels() -> Result<()> {
+        let mut frame = Frame::new(true);
+        frame.apply(VncEvent::SetResolution((4, 1).into()), 4096)?;
+        frame.apply(
+            VncEvent::RawImage(
+                Rect {
+                    x: 0,
+                    y: 0,
+                    width: 4,
+                    height: 1,
+                },
+                vec![7, 56, 192, 255],
+            ),
+            4096,
+        )?;
+        use egui::Color32 as C;
+        assert_eq!(frame.pixels, [C::RED, C::GREEN, C::BLUE, C::WHITE]);
+        Ok(())
+    }
     #[test]
     fn many_tiles_one_upload_and_overlapping_copy() -> Result<()> {
         let mut frame = Frame::default();

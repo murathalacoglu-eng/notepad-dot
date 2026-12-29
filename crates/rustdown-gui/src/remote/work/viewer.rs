@@ -1,6 +1,8 @@
 mod frame;
+mod pointer;
 mod screens;
 mod tools;
+mod wire;
 use super::display::Zoom;
 use super::{Profile, Result, egui, err};
 use std::sync::{Arc, Mutex};
@@ -9,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::sync::mpsc as channel;
-use vnc::{PixelFormat, VncConnector, VncEncoding, VncEvent, X11Event};
+use vnc::{VncConnector, VncEvent, X11Event};
 enum Message {
     Name(String),
     Update(VncEvent),
@@ -26,7 +28,7 @@ pub(super) struct Viewer {
     zoom: Zoom,
     screens: screens::Screens,
     readonly: bool,
-    buttons: u8,
+    pointer: pointer::Pointer,
     mods: [bool; 3],
     focus: bool,
     clipboard: bool,
@@ -44,7 +46,8 @@ async fn worker(
     p: Profile,
     tx: &mpsc::SyncSender<Message>,
     rx: &mut channel::Receiver<X11Event>,
-    frame: &Mutex<frame::Frame>,
+    motion: &mut tokio::sync::watch::Receiver<Option<(u16, u16, u8)>>,
+    frame: &Arc<Mutex<frame::Frame>>,
     ctx: &egui::Context,
 ) -> Result<()> {
     let client = tokio::time::timeout(Duration::from_secs(20), async {
@@ -56,19 +59,18 @@ async fn worker(
         // treat them as login failures after a password challenge.
         let (challenged, mut challenge) = tokio::sync::oneshot::channel();
         let password = p.password.clone();
-        let client = VncConnector::new(stream)
-            .set_auth_method(async move {
-                let _ = challenged.send(());
-                Ok(password)
-            })
-            .add_encoding(VncEncoding::CopyRect)
-            .add_encoding(VncEncoding::Tight)
-            .add_encoding(VncEncoding::Zrle)
-            .add_encoding(VncEncoding::Raw)
-            .add_encoding(VncEncoding::ExtendedDesktopSizePseudo)
-            .add_encoding(VncEncoding::DesktopSizePseudo)
-            .allow_shared(true)
-            .set_pixel_format(PixelFormat::rgba())
+        let codecs = p.vnc.encodings();
+        let stream = wire::Stream::new(stream, p.vnc, &codecs);
+        let mut connector = VncConnector::new(stream).set_auth_method(async move {
+            let _ = challenged.send(());
+            Ok(password)
+        });
+        for codec in codecs {
+            connector = connector.add_encoding(codec);
+        }
+        let client = connector
+            .allow_shared(p.vnc.shared)
+            .set_pixel_format(p.vnc.pixels())
             .build()
             .map_err(err)?
             .try_start()
@@ -98,32 +100,67 @@ async fn worker(
         ctx,
     )?;
     let max_side = ctx.input(|i| i.max_texture_side);
-    let mut refresh = tokio::time::interval(Duration::from_millis(33));
+    let mut refresh = tokio::time::interval(Duration::from_millis(16));
     refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut last_request = Instant::now();
     let mut updated = false;
+    // Never reorder tiles or let expensive JPEG decoding block pointer writes.
+    let mut decoding = tokio::task::JoinSet::<Result<bool>>::new();
     loop {
         tokio::select! {
+            biased;
             input = rx.recv()=>match input {
-                Some(e)=>client.input(e).await.map_err(err)?,
+                Some(e)=>{
+                    let interactive=matches!(e,X11Event::PointerEvent(_)|X11Event::KeyEvent(_));
+                    client.input(e).await.map_err(err)?;
+                    if interactive && last_request.elapsed()>=Duration::from_millis(16){
+                        client.input(X11Event::Refresh).await.map_err(err)?;
+                        last_request=Instant::now();
+                        updated=false;
+                    }
+                },
                 None=>break,
             },
+            moved=motion.changed()=>{
+                if moved.is_err(){break;}
+                let latest=*motion.borrow_and_update();
+                if let Some(pos)=latest {
+                    client.input(X11Event::PointerEvent(pos.into())).await.map_err(err)?;
+                }
+            }
             _=refresh.tick()=>{
-                if updated || last_request.elapsed()>Duration::from_secs(2) {
+                if updated || last_request.elapsed()>Duration::from_millis(750) {
                     client.input(X11Event::Refresh).await.map_err(err)?;
                     last_request=Instant::now();
                     updated=false;
                 }
             }
-            event=client.recv_event()=>match event.map_err(err)? {
+            Some(result)=decoding.join_next(), if !decoding.is_empty()=>{
+                if result.map_err(err)?? {ctx.request_repaint_of(egui::ViewportId::ROOT);}
+            }
+            event=client.recv_event(),if decoding.is_empty()=>match event.map_err(err)? {
                 VncEvent::Error(e)=>return Err(e),
+                VncEvent::Bell if p.vnc.bell=>{
+                    if tx.try_send(Message::Update(VncEvent::Bell)).is_ok(){ctx.request_repaint_of(egui::ViewportId::ROOT);}
+                }
+                VncEvent::SetCursor(rect,data)=>{
+                    updated=true;
+                    if p.vnc.cursor==super::vnc_options::Cursor::Local && rect.width<=128 && rect.height<=128 &&
+                       tx.try_send(Message::Update(VncEvent::SetCursor(rect,data))).is_ok(){ctx.request_repaint_of(egui::ViewportId::ROOT);}
+                }
                 VncEvent::Text(t) if t.len()<=1024*1024=>{
                     if tx.try_send(Message::Update(VncEvent::Text(t))).is_ok(){ctx.request_repaint();}
                 }
                 event=>{
                     updated=true;
+                    if matches!(&event,VncEvent::JpegImage(..)) ||
+                       matches!(&event,VncEvent::RawImage(_,data) if data.len()>=262_144) {
+                        let target=Arc::clone(frame);
+                        decoding.spawn_blocking(move || target.lock().map_err(err)?.apply(event,max_side));
+                        continue;
+                    }
                     let repaint=frame.lock().map_err(err)?.apply(event,max_side)?;
-                    if repaint {ctx.request_repaint();}
+                    if repaint {ctx.request_repaint_of(egui::ViewportId::ROOT);}
                 }
             }
         }
@@ -134,23 +171,27 @@ impl Viewer {
     pub fn start(p: &Profile, ctx: &egui::Context) -> Result<Self> {
         let (output, rx) = mpsc::sync_channel(16);
         let (tx, mut input) = channel::channel(512);
+        let pointer = pointer::Pointer::new(p.vnc);
+        let mut motion = pointer.subscribe();
         let (stop, cancel) = tokio::sync::oneshot::channel();
         let ctx = ctx.clone();
         let profile = p.clone();
-        let frame = Arc::new(Mutex::new(frame::Frame::default()));
+        let frame = Arc::new(Mutex::new(frame::Frame::new(p.vnc.low_color)));
         let incoming = Arc::clone(&frame);
         std::thread::Builder::new()
             .name("vnc-session".into())
             .spawn(move || {
                 let run = || {
-                    let rt = tokio::runtime::Builder::new_current_thread()
+                    // Keep socket writes runnable while a framebuffer is being decoded.
+                    let rt = tokio::runtime::Builder::new_multi_thread()
+                        .worker_threads(2)
                         .enable_all()
                         .build()
                         .map_err(err)?;
                     rt.block_on(async {
                         // A dropped tab cancels DNS, authentication and reads as well as a live session.
                         tokio::select! {
-                            result=worker(profile,&output,&mut input,&incoming,&ctx)=>result,
+                            result=worker(profile,&output,&mut input,&mut motion,&incoming,&ctx)=>result,
                             _=cancel=>Ok(()),
                         }
                     })
@@ -166,10 +207,10 @@ impl Viewer {
             _stop: stop,
             texture: None,
             frame,
-            zoom: Zoom::default(),
+            zoom: Zoom::at(p.vnc.scale),
             screens: screens::Screens::default(),
-            readonly: false,
-            buttons: 0,
+            readonly: p.vnc.readonly,
+            pointer,
             mods: [false; 3],
             focus: false,
             clipboard: p.clipboard,
@@ -183,6 +224,12 @@ impl Viewer {
         for _ in 0..48 {
             match self.rx.try_recv() {
                 Ok(Message::Name(name)) => self.name = name,
+                Ok(Message::Update(VncEvent::Bell)) => {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                }
+                Ok(Message::Update(VncEvent::SetCursor(rect, pixels))) => {
+                    self.pointer.update_icon(ctx, rect, &pixels);
+                }
                 Ok(Message::Update(VncEvent::Text(s)))
                     if foreground
                         && ctx.input(|i| i.focused)
@@ -265,12 +312,9 @@ impl Viewer {
         self.tools.paste_down = false;
         if self.focus {
             self.modifiers([false; 3]);
-            if self.buttons != 0 {
-                self.input(X11Event::PointerEvent((0, 0, 0).into()));
-                self.buttons = 0;
-            }
             self.focus = false;
         }
+        self.pointer.release(&self.tx);
     }
     pub const fn accepts_files(&self) -> bool {
         self.clipboard && !self.readonly && !self.tools.paused
@@ -316,11 +360,16 @@ impl Viewer {
             return;
         }
         let refocus = std::mem::take(&mut self.tools.refocus);
-        if refocus || rect_info.hovered() && ui.input(|i| i.pointer.any_pressed()) {
+        let visible = rect.intersect(ui.clip_rect());
+        if rect_info.hovered() {
+            self.pointer.paint(ui, rect, crop);
+        }
+        let press=ui.input(|i| i.events.iter().any(|e|matches!(e,egui::Event::PointerButton{pressed:true,pos,..} if visible.contains(*pos))));
+        if refocus || press {
             rect_info.request_focus();
             self.focus = true;
         }
-        if !refocus && (rect_info.clicked_elsewhere() || !rect_info.has_focus()) {
+        if !refocus && !press && (rect_info.clicked_elsewhere() || !rect_info.has_focus()) {
             self.release();
         }
         let [ctrl, alt] = self.tools.latch;
@@ -328,33 +377,11 @@ impl Viewer {
             let m = ui.input(|i| i.modifiers);
             self.modifiers([m.ctrl || ctrl, m.shift, m.alt || alt]);
         }
-        if !refocus && (rect_info.hovered() || self.buttons != 0) {
-            let (pos, buttons, delta, moved) = ui.input(|i| {
-                let ptr = &i.pointer;
-                (
-                    ptr.latest_pos(),
-                    u8::from(ptr.primary_down())
-                        | u8::from(ptr.middle_down()) << 1
-                        | u8::from(ptr.secondary_down()) << 2,
-                    i.raw_scroll_delta.y,
-                    ptr.delta() != egui::Vec2::ZERO,
-                )
-            });
-            if let Some(p) = pos
-                && (moved || self.buttons != buttons || delta != 0.)
-            {
-                let (x, y) = screens::pointer(p, rect, crop);
-                self.buttons = buttons;
-                if delta != 0. {
-                    self.input(X11Event::PointerEvent(
-                        (x, y, buttons | if delta > 0. { 8 } else { 16 }).into(),
-                    ));
-                }
-                self.input(X11Event::PointerEvent((x, y, buttons).into()));
-                if buttons == 0 && (ctrl || alt) && ui.input(|i| i.pointer.any_released()) {
-                    self.tools.latch = [false; 2];
-                    self.modifiers([false; 3]);
-                }
+        if !refocus && ui.ctx().current_pass_index() == 0 {
+            let released = ui.input(|i| self.pointer.handle(&self.tx, i, visible, rect, crop));
+            if released && (ctrl || alt) {
+                self.tools.latch = [false; 2];
+                self.modifiers([false; 3]);
             }
         }
         if !self.focus {
@@ -457,6 +484,56 @@ fn keysym(key: egui::Key, shortcut: bool) -> Option<u32> {
 mod tests {
     use super::*;
     use std::io::{Read as _, Write as _};
+    use vnc::PixelFormat;
+    #[test]
+    fn low_color_session_requests_exclusive_access_and_decodes_raw_pixels()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let mut p = Profile::quick(super::super::Kind::Vnc, &listener.local_addr()?.to_string())?;
+        p.vnc.low_color = true;
+        p.vnc.shared = false;
+        p.vnc.copy_rect = false;
+        p.vnc.readonly = true;
+        let server = std::thread::spawn(move || -> std::io::Result<()> {
+            let (mut socket, _) = listener.accept()?;
+            socket.set_read_timeout(Some(Duration::from_secs(5)))?;
+            socket.write_all(b"RFB 003.008\n")?;
+            socket.read_exact(&mut [0; 12])?;
+            socket.write_all(&[1, 1])?;
+            socket.read_exact(&mut [0])?;
+            socket.write_all(&[0; 4])?;
+            let mut shared = [1];
+            socket.read_exact(&mut shared)?;
+            assert_eq!(shared, [0]);
+            socket.write_all(&[0, 32, 0, 32])?;
+            socket.write_all(&Vec::<u8>::from(PixelFormat::rgba()))?;
+            socket.write_all(b"\x00\x00\x00\x03Lab")?;
+            let mut setup = [0; 24];
+            socket.read_exact(&mut setup)?;
+            assert_eq!(&setup[4..6], &[8, 8]);
+            let mut encodings = vec![0; usize::from(setup[23]) * 4];
+            socket.read_exact(&mut encodings)?;
+            assert_eq!(&encodings[0..4], &16_i32.to_be_bytes());
+            assert_eq!(encodings.len(), 16);
+            socket.read_exact(&mut [0; 10])?;
+            socket.write_all(&[0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 7])?;
+            socket.write_all(b"\x03\0\0\0\0\0\0\x02ok")?;
+            socket.read_exact(&mut [0; 10])
+        });
+        let v = Viewer::start(&p, &egui::Context::default())?;
+        assert!(v.readonly && !v.accepts_files());
+        assert!(matches!(
+            v.rx.recv_timeout(Duration::from_secs(5))?,
+            Message::Name(_)
+        ));
+        assert!(matches!(
+            v.rx.recv_timeout(Duration::from_secs(5))?,
+            Message::Update(VncEvent::Text(_))
+        ));
+        assert_eq!(v.frame.lock().map_err(err)?.pixels[0], egui::Color32::RED);
+        server.join().map_err(|_| "fixture failed")??;
+        Ok(())
+    }
     #[test]
     fn vnc_refusal_is_distinct_from_network_failure()
     -> std::result::Result<(), Box<dyn std::error::Error>> {
@@ -516,6 +593,16 @@ mod tests {
             assert!(
                 encodings
                     .chunks_exact(4)
+                    .any(|v| v == (-26_i32).to_be_bytes())
+            );
+            assert!(
+                encodings
+                    .chunks_exact(4)
+                    .any(|v| v == (-239_i32).to_be_bytes())
+            );
+            assert!(
+                encodings
+                    .chunks_exact(4)
                     .any(|v| v == (-308_i32).to_be_bytes())
             );
             socket.read_exact(&mut [0; 10])?;
@@ -534,13 +621,50 @@ mod tests {
                 0, 0, 0, 2, 0, 1, 0, 0, 0, 10, 0, 2, 0, 0, 0, 7, 0x80, 80, 80, 80, 0, 12, 0, 0, 0,
                 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0,
             ])?;
+            // Deliver a Tight JPEG tile before the clipboard marker.
+            let mut jpeg = Vec::new();
+            image::codecs::jpeg::JpegEncoder::new(&mut jpeg)
+                .encode(&[64, 64, 64], 1, 1, image::ExtendedColorType::Rgb8)
+                .map_err(std::io::Error::other)?;
+            assert!((128..16384).contains(&jpeg.len()));
+            socket.write_all(&[
+                0,
+                0,
+                0,
+                1,
+                0,
+                15,
+                0,
+                0,
+                0,
+                1,
+                0,
+                1,
+                0,
+                0,
+                0,
+                7,
+                0x90,
+                (jpeg.len() as u8) | 0x80,
+                (jpeg.len() >> 7) as u8,
+            ])?;
+            socket.write_all(&jpeg)?;
             socket.write_all(b"\x03\0\0\0\0\0\0\x04read")?;
+            let mut transitions = 0;
             loop {
                 let mut code = [0];
                 socket.read_exact(&mut code)?;
                 match code[0] {
                     3 => socket.read_exact(&mut [0; 9])?,
+                    5 => {
+                        let mut event = [0; 5];
+                        socket.read_exact(&mut event)?;
+                        let mask = u8::from(transitions % 2 == 0);
+                        assert_eq!(event, [mask, 0, 23, 0, 12]);
+                        transitions += 1;
+                    }
                     6 => {
+                        assert_eq!(transitions, 200);
                         let mut copied = [0; 12];
                         socket.read_exact(&mut copied)?;
                         assert_eq!(&copied[7..], b"write");
@@ -550,7 +674,7 @@ mod tests {
                 }
             }
         });
-        let v = Viewer::start(&p, &egui::Context::default())?;
+        let mut v = Viewer::start(&p, &egui::Context::default())?;
         let mut name = false;
         loop {
             match v.rx.recv_timeout(Duration::from_secs(7))? {
@@ -576,10 +700,29 @@ mod tests {
             assert_eq!((layout[2].x, layout[2].width), (20, 12));
             assert_eq!(frame.pixels[1], egui::Color32::from_gray(80));
             assert_eq!(frame.pixels[12], frame.pixels[0]);
+            assert!(frame.pixels[15].r().abs_diff(64) <= 2);
             drop(frame);
         }
+        let started = Instant::now();
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(32., 32.));
+        let mut input = egui::InputState::default();
+        for _ in 0..100 {
+            for pressed in [true, false] {
+                input.events.push(egui::Event::PointerButton {
+                    pos: egui::pos2(23., 12.),
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+        }
+        v.pointer.handle(&v.tx, &input, rect, rect, rect);
         v.input(X11Event::CopyText("write".into()));
         server.join().map_err(|_| "fixture failed")??;
+        eprintln!(
+            "100 loopback clicks and clipboard message in {:?}",
+            started.elapsed()
+        );
         Ok(())
     }
 }

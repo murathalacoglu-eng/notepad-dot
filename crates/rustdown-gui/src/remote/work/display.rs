@@ -30,6 +30,9 @@ pub(super) struct Zoom {
     percent: u16, // zero fits the viewport
 }
 impl Zoom {
+    pub(super) const fn at(percent: u16) -> Self {
+        Self { percent }
+    }
     pub(super) fn step(&mut self, up: bool, available: Vec2, pixels: Vec2, ppp: f32) {
         let percent = if matches!(self.percent, 0 | u16::MAX) {
             let ratio = available / pixels;

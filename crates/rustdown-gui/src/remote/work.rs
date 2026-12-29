@@ -11,6 +11,7 @@ mod sites;
 mod transfer;
 pub(super) mod tree;
 mod viewer;
+mod vnc_options;
 use super::{Result, RustdownApp, err, vault};
 use crate::explorer::SidebarPage;
 use crate::win_ffi::workspace::{Rdp, Web, WebAction};
@@ -168,6 +169,8 @@ pub(crate) struct Profile {
     // Browser windows are opt-in, including profiles from before window support.
     #[serde(default, skip_serializing_if = "browser_window_default")]
     browser_taskbar: bool,
+    #[serde(skip_serializing_if = "vnc_options::Options::standard")]
+    vnc: vnc_options::Options,
     #[serde(skip_serializing_if = "Option::is_none")]
     resolution: Option<[u16; 2]>,
     #[serde(skip_serializing_if = "RdpColorDepth::is_default")]
@@ -269,6 +272,11 @@ impl Profile {
         Ok(p)
     }
     fn normalize(&mut self) -> Result<()> {
+        if self.kind != Kind::Vnc {
+            self.vnc = vnc_options::Options::default();
+        } else if !self.vnc.valid() {
+            return Err(invalid());
+        }
         if self.kind == Kind::Browser {
             self.taskbar = false;
         }

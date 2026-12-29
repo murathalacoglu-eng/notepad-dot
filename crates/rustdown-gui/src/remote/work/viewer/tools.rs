@@ -344,7 +344,7 @@ mod tests {
             zoom: super::super::Zoom::default(),
             screens: super::super::screens::Screens::default(),
             readonly: false,
-            buttons: 0,
+            pointer: super::super::pointer::Pointer::default(),
             mods: [false; 3],
             focus: false,
             clipboard: true,

@@ -57,6 +57,24 @@ Yedek FTP, FTPS, SFTP, SSH, RDP, VNC ve tarayıcı kayıtlarını, bağlantı ay
 
 **Parolalı yedek açık metindir.** Yalnızca güvenli bir ortamda saklayın. Aktarım bitince panodaki ve pano geçmişindeki kopyaları temizleyin. SSH özel anahtarlarını ayrıca taşıyın. SSH sunucu kimliği ve TLS sertifikası için güven kararlarını yeni bilgisayarda tekrar doğrulayın. WebView2'nin sakladığı web formu parolaları, çerezler ve açık oturumlar bu metne dahil edilmez.
 
+## VNC bağlantı ayarları
+
+**VNC → bağlantıya sağ tık → Düzenle → VNC · Görüntü, hız ve fare** yolunu izleyin. Açık oturumda kalem simgesini de kullanabilirsiniz. **Kaydet ve yeniden bağlan** yeni tercihleri o bilgisayara uygular.
+
+| Tercih | Ne zaman kullanılır? |
+| --- | --- |
+| Dengeli | İlk bağlantıda Tight, JPEG kalitesi 6 ve CopyRect kullanılır. Sıkıştırmayı sunucu belirler. |
+| Hızlı yerel ağ | Aynı ağdaki bilgisayarlarda sıkıştırma 1 ve JPEG kalitesi 8 ile başlayın. |
+| Düşük bant | Yavaş bağlantılarda sıkıştırma 7 ve JPEG kalitesi 3 ile başlayın. |
+
+Bu düğmeler yalnızca görüntü aktarımını ayarlar. Fare, erişim ve pano tercihlerinizi korur.
+
+- **Kodlama** için Tight, ZRLE veya Raw seçin. Raw sıkıştırma kullanmaz. Tight ile JPEG ve sıkıştırma düzeylerini 0–9 arasında ayrı ayrı ayarlayabilirsiniz. Daha yüksek JPEG kalitesi daha fazla ayrıntıyı korur. Sunucu bu tercihleri desteklediği ölçüde uygular.
+- **256 renk** açıldığında Tight yerine ZRLE istenir. Raw seçiliyse Raw korunur. Bu modda uzak imleci sunucu çizer. **CopyRect**, sunucunun ekranda zaten bulunan bölgeleri yeniden kullanmasına izin verir.
+- **Fare** bölümünde uzak imleci yerelde izleyebilir, sunucunun çizmesine bırakabilir veya gizleyebilirsiniz. Yerel gösterge için ok, nokta, küçük nokta veya gizli seçilebilir. Sunucu imleç biçimi gönderirse yerelde izleme modunda ok yerine bu biçim kullanılır. Sağ ve orta tuşların işlevleri değiştirilebilir.
+- **Görüntü** bölümünde pencereye sığdırabilir veya %25–250 arasında ölçek seçebilirsiniz. İsteğe bağlı olarak ekranı kaplayarak başlatabilir ya da sunucu zil gönderdiğinde küçültülmüş pencereyi geri getirebilirsiniz.
+- **Salt okunur** ile fare, klavye ve pano girişini durdurun. Pano için ayrıca bağlantı formundaki **Panoyu paylaş** seçeneğini kullanın. **Paylaşımlı oturum** varsayılan olarak açıktır. Kapatmak aynı sunucudaki diğer izleyicilerin bağlantısını kesebilir.
+
 ## Ekran boyutu ve monitör seçimi
 
 - RDP veya VNC araç çubuğunda **Sığdır → Akıllı boyut** ile görüntü pencere boyutunu izler ve en boy oranını korur. **Gerçek boyut (1:1)** seçeneği uzak ekranın bir pikselini yerel ekranda bir piksel olarak gösterir. Kaydırıcıyla %25 ile %250 arasında büyütüp küçültebilirsiniz. Görüntü pencereyi aştığında kaydırma çubuklarını kullanın.

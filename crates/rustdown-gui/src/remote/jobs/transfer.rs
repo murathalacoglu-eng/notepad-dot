@@ -419,7 +419,8 @@ mod tests {
             "sites":[{"site":"https://portal.invalid:8843","user":"demo","password":"test-site-only"}],
             "items":[
                 {"id":"rd","kind":"Rdp","host":"example.invalid","password":"test-rdp","remember":true,"taskbar":true},
-                {"id":"vn","kind":"Vnc","host":"example.invalid","password":"test-vnc","remember":true,"taskbar":false},
+                {"id":"vn","kind":"Vnc","host":"example.invalid","password":"test-vnc","remember":true,"taskbar":false,
+                 "vnc":{"jpeg":4,"compression":2,"swap":true,"scale":125,"readonly":true}},
                 {"id":"web","kind":"Browser","host":"https://example.invalid","password":"test-web","remember":true,"browser_taskbar":true},
                 {"id":"temp","kind":"Rdp","host":"example.invalid","password":"never-save","remember":false}
             ],
@@ -641,6 +642,12 @@ mod tests {
         let restored = serde_json::to_value(vault::load_store(&b.vault)?.1).map_err(err)?;
         assert_eq!(restored["items"][0]["taskbar"], true);
         assert_eq!(restored["items"][1]["taskbar"], false);
+        let options = &restored["items"][1]["vnc"];
+        assert_eq!(options["jpeg"], 4);
+        assert_eq!(options["compression"], 2);
+        assert_eq!(options["swap"], true);
+        assert_eq!(options["scale"], 125);
+        assert_eq!(options["readonly"], true);
         assert_eq!(restored["items"][2]["browser_taskbar"], true);
         assert_eq!(restored["sites"][0]["site"], "https://portal.invalid:8843");
         assert_eq!(restored["sites"][0]["user"], "demo");

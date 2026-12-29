@@ -24,7 +24,7 @@ pub(super) struct Desktop {
 impl Desktop {
     pub(super) fn new(p: &Profile) -> Self {
         let mut window = Self {
-            floating: true,
+            floating: p.kind != Kind::Vnc || !p.vnc.cover,
             ..Self::default()
         };
         window.refresh_icon(p);

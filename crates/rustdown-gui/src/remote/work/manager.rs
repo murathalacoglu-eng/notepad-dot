@@ -935,6 +935,9 @@ impl Workspace {
                                     ));
                             });
                         }
+                        if p.kind == Kind::Vnc {
+                            p.vnc.ui(ui);
+                        }
                         ui.weak(tr!("Notes", "Notlar"));
                         ui.add(
                             TextEdit::multiline(&mut p.notes)
@@ -957,7 +960,7 @@ impl Workspace {
                                 || ui.input_mut(|i| {
                                     i.consume_key(egui::Modifiers::CTRL, egui::Key::S)
                                 });
-                            let retry = p.kind == Kind::Rdp
+                            let retry = matches!(p.kind, Kind::Rdp | Kind::Vnc)
                                 && self.sessions.values().any(|s| s.profile.id == p.id);
                             let label = if retry {
                                 tr!("Save and reconnect", "Kaydet ve yeniden bağlan")
@@ -1152,7 +1155,7 @@ impl Workspace {
             self.edit_error.clear();
         }
         if let Some(p) = request {
-            let reconnect = p.kind == Kind::Rdp;
+            let reconnect = matches!(p.kind, Kind::Rdp | Kind::Vnc);
             self.request_connection(p, reconnect);
             ctx.request_repaint();
         }

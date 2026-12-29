@@ -1170,7 +1170,7 @@ impl RustdownApp {
                 .find_map(|(id, s)| s.matches(&p).then_some(*id))
                 .or_else(|| {
                     work.sessions.iter().find_map(|(id, s)| {
-                        (p.kind == Kind::Rdp
+                        (matches!(p.kind, Kind::Rdp | Kind::Vnc)
                             && s.profile.kind == p.kind
                             && s.profile.id == p.id
                             && (reconnect || !s.ready))
@@ -1261,6 +1261,15 @@ impl RustdownApp {
                 );
             }
             if s.ready && !s.recorded {
+                if s.profile.kind == Kind::Vnc
+                    && s.profile.vnc.cover
+                    && s.window.is_none()
+                    && *tab == id
+                    && work.fullscreen.is_none()
+                {
+                    work.expand = Some(id);
+                    ctx.request_repaint();
+                }
                 s.recorded = true;
                 work.book.record(&s.profile);
                 if s.profile.kind != Kind::Browser {
