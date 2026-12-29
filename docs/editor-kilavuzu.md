@@ -208,9 +208,29 @@ Gelişmiş arama belge, seçim, açık sekmeler veya klasörde çalışır. Sonu
 
 FTP, FTPS veya SFTP panelinde bir klasöre sağ tıklayıp **Yeni dosya** veya **Yeni klasör** seç. Açık dizinde oluşturmak için dizin yoluna ya da listenin boş alanına sağ tıkla. Yeni dosyanın adını yazıp **Kaydet** düğmesine tıkla veya Enter tuşuna bas. Yeni dosya sunucuda oluşturulur ve düzenlemek için açılır. Mevcut bir dosyayı değiştirmek için o dosyayı aç.
 
+## Adres çubuğu ve favoriler
+
+**Klasörler**, **FTP**, **FTPS** ve **SFTP** panellerinde adresin bir bölümüne tıklayarak doğrudan o klasöre gidebilirsin. Örneğin `D:\siteler\ornek-site` yolunda **siteler** adının sağındaki oka tıkla ve listeden başka bir proje seç. Uzun adreslerde **…** ile diğer üst klasörleri aç. Uzak klasörlerin listesi ok açılınca ilgili hesaptan istenir. Sunucuda listeleme izni gerekir. Listeyi açmak geçerli konumu değiştirmez.
+
+Yerel panelde **Alt+D** tuşlarına bas veya adresin sonundaki boşluğa tıkla. Yerel yol veya `\\sunucu\paylaşım` adresini yaz. Önerilerden bir klasör seçebilir, **Enter** ile gidebilir ya da **Esc** ile vazgeçebilirsin. Tam yolu kopyalamak için adrese sağ tıkla.
+
+**Üst klasör**, **Yenile**, **Favoriler** ve **…** araç çubuğunda yer alır. Klasör ağacında **Alt+Sol** ve **Alt+Sağ** ile oturum içindeki konumlara dönebilirsin. **… → Klasör görünümü** menüsünden gizli öğeleri, dosya uzantılarını, bağlantı çizgilerini, sabit favorileri ve alt klasör aramasını açıp kapatabilirsin. Aramayı temizlemek için imleç arama alanındayken **Esc** tuşuna bas.
+
+FTP, FTPS ve SFTP panellerinde ilk düğme üst klasörü açar. Yerel klasörlerde olduğu gibi yolu tıklayabilirsin. Başka bir yol yazmak için adresin sonundaki boşluğa tıkla veya **… → Adresi düzenle** seçeneğini kullan. Enter ile git, Esc ile vazgeç. Dosya ve klasör yükleme işlemlerine **…** menüsünden de ulaşabilirsin. Salt okunur hesaplarda yükleme ve yeni öğe oluşturma gösterilmez. Arama, sunucudan daha önce listelenen klasörlerde çalışır.
+
+## Favorileri düzenle
+
+**Klasörler** veya **FTP/SFTP** panelinde klasörü yıldıza sürükle ya da klasöre sağ tıklayıp **Favorilere ekle** seçeneğini kullan. Açık klasörü eklemek için yıldız menüsündeki ilk seçeneğe tıkla.
+
+**Yıldız → Favorileri yönet** penceresinde ilgili adın veya grubun üzerine tıklayıp yaz. Grup adını aynı verdiğin kayıtlar yıldız menüsünde bir araya gelir. **Sabitle** işaretli klasörler arama alanının altında tek tıkla açılır. Satırı solundan sürükleyerek veya oklarla taşı. Sıralamak için aramayı temizle.
+
+**Kaldır** yalnızca favori kaydını listeden çıkarır. Yanlışlıkla kaldırdıysan **Kaldırmayı geri al** seçeneğini kullan. **Kaydet** tüm düzenlemeleri uygular. **İptal** veya Esc bu penceredeki değişiklikleri bırakır. Uzak klasörler her sunucu hesabı için ayrı tutulur. Görünen adı değiştirmek yerel veya uzak klasörün adını değiştirmez.
+
 ## Klasörlerde seçim ve sürükleme
 
-Yerel veya FTP panelinde bir klasör seçip **★ → Favorilere ekle** seçeneğini kullan. Menüde eklenecek tam yolu görürsün. Bir dosya seçiliyse bulunduğu klasör, seçim yoksa panelin açık dizini eklenir. Sunucu favorileri her hesap için ayrı tutulur.
+**Klasörler** veya **FTP/SFTP** listesinde bir satırı seç. **S** tuşuna her basışında adı S ile başlayan bir sonraki dosya veya klasöre geçersin. Listenin sonunda başa dönersin. Hızlıca `si` yazarsan `siteler` gibi bu harflerle başlayan bir ad seçilir. Bir saniye bekleyince yeni bir arama başlar. Seçtiğini açmak için **Enter** tuşuna bas.
+
+Klasör ağacında **↑** ve **↓** tuşlarıyla bir satır seç. **→ Sağ ok** klasörü genişletir ve ilk öğeyi seçer. **← Sol ok** üst klasörü seçer. Listenin en üst düzeyinde sol ok, araç çubuğundaki **Üst klasör** düğmesiyle aynı işi yapar. Boş klasörde seçim yerinde kalır. Ok tuşlarıyla gezerken dosyalar açılmaz.
 
 **Ctrl** ile tek tek, **Shift** ile aralık seç. Boş alandan sürükleyerek birden fazla satırı işaretleyebilirsin. Klasör ağacında odak bir satırdayken aşağıdaki tuşları kullanabilirsin.
 
@@ -227,7 +247,7 @@ Yerel veya FTP panelinde bir klasör seçip **★ → Favorilere ekle** seçene�
 
 Yerel dosyayı aynı sürücüde taşırsın. Farklı sürücüye sürüklediğinde kopyalanır. **Ctrl** kopyalar, **Shift** taşır, **Alt** kısayol oluşturur. Sağ fare tuşuyla sürüklediğinde işlemi bıraktığın yerde seçebilirsin. Yeni kopyaları ve aynı sürücüde doğrudan taşınan öğeleri geri alabilirsin. Sonradan değiştirilmiş bir kopya geri alınırken silinmez. Birleştirme, üzerine yazma, silme ve sunucu işlemleri bu geçmişe girmez.
 
-Sürükleme sırasında renkli ipucunda işlemi ve hedefi kontrol et. Klasör satırı o klasörü, dosya satırı dosyanın bulunduğu klasörü, boş alan panelin kökünü hedefler. Kapalı klasörün üzerinde 700 ms bekleyince klasör genişler. Süreyi **★** menüsünden değiştirebilirsin. Aynı menüde favoriler ve son yerel hedefler bulunur.
+Sürükleme sırasında renkli ipucunda işlemi ve hedefi kontrol et. Klasör satırı o klasörü, dosya satırı dosyanın bulunduğu klasörü, boş alan panelin kökünü hedefler. Kapalı klasörün üzerinde 700 ms bekleyince klasör genişler. Süreyi **… → Klasör görünümü** menüsünden değiştirebilirsin. Son kullanılan yerel klasörleri yıldız menüsünde bulabilirsin.
 
 Yerel klasör ve sunucu arasında sürüklemek kaynağı korur. Tek dosyada **Shift** ile taşırsan ayrıca onay istenir. Kaynak ancak kopya SHA-256 ile doğrulandıktan sonra kaldırılır. Sunucudaki kaynak kalıcı olarak silinir. Klasörleri iki sistem arasında sürüklediğinde kaynak her zaman korunur.
 
@@ -273,7 +293,7 @@ Klasörler panelindeki **Ara** kutusuna dosya veya klasör adının bir bölüm�
 
 Örneğin `index.php` yazdığında her eşleşmenin altında klasör yolu görünür. Dosyayı açmak için adına veya yoluna tıkla. Bir klasör sonucuna tıkladığında ağaç o klasöre kadar genişler ve içeriği görünür. Aramayı temizleyip klasör ağacına dönmek için kutudayken **Esc** tuşuna bas veya **×** düğmesine tıkla.
 
-Arama, dosyaların içeriğini okumadan alt klasörleri tarar. Bağlantılı dizinleri, noktayla başlayan dizinleri ve derleme klasörlerini atlar. En fazla 2.000 eşleşme gösterir. Dosya içeriklerini taramak için **Ctrl+Alt+F3** ile gelişmiş aramayı aç.
+Arama, dosyaların içeriğini okumadan alt klasörleri tarar. Bağlantılı dizinleri ve derleme klasörlerini atlar. Gizli dosyalar kapalıyken noktayla başlayan dizinleri de atlar. En fazla 2.000 eşleşme gösterir. Dosya içeriklerini taramak için **Ctrl+Alt+F3** ile gelişmiş aramayı aç.
 
 ## Büyük dosyalar
 

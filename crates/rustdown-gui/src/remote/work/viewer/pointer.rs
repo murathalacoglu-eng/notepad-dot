@@ -144,6 +144,7 @@ impl Pointer {
         }
         let delta = input.raw_scroll_delta.y;
         if delta != 0.
+            && rect.height() <= visible.height() + 1.
             && let Some(p) = input.pointer.latest_pos().filter(|p| visible.contains(*p))
         {
             let at = screens::pointer(p, rect, crop);

@@ -1,7 +1,7 @@
 use super::{ExplorerCommand as Cmd, ExplorerTree, Row, RowKind};
 use crate::remote::{
     RemoteItem,
-    desktop::{Kind, Places, Request as Op, Task, delay},
+    desktop::{Kind, Places, Request as Op, Task},
     drag,
 };
 use eframe::egui::{self, Context, DragAndDrop, Id, Key, Rect, Response, Ui};
@@ -13,6 +13,7 @@ use std::{
 struct Selection {
     links: Vec<crate::remote::links::Link>,
     root: PathBuf,
+    favorites: Vec<PathBuf>,
     click_preview: bool,
     paths: HashSet<PathBuf>,
     anchor: Option<PathBuf>,
@@ -126,16 +127,13 @@ fn paste(dir: &Path) -> Option<Op> {
 pub(super) fn click_preview(ctx: &Context) -> bool {
     with(ctx, |s| s.click_preview)
 }
-pub(super) fn setup(
-    ui: &mut Ui,
-    tree: &ExplorerTree,
-    places: &mut Places,
-    out: &mut Vec<Cmd>,
-    click_preview: bool,
-) {
+pub(super) fn setup(ui: &mut Ui, tree: &ExplorerTree, places: &Places, click_preview: bool) {
     let root = tree.root();
     let count = with(ui.ctx(), |s| {
         s.click_preview = click_preview;
+        if s.favorites != places.favorites {
+            s.favorites.clone_from(&places.favorites);
+        }
         if s.links != places.links {
             s.links.clone_from(&places.links);
         }
@@ -152,80 +150,8 @@ pub(super) fn setup(
         }
         s.paths.len()
     });
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 3.;
-        for (label, tip, op) in [
-            ("←", tr!("Back", "Geri"), Some(Op::History(true))),
-            ("→", tr!("Forward", "İleri"), Some(Op::History(false))),
-            (
-                "↑",
-                tr!("Parent", "Üst klasör"),
-                root.parent().map(|p| Op::Navigate(p.to_owned())),
-            ),
-        ] {
-            let r = ui.small_button(label).on_hover_text(tip);
-            if let Some(op) = op {
-                if let Op::Navigate(dir) = &op {
-                    target(ui, r.rect, dir, out);
-                }
-                if r.clicked() {
-                    out.push(Cmd::Manage(op));
-                }
-            }
-        }
-        ui.menu_button("★", |ui| {
-            let focus = with(ui.ctx(), |s| {
-                s.focus.as_ref().filter(|p| s.paths.contains(*p)).cloned()
-            });
-            let favorite = favorite_dir(tree, focus.as_deref());
-            ui.add(
-                egui::Label::new(egui::RichText::new(favorite.display().to_string()).small())
-                    .truncate(),
-            )
-            .on_hover_text(favorite.display().to_string());
-            if crate::menu::Symbol::Favorite.row(
-                ui,
-                if places.favorites.iter().any(|p| p == favorite) {
-                    tr!("Remove favorite", "Favorilerden kaldır")
-                } else {
-                    tr!("Add favorite", "Favorilere ekle")
-                },
-            ) {
-                out.push(Cmd::Manage(Op::Favorite(favorite.to_owned())));
-            }
-            for (title, list) in [
-                (tr!("Favorites", "Favoriler"), &places.favorites),
-                (tr!("Recent targets", "Son hedefler"), &places.recent),
-            ] {
-                if !list.is_empty() {
-                    ui.separator();
-                    ui.weak(title);
-                }
-                for p in list {
-                    if crate::menu::Symbol::Folder.row(ui, &p.display().to_string()) {
-                        out.push(Cmd::Manage(Op::Navigate(p.clone())));
-                    }
-                }
-            }
-            ui.separator();
-            let mut ms = delay(places.delay_ms);
-            if ui
-                .add(
-                    egui::Slider::new(&mut ms, 250..=2000)
-                        .suffix(" ms")
-                        .text(tr!("Hover to expand", "Bekleyince genişlet")),
-                )
-                .changed()
-            {
-                places.delay_ms = ms;
-            }
-        })
-        .response
-        .on_hover_text(tr!(
-            "Favorites and drop settings",
-            "Favoriler ve bırakma ayarları"
-        ));
-        if count > 1 {
+    if count > 1 {
+        ui.horizontal(|ui| {
             let (total, pending) = with(ui.ctx(), |s| {
                 let pending = if s.size.is_none() {
                     Some(roots(&s.paths))
@@ -270,27 +196,8 @@ pub(super) fn setup(
                 "Selected files, excluding folder contents",
                 "Seçili dosyalar, klasör içerikleri hariç"
             ));
-        } else {
-            ui.menu_button("…", |ui| {
-                let mut input = ui
-                    .data(|d| d.get_temp::<String>(Id::new("local_address")))
-                    .unwrap_or_else(|| root.display().to_string());
-                let edit = ui.text_edit_singleline(&mut input);
-                if edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                    out.push(Cmd::Manage(Op::Navigate(PathBuf::from(&input))));
-                    ui.close();
-                }
-                ui.data_mut(|d| d.insert_temp(Id::new("local_address"), input));
-                for ancestor in root.ancestors() {
-                    if crate::menu::Symbol::Folder.row(ui, &ancestor.display().to_string()) {
-                        out.push(Cmd::Manage(Op::Navigate(ancestor.to_owned())));
-                    }
-                }
-            })
-            .response
-            .on_hover_text(tr!("Go to path", "Yola git"));
-        }
-    });
+        });
+    }
 }
 pub(crate) fn retain_visible(ctx: &Context, rows: &[Row]) {
     with(ctx, |s| {
@@ -421,6 +328,99 @@ pub(crate) fn focused(ctx: &Context) -> bool {
         || with(ctx, |s| s.focus.as_deref().map(id))
             .is_some_and(|row| ctx.memory(|m| m.has_focus(row)))
 }
+pub(super) fn tree_navigation(
+    ui: &Ui,
+    tree: &mut ExplorerTree,
+    show_all: bool,
+    out: &mut Vec<Cmd>,
+) {
+    use super::tree_keys::{self, Step};
+    let ctx = ui.ctx();
+    let scope = Id::new("local_child_focus");
+    let Some(step) = tree_keys::take(ui, scope, || with(ctx, |s| s.focus.as_deref().map(id)))
+    else {
+        return;
+    };
+    let Some(path) = with(ctx, |s| s.focus.clone()) else {
+        return;
+    };
+    let Some(index) = tree
+        .rows()
+        .iter()
+        .position(|r| r.is_entry() && r.path == path)
+    else {
+        return;
+    };
+    let row = &tree.rows()[index];
+    let target = if step == Step::Previous {
+        tree.rows()[..index].iter().rev().find(|r| r.is_entry())
+    } else if step == Step::Next {
+        tree.rows()[index + 1..].iter().find(|r| r.is_entry())
+    } else if step == Step::Parent {
+        if row.depth == 0 {
+            if let Some(parent) = tree.root().parent() {
+                out.push(Cmd::Manage(Op::Navigate(parent.to_owned())));
+            }
+            return;
+        }
+        tree.rows()[..index]
+            .iter()
+            .rev()
+            .find(|r| r.depth < row.depth)
+    } else {
+        let RowKind::Folder { expanded } = row.kind else {
+            return;
+        };
+        if !expanded {
+            if step == Step::Loaded {
+                return;
+            }
+            tree.expand(&path);
+            tree.prepare_rows(show_all);
+        }
+        let child = tree.rows().get(index + 1);
+        if child.is_some_and(|r| matches!(r.kind, RowKind::Loading) && r.path == path) {
+            tree_keys::wait(ui, scope, id(&path));
+            return;
+        }
+        child.filter(|r| r.is_entry() && r.path.parent() == Some(&path))
+    };
+    if let Some(target) = target {
+        focus_row(ctx, tree.rows(), &target.path);
+        tree.scroll_row(target.path.clone());
+    }
+}
+
+fn focus_row(ctx: &Context, rows: &[Row], path: &Path) {
+    with(ctx, |s| select(s, rows, path, false, false));
+    ctx.memory_mut(|m| m.request_focus(id(path)));
+}
+
+pub(super) fn typeahead(ui: &Ui, scope: Id, rows: &[Row]) -> Option<usize> {
+    use super::typeahead::{self, Start};
+    let ctx = ui.ctx();
+    let index = typeahead::pick(
+        ui,
+        scope,
+        rows.len(),
+        |focus| {
+            if root_focused(ctx) || focus == Id::new("desktop_empty") {
+                return Some(Start::Top);
+            }
+            let path = with(ctx, |s| s.focus.clone())?;
+            if focus != id(&path) {
+                return None;
+            }
+            rows.iter()
+                .position(|r| r.is_entry() && r.path == path)
+                .map(Start::Row)
+        },
+        |i| rows[i].is_entry().then_some(rows[i].name.as_str()),
+    )?;
+    focus_row(ctx, rows, &rows[index].path);
+    Some(index)
+}
+
 pub(crate) fn keys(
     ctx: &Context,
     tree: &ExplorerTree,
@@ -458,8 +458,11 @@ pub(crate) fn keys(
                     || (m.ctrl && m.shift && *key == Key::N)
                     || matches!(
                         key,
-                        Key::Escape | Key::Enter | Key::ArrowUp | Key::ArrowDown | Key::Delete
+                        Key::Escape | Key::Enter | Key::Delete
                     )
+                    // Plain arrows in the tree are handled together in tree_navigation.
+                    || (matches!(key, Key::ArrowUp | Key::ArrowDown)
+                        && (root || !m.is_none() || search.visible_rows().is_some()))
                     || (m.alt && matches!(key, Key::ArrowLeft | Key::ArrowRight)) =>
                 {
                     *key
@@ -485,6 +488,14 @@ pub(crate) fn keys(
         }
     }
     let k = key?;
+    if matches!(
+        k,
+        Key::ArrowUp | Key::ArrowDown | Key::ArrowLeft | Key::ArrowRight
+    ) {
+        // Consuming the key doesn't cancel egui's end-of-frame focus jump.
+        // Otherwise the next arrow goes to a different row than the selection.
+        ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+    }
     if root {
         return Some(if k == Key::V {
             paste(tree.root()).map_or(Cmd::Handled, Cmd::Manage)
@@ -633,6 +644,18 @@ pub(super) fn menu(ui: &mut Ui, p: &Path, dir: &Path, is_folder: bool, out: &mut
     {
         out.push(Cmd::Manage(Op::Remove(list, false)));
     }
+    if is_folder
+        && Symbol::Favorite.row(
+            ui,
+            if with(ui.ctx(), |s| s.favorites.iter().any(|p| p == dir)) {
+                tr!("Remove favorite", "Favorilerden kaldır")
+            } else {
+                tr!("Add favorite", "Favorilere ekle")
+            },
+        )
+    {
+        out.push(Cmd::Manage(Op::Favorite(dir.to_owned())));
+    }
     separator(ui);
     crate::menu::submenu(ui, tr!("More", "Diğer"), |ui| {
         if Symbol::Copy.row(ui, tr!("Copy name", "Adı kopyala")) {
@@ -651,9 +674,6 @@ pub(super) fn menu(ui: &mut Ui, p: &Path, dir: &Path, is_folder: bool, out: &mut
         separator(ui);
         if Symbol::Terminal.row(ui, tr!("Open terminal here", "Burada terminal aç")) {
             out.push(Cmd::Manage(Op::Terminal(dir.to_owned())));
-        }
-        if Symbol::Favorite.row(ui, tr!("Toggle favorite", "Favori durumunu değiştir")) {
-            out.push(Cmd::Manage(Op::Favorite(dir.to_owned())));
         }
         if Symbol::Info.row(ui, tr!("Properties", "Özellikler")) {
             out.push(Cmd::Manage(Op::Properties(p.to_owned())));
@@ -676,6 +696,23 @@ pub(super) fn target(ui: &Ui, rect: Rect, dir: &Path, out: &mut Vec<Cmd>) {
         return;
     }
     let release = ctx.input(|i| i.pointer.primary_released() || i.pointer.secondary_released());
+    if let Some(payload) = DragAndDrop::payload::<crate::remote::work::VncDrag>(ctx)
+        && payload.right
+    {
+        drag::hint(
+            ui,
+            rect,
+            Kind::Copy,
+            &dir.display().to_string(),
+            payload.count,
+        );
+        if release {
+            ctx.data_mut(|d| d.insert_temp(payload.id.with("vnc-local-target"), dir.to_owned()));
+            DragAndDrop::clear_payload(ctx);
+            ctx.request_repaint();
+        }
+        return;
+    }
     if let Some(path) = DragAndDrop::payload::<PathBuf>(ctx) {
         let paths = paths(ctx, &path);
         let kind = ctx.input(|i| {

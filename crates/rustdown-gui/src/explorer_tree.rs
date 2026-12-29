@@ -18,7 +18,7 @@ use eframe::egui;
 use notify::{Event, EventKind, RecursiveMode, Watcher};
 
 use crate::{
-    explorer_fs::{Listing, display_path, is_visible_relative_path, read_listing},
+    explorer_fs::{Listing, display_path, is_visible_relative_path, list_with},
     tab::canonical_path,
 };
 
@@ -78,6 +78,7 @@ struct ListingResult {
     dir: PathBuf,
     id: u64,
     listing: Listing,
+    missing: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -98,6 +99,8 @@ struct RootWatch {
 
 #[allow(clippy::struct_excessive_bools)]
 pub(crate) struct ExplorerTree {
+    options: (bool, crate::explorer_ui::navigation::Order),
+    pub(crate) restore_offset: Option<f32>,
     /// The folder as the user chose it (absolute, no verbatim prefix).
     /// Every row path is this joined with entry names.
     root: PathBuf,
@@ -149,6 +152,8 @@ impl ExplorerTree {
         let mut tree = Self {
             root,
             canonical_root,
+            options: Default::default(),
+            restore_offset: None,
             listings: HashMap::new(),
             requests: HashMap::new(),
             next_request_id: 0,
@@ -218,7 +223,18 @@ impl ExplorerTree {
     // ── Loading ─────────────────────────────────────────────────────────
 
     /// Read `dirs` on a background thread (one thread per batch).
+    pub(crate) fn configure(&mut self, view: &crate::explorer_ui::navigation::View) {
+        let next = (view.hidden, view.order);
+        if self.options != next {
+            self.options = next;
+            self.requests.clear();
+            self.listings.clear();
+            self.rows_valid = false;
+            self.request(vec![self.root.clone()]);
+        }
+    }
     fn request(&mut self, dirs: Vec<PathBuf>) {
+        let (hidden, order) = self.options;
         if dirs.is_empty() {
             return;
         }
@@ -235,8 +251,17 @@ impl ExplorerTree {
             .name("explorer-list".to_owned())
             .spawn(move || {
                 for (dir, id) in batch {
-                    let listing = read_listing(&dir);
-                    if tx.send(ListingResult { dir, id, listing }).is_err() {
+                    let listing = list_with(&dir, hidden, order);
+                    let missing = listing.is_err() && !dir.is_dir();
+                    if tx
+                        .send(ListingResult {
+                            dir,
+                            id,
+                            listing,
+                            missing,
+                        })
+                        .is_err()
+                    {
                         return;
                     }
                     if let Some(ctx) = &repaint {
@@ -265,8 +290,8 @@ impl ExplorerTree {
             return; // superseded by a newer request, or no longer wanted
         }
         self.requests.remove(&result.dir);
-        if result.dir == self.root && result.listing.is_err() && !self.root.is_dir() {
-            self.root_missing = true;
+        if result.dir == self.root {
+            self.root_missing = result.missing;
         }
         self.listings.insert(result.dir, result.listing);
         self.rows_valid = false;
@@ -451,7 +476,11 @@ impl ExplorerTree {
 
     /// Mark the root missing if it no longer exists.
     pub(crate) fn check_root(&mut self) {
-        if !self.root.is_dir() {
+        if self.repaint.is_some() {
+            if !self.requests.contains_key(&self.root) {
+                self.request(vec![self.root.clone()]);
+            }
+        } else if !self.root.is_dir() {
             self.root_missing = true;
         }
     }
@@ -461,7 +490,7 @@ impl ExplorerTree {
     /// Manual refresh: re-check the root, re-read every shown folder, drop
     /// hidden cached ones, and restart live refresh if it had stopped.
     pub(crate) fn refresh_all(&mut self) {
-        self.root_missing = !self.root.is_dir();
+        self.root_missing = self.repaint.is_none() && !self.root.is_dir();
         if self.root_missing {
             return;
         }
@@ -552,7 +581,8 @@ impl ExplorerTree {
                 .ok()?
                 .to_path_buf(),
         };
-        (!rel.as_os_str().is_empty() && is_visible_relative_path(&rel)).then(|| self.root.join(rel))
+        (!rel.as_os_str().is_empty() && (self.options.0 || is_visible_relative_path(&rel)))
+            .then(|| self.root.join(rel))
     }
 
     /// Highlight `target` (a row path from [`Self::tree_path_for`]), expand
@@ -891,6 +921,7 @@ mod tests {
             dir: dir.clone(),
             id: 98,
             listing: Ok(Vec::new()),
+            missing: false,
         });
         assert!(
             tree.listings
@@ -901,6 +932,7 @@ mod tests {
             dir: dir.clone(),
             id: 99,
             listing: Ok(Vec::new()),
+            missing: false,
         });
         tree.prepare_rows(false);
         assert_eq!(names(&tree), ["(empty)"]);

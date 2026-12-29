@@ -1,12 +1,12 @@
 [workspace]
-exclude = ["vendor/winrust/common", "vendor/winrust/search"]
+exclude = ["vendor/winrust/common", "vendor/winrust/search", "vendor/vnc-rs"]
 resolver = "3"
 members = [
   "crates/rustdown-gui",
 ]
 
 [workspace.package]
-version = "2.4.2"
+version = "2.4.7"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/murathalacoglu-eng/notepad-dot"

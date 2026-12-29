@@ -127,7 +127,16 @@ pub(crate) fn is_visible_relative_path(rel: &Path) -> bool {
 
 /// Read one directory: skips dot entries, heavy folders and (on Windows)
 /// Hidden / System entries; sorts folders first, natural order.
+#[cfg(test)]
 pub(crate) fn read_listing(dir: &Path) -> Listing {
+    list_with(dir, false, crate::explorer_ui::navigation::Order::Name)
+}
+pub(crate) fn list_with(
+    dir: &Path,
+    hidden: bool,
+    order: crate::explorer_ui::navigation::Order,
+) -> Listing {
+    use crate::explorer_ui::navigation::Order;
     let read = fs::read_dir(dir).map_err(|err| listing_error_message(&err))?;
     let mut entries = Vec::new();
     for item in read {
@@ -137,7 +146,7 @@ pub(crate) fn read_listing(dir: &Path) -> Listing {
         };
         let file_name = item.file_name();
         let name = file_name.to_string_lossy();
-        if is_hidden_or_system(&item) {
+        if is_hidden_or_system(&item, hidden) {
             continue;
         }
         let path = item.path();
@@ -147,8 +156,9 @@ pub(crate) fn read_listing(dir: &Path) -> Listing {
             Ok(kind) => kind.is_dir(),
             Err(_) => continue,
         };
-        if (is_dir && is_heavy_dir_name(&name))
-            || (is_dot_name(&name) && (is_dir || !crate::is_text_path(&path)))
+        if !hidden
+            && ((is_dir && is_heavy_dir_name(&name))
+                || (is_dot_name(&name) && (is_dir || !crate::is_text_path(&path))))
         {
             continue;
         }
@@ -160,7 +170,26 @@ pub(crate) fn read_listing(dir: &Path) -> Listing {
             is_markdown,
         });
     }
-    sort_entries(&mut entries);
+    match order {
+        Order::Name => sort_entries(&mut entries),
+        Order::Reverse => entries.sort_by(|a, b| {
+            b.is_dir
+                .cmp(&a.is_dir)
+                .then_with(|| natural_cmp(&b.name, &a.name))
+        }),
+        Order::Type => entries.sort_by(|a, b| {
+            b.is_dir
+                .cmp(&a.is_dir)
+                .then_with(|| {
+                    if a.is_dir {
+                        std::cmp::Ordering::Equal
+                    } else {
+                        a.path.extension().cmp(&b.path.extension())
+                    }
+                })
+                .then_with(|| natural_cmp(&a.name, &b.name))
+        }),
+    }
     Ok(entries)
 }
 
@@ -175,19 +204,25 @@ pub(crate) fn listing_error_message(err: &io::Error) -> String {
 }
 
 #[cfg(windows)]
-fn is_hidden_or_system(entry: &fs::DirEntry) -> bool {
+fn is_hidden_or_system(entry: &fs::DirEntry, show: bool) -> bool {
     use std::os::windows::fs::MetadataExt;
     const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
     const FILE_ATTRIBUTE_SYSTEM: u32 = 0x4;
     // `DirEntry::metadata` comes from the directory enumeration on Windows,
     // so this costs no extra system call.
     entry.metadata().is_ok_and(|metadata| {
-        metadata.file_attributes() & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) != 0
+        metadata.file_attributes()
+            & (if show {
+                FILE_ATTRIBUTE_SYSTEM
+            } else {
+                FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM
+            })
+            != 0
     })
 }
 
 #[cfg(not(windows))]
-const fn is_hidden_or_system(_entry: &fs::DirEntry) -> bool {
+const fn is_hidden_or_system(_entry: &fs::DirEntry, _show: bool) -> bool {
     false
 }
 

@@ -46,7 +46,7 @@ thread_local! {
     static LISTENING:Cell<bool>=const{Cell::new(false)};
     static RESULT:RefCell<Option<mpsc::Receiver<Result<String,String>>>>=const{RefCell::new(None)};
 }
-fn owner() -> HWND {
+pub(super) fn owner() -> HWND {
     MAIN.get() as HWND
 }
 pub(crate) fn registered(i: usize) -> bool {

@@ -1,5 +1,5 @@
-//! An immediate native viewport borrows the existing session. The document
-//! strip and the detached desktop never own the same session at once.
+//! Active VNC windows repaint independently. Native child controls and the
+//! initial window binding still run synchronously on the owning GUI thread.
 use super::{
     Context, Dialog, Engine, Key, Kind, Profile, RustdownApp, Session, SidebarPage, Tab, Web, egui,
 };
@@ -13,6 +13,8 @@ use super::super::rdp_bar::{Action, Mode};
 
 #[derive(Default)]
 pub(super) struct Desktop {
+    feedback: Arc<std::sync::Mutex<Action>>,
+    last_view: Option<(bool, bool)>,
     host: Option<Window>,
     icon: Arc<egui::IconData>,
     keys: Option<crate::win_ffi::LocalKey>,
@@ -64,6 +66,59 @@ impl Desktop {
             .with_decorations(false)
             .with_inner_size([960., 600.])
             .with_min_inner_size([420., 260.]);
+        if !self.docking
+            && let Some(host) = self.host.as_ref()
+            && let Some(session) = app.remote.work.sessions.get(&id)
+            && session.ready
+            && let Engine::Vnc(viewer) = &session.engine
+            && viewer.healthy()
+        {
+            let action = std::mem::take(&mut *self.feedback.lock().map_err(super::err)?);
+            if action == Action::Toggle {
+                if host.fit(host.0, self.floating) {
+                    self.floating = !self.floating;
+                }
+            } else if matches!(action, Action::Close | Action::Dock) {
+                viewer.lock().target(egui::ViewportId::ROOT);
+                return Ok(action);
+            }
+            let blocked = app.remote.work.modal() || action == Action::Edit;
+            let floating = self.floating;
+            let redraw =
+                viewer.lock().target(viewport) || self.last_view != Some((blocked, floating));
+            self.last_view = Some((blocked, floating));
+            let feedback = Arc::clone(&self.feedback);
+            let weak = Arc::downgrade(&viewer.0);
+            let profile = session.profile.public_copy();
+            root.show_viewport_deferred(viewport, builder, move |ctx, _| {
+                let Some(shared) = weak.upgrade() else {
+                    return;
+                };
+                let mut v = shared
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let action = render_vnc(ctx, &mut v, &profile, floating, blocked);
+                let notify = action != Action::Stay || !v.error.is_empty();
+                drop(v);
+                if notify {
+                    if action != Action::Stay
+                        && let Ok(mut pending) = feedback.lock()
+                    {
+                        *pending = action;
+                    }
+                    ctx.request_repaint_of(egui::ViewportId::ROOT);
+                }
+            });
+            if redraw {
+                root.request_repaint_of(viewport);
+            }
+            return Ok(if action == Action::Edit {
+                action
+            } else {
+                Action::Stay
+            });
+        }
+        self.last_view = None;
         root.show_viewport_immediate(viewport, builder, |ctx, _| {
             if self.host.is_none() {
                 let mut host = Window::bind(&title, id)?;
@@ -160,7 +215,7 @@ impl Desktop {
                                 if blocked {
                                     ui.disable();
                                 }
-                                v.show(ui);
+                                v.lock().show(ui);
                             }
                             Engine::Failed(problem) => {
                                 let problem = problem.clone();
@@ -329,6 +384,54 @@ impl Desktop {
     }
 }
 
+fn render_vnc(
+    ctx: &Context,
+    v: &mut super::viewer::Viewer,
+    profile: &Profile,
+    floating: bool,
+    blocked: bool,
+) -> Action {
+    if ctx.input(|i| i.viewport().close_requested()) {
+        return Action::Close;
+    }
+    let toggle = ctx.input_mut(|i| {
+        i.consume_key(egui::Modifiers::NONE, Key::F11)
+            || !v.files.visible && !floating && i.consume_key(egui::Modifiers::NONE, Key::Escape)
+            || i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::ALT, Key::Enter)
+    });
+    v.poll(ctx, !blocked);
+    let mode = if floating { Mode::Window } else { Mode::Cover };
+    let mut stretch = false;
+    let action = super::rdp_bar::show(ctx, profile, Some(v), &mut stretch, mode);
+    let margin = if floating {
+        crate::title_bar::show_resize_edges(ctx);
+        egui::Margin {
+            top: 0,
+            left: 5,
+            right: 5,
+            bottom: 5,
+        }
+    } else {
+        egui::Margin::ZERO
+    };
+    egui::CentralPanel::default()
+        .frame(
+            egui::Frame::NONE
+                .fill(egui::Color32::BLACK)
+                .inner_margin(margin),
+        )
+        .show(ctx, |ui| {
+            if blocked {
+                ui.disable();
+            }
+            v.show(ui);
+        });
+    if toggle && action == Action::Stay {
+        Action::Toggle
+    } else {
+        action
+    }
+}
 fn activate_editor(parent: isize) {
     if !tray::restore(parent) {
         Window::focus(parent);
@@ -417,15 +520,6 @@ impl RustdownApp {
                 continue;
             };
             let action = window.show(ctx, parent, id, self);
-            if let Some(s) = self.remote.work.sessions.get_mut(&id)
-                && let Engine::Vnc(v) = &mut s.engine
-                && let Some(files) = v.take_files()
-            {
-                let host = s.profile.host.clone();
-                self.remote.desktop_drop(ctx, Kind::Vnc, host, files);
-                self.remote.work.return_to_window = Some(id);
-                activate_editor(parent);
-            }
             match action {
                 Ok(Action::Close) => {
                     if let Some(s) = self.remote.work.sessions.remove(&id)
@@ -475,6 +569,71 @@ impl RustdownApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn deferred_vnc_window_tracks_resize_and_clicks_without_redrawing_editor() -> Result<(), String>
+    {
+        use crate::test_harness::{Harness, find_text};
+        let ctx = Harness::new().ctx;
+        ctx.set_embed_viewports(false);
+        let id = egui::ViewportId::from_hash_of("vnc-render-test");
+        let profile = Profile::quick(Kind::Vnc, "demo.invalid")?;
+        let (viewer, mut rx) = super::super::viewer::fixture(&ctx);
+        assert!(viewer.target(id));
+        let shared = Arc::new(std::sync::Mutex::new(viewer));
+        let output = ctx.run(crate::diagnostics::diagnostics_raw_input(), |root| {
+            let viewer = Arc::clone(&shared);
+            let profile = profile.clone();
+            root.show_viewport_deferred(id, egui::ViewportBuilder::default(), move |ctx, _| {
+                let mut v = viewer
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                render_vnc(ctx, &mut v, &profile, true, false);
+            });
+        });
+        let callback = output.viewport_output[&id]
+            .viewport_ui_cb
+            .as_ref()
+            .ok_or("deferred")?;
+        for width in [480., 1280., 720.] {
+            let pos = egui::pos2(width * 0.5, 240.);
+            for pass in 0..4 {
+                let mut raw = crate::diagnostics::diagnostics_raw_input();
+                raw.focused = true;
+                raw.viewport_id = id;
+                raw.viewports.entry(id).or_default().parent = Some(egui::ViewportId::ROOT);
+                raw.screen_rect = Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 460.),
+                ));
+                if pass == 0 {
+                    raw.events.push(egui::Event::PointerMoved(pos));
+                }
+                if pass >= 2 {
+                    raw.events.push(egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: pass == 2,
+                        modifiers: egui::Modifiers::NONE,
+                    });
+                }
+                let out = ctx.run(raw, |ctx| callback(ctx));
+                if pass == 1 {
+                    assert!(
+                        find_text(&out, "A").is_some(),
+                        "missing auto button at {width}"
+                    );
+                }
+            }
+            let mut masks = vec![];
+            while let Ok(event) = rx.try_recv() {
+                if let vnc::X11Event::PointerEvent(p) = event {
+                    masks.push(p.bottons);
+                }
+            }
+            assert_eq!(masks, [1, 0]);
+        }
+        Ok(())
+    }
     #[test]
     fn right_caption_controls_only_its_desktop() -> Result<(), String> {
         use crate::test_harness::{Harness, commands};

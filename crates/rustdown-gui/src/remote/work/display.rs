@@ -33,6 +33,18 @@ impl Zoom {
     pub(super) const fn at(percent: u16) -> Self {
         Self { percent }
     }
+    pub(super) fn auto_button(&mut self, ui: &mut Ui) {
+        if ui
+            .selectable_label(self.percent == 0, egui::RichText::new("A").strong())
+            .on_hover_text(tr!(
+                "Auto fit to window",
+                "Otomatik olarak pencereye sığdır"
+            ))
+            .clicked()
+        {
+            self.percent = 0;
+        }
+    }
     pub(super) fn step(&mut self, up: bool, available: Vec2, pixels: Vec2, ppp: f32) {
         let percent = if matches!(self.percent, 0 | u16::MAX) {
             let ratio = available / pixels;
@@ -130,6 +142,15 @@ impl Zoom {
         }
     }
     pub(super) fn show(self, ui: &mut Ui, pixels: Vec2, draw: impl FnOnce(&mut Ui, Rect)) {
+        self.canvas(ui, pixels, false, draw);
+    }
+    pub(super) fn canvas(
+        self,
+        ui: &mut Ui,
+        pixels: Vec2,
+        wheel: bool,
+        draw: impl FnOnce(&mut Ui, Rect),
+    ) {
         let area = ui.available_rect_before_wrap();
         if !area.is_positive() || pixels.x <= 0. || pixels.y <= 0. {
             return;
@@ -141,7 +162,9 @@ impl Zoom {
         }
         // Native RDP children paint above egui. Reserve physical space so
         // the enlarged image cannot cover floating scrollbars.
-        ui.style_mut().spacing.scroll = egui::style::ScrollStyle::solid();
+        let mut scroll = egui::style::ScrollStyle::solid();
+        scroll.bar_width = 14.;
+        ui.style_mut().spacing.scroll = scroll;
         ui.visuals_mut().clip_rect_margin = 0.;
         egui::ScrollArea::both()
             .id_salt((
@@ -151,7 +174,10 @@ impl Zoom {
                 pixels.y as u32,
             ))
             .auto_shrink([false, false])
-            .scroll_source(egui::scroll_area::ScrollSource::SCROLL_BAR)
+            .scroll_source(egui::scroll_area::ScrollSource {
+                mouse_wheel: wheel,
+                ..egui::scroll_area::ScrollSource::SCROLL_BAR
+            })
             .show_viewport(ui, |ui, view| {
                 let origin = ui.min_rect().min;
                 ui.set_min_size(size);
@@ -164,6 +190,59 @@ impl Zoom {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn enlarged_desktop_scrolls_locally_then_auto_fits_again() -> Result<(), String> {
+        use crate::test_harness::{Harness, find_text};
+        let ctx = Harness::new().ctx;
+        let mut zoom = Zoom::at(150);
+        let mut draw = |events| {
+            let mut input = crate::diagnostics::diagnostics_raw_input();
+            input.screen_rect = Some(Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(640., 400.),
+            ));
+            input.events = events;
+            let mut view = Rect::NOTHING;
+            let out = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    zoom.auto_button(ui);
+                    zoom.canvas(ui, egui::vec2(1920., 1080.), true, |ui, rect| {
+                        view = rect;
+                        ui.allocate_rect(rect, egui::Sense::click_and_drag());
+                    });
+                });
+            });
+            (out, view)
+        };
+        draw(vec![]);
+        let (out, first) = draw(vec![]);
+        let button = find_text(&out, "A").ok_or("auto button")?.center();
+        let pointer = egui::pos2(100., 100.);
+        draw(vec![
+            egui::Event::PointerMoved(pointer),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0., -100.),
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]);
+        let (_, scrolled) = draw(vec![]);
+        assert!(scrolled.top() < first.top());
+        for pressed in [true, false] {
+            draw(vec![
+                egui::Event::PointerMoved(button),
+                egui::Event::PointerButton {
+                    pos: button,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]);
+        }
+        let (_, fit) = draw(vec![]);
+        assert!(fit.left() >= 0. && fit.top() >= 0. && fit.right() <= 640. && fit.bottom() <= 400.);
+        Ok(())
+    }
     #[test]
     fn automatic_desktop_uses_physical_monitor_pixels_even_in_a_small_split_pane() {
         let pane = egui::vec2(600., 400.);

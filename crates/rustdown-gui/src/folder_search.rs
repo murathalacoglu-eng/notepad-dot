@@ -20,6 +20,7 @@ use std::{
 type SearchBatch = (bool, Result<files::Report, String>);
 #[derive(Default)]
 pub(crate) struct Search {
+    options: (bool, bool),
     focus: bool,
     scope: Option<PathBuf>,
     query: String,
@@ -70,6 +71,12 @@ impl Search {
         *self = Self::default();
     }
 
+    pub(crate) fn options(&mut self, hidden: bool, shallow: bool) {
+        if self.options != (hidden, shallow) {
+            self.options = (hidden, shallow);
+            self.refresh();
+        }
+    }
     pub(crate) fn refresh(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
         self.rx = None;
@@ -91,8 +98,9 @@ impl Search {
             self.cancel = Arc::default();
             let cancel = self.cancel.clone();
             let wake = ctx.clone();
+            let options = self.options;
             std::thread::spawn(move || {
-                let result = files::stream(&folder, &query, &cancel, |batch| {
+                let result = files::stream(&folder, &query, &cancel, options, |batch| {
                     if tx.send((false, Ok(batch))).is_ok() {
                         wake.request_repaint();
                     }
@@ -137,9 +145,10 @@ impl Search {
         ui: &mut egui::Ui,
         root: &Path,
         out: &mut Vec<ExplorerCommand>,
+        pins: impl FnOnce(&mut egui::Ui, &mut Vec<ExplorerCommand>),
     ) -> bool {
         let field = egui::Id::new(FIELD);
-        let edit = explorer_ui::name_filter(ui, field, &mut self.query, None);
+        let edit = explorer_ui::folder_filter(ui, field, &mut self.query);
         if std::mem::take(&mut self.focus) {
             edit.request_focus();
         }
@@ -164,6 +173,7 @@ impl Search {
                     .on_hover_text(label);
             });
         }
+        pins(ui, out);
         ui.separator();
         if self.query.trim().is_empty() {
             return false;
@@ -189,7 +199,7 @@ impl Search {
                     if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                         out.push(report.rows[0].open_result());
                     }
-                    explorer_ui::name_results(ui, root, &report.rows, out);
+                    explorer_ui::name_results(ui, root, &report.rows, out, self.query.trim());
                 }
             }
         }

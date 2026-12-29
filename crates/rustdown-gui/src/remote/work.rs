@@ -12,6 +12,12 @@ mod transfer;
 pub(super) mod tree;
 mod viewer;
 mod vnc_options;
+#[derive(Clone)]
+pub(crate) struct VncDrag {
+    pub right: bool,
+    pub id: egui::Id,
+    pub count: usize,
+}
 use super::{Result, RustdownApp, err, vault};
 use crate::explorer::SidebarPage;
 use crate::win_ffi::workspace::{Rdp, Web, WebAction};
@@ -172,6 +178,8 @@ pub(crate) struct Profile {
     #[serde(skip_serializing_if = "vnc_options::Options::standard")]
     vnc: vnc_options::Options,
     #[serde(skip_serializing_if = "Option::is_none")]
+    file_view: Option<viewer::FileView>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     resolution: Option<[u16; 2]>,
     #[serde(skip_serializing_if = "RdpColorDepth::is_default")]
     pub color_depth: RdpColorDepth,
@@ -274,6 +282,7 @@ impl Profile {
     fn normalize(&mut self) -> Result<()> {
         if self.kind != Kind::Vnc {
             self.vnc = vnc_options::Options::default();
+            self.file_view = None;
         } else if !self.vnc.valid() {
             return Err(invalid());
         }
@@ -426,6 +435,8 @@ impl Profile {
 #[derive(Default, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct Book {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vnc_defaults: Option<vnc_options::Options>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     sites: Vec<sites::Login>,
     pub(super) databases: super::database::Book,
@@ -435,6 +446,13 @@ pub(super) struct Book {
     recent: Vec<Profile>,
 }
 impl Book {
+    fn apply_vnc_settings(&self, p: &mut Profile) {
+        if p.kind == Kind::Vnc
+            && let Some(options) = self.vnc_defaults.filter(vnc_options::Options::valid)
+        {
+            p.vnc = options;
+        }
+    }
     pub(super) const fn site_count(&self) -> usize {
         self.sites.len()
     }
@@ -527,6 +545,7 @@ struct Panel {
     history: bool,
 }
 enum Dialog {
+    VncOptions(vnc_options::Options),
     Edit(Profile),
     Login {
         profile: Profile,
@@ -554,14 +573,12 @@ pub(crate) struct Workspace {
     reconnect: bool,
     launch: Option<Profile>,
     sessions: HashMap<u64, sessions::Session>,
+    vnc_clipboard: Vec<tempfile::TempDir>,
     dirty: bool,
     error: String,
     focus_address: Option<u64>,
     return_to_window: Option<u64>,
     focus_quick: bool,
-    show_transfer: bool,
-    paste_files: Option<u64>,
-    upload: Option<drop_files::Upload>,
     paste_hint: Option<std::time::Instant>,
     shown: Vec<(u64, egui::Rect)>,
     split: Vec<u64>,
@@ -605,7 +622,6 @@ impl Workspace {
         self.site_editor.is_some()
             || self.dialog.is_some()
             || self.rename.is_some()
-            || self.upload.is_some()
             || !self.error.is_empty()
     }
     fn save(&mut self, mut p: Profile) {
@@ -661,6 +677,35 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn vnc_defaults_cover_quick_saved_and_history_without_changing_rdp() -> Result<()> {
+        let settings = vnc_options::Options {
+            scale: 175,
+            swap: true,
+            disable_clipboard: true,
+            ..vnc_options::Options::default()
+        };
+        let mut book = Book {
+            vnc_defaults: Some(settings),
+            ..Book::default()
+        };
+        let quick = Profile::quick(Kind::Vnc, "test.invalid")?;
+        book.upsert(quick.clone());
+        book.record(&quick);
+        for mut p in [quick, book.items[0].clone(), book.recent[0].clone()] {
+            book.apply_vnc_settings(&mut p);
+            assert_eq!(p.vnc, settings);
+        }
+        let mut rdp = Profile::quick(Kind::Rdp, "test.invalid")?;
+        book.apply_vnc_settings(&mut rdp);
+        assert!(rdp.vnc.standard());
+        let exported = book.portable(Some(Kind::Vnc), false);
+        assert_eq!(
+            exported.plan(&Book::default())?.next.vnc_defaults,
+            Some(settings)
+        );
+        Ok(())
+    }
     #[test]
     fn rdp_depth_defaults_for_old_and_quick_profiles_and_roundtrips() -> Result<()> {
         let old: Profile =

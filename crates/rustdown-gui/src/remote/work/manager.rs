@@ -60,6 +60,12 @@ impl RustdownApp {
             return;
         }
         let work = &mut self.remote.work;
+        if k == Kind::Vnc && crate::menu::Symbol::Settings.row(ui, vnc_title()) {
+            work.dialog = Some(Dialog::VncOptions(
+                work.book.vnc_defaults.unwrap_or_default(),
+            ));
+            ui.close();
+        }
         let show = ui
             .button(format!(
                 "{}  ·  {}",
@@ -171,7 +177,9 @@ impl Workspace {
                 TextEdit::singleline(&mut self.panels[i].quick)
                     .id_salt(("quick-connect", i))
                     .hint_text(hint)
-                    .desired_width((ui.available_width() - 49.).max(48.))
+                    .desired_width(
+                        (ui.available_width() - if k == Kind::Vnc { 86. } else { 49. }).max(48.),
+                    )
                     .margin(egui::vec2(6., 6.)),
             );
             if self.focus_quick && k == Kind::Browser {
@@ -183,6 +191,13 @@ impl Workspace {
                 .button("→")
                 .on_hover_text(tr!("Connect", "Bağlan"))
                 .clicked();
+            if k == Kind::Vnc
+                && sessions::action(ui, crate::menu::Symbol::Settings, vnc_title(), true).clicked()
+            {
+                self.dialog = Some(Dialog::VncOptions(
+                    self.book.vnc_defaults.unwrap_or_default(),
+                ));
+            }
         });
         if connect {
             let text = self.panels[i].quick.clone();
@@ -697,6 +712,7 @@ impl Workspace {
         let mut keep = true;
         let mut request = None;
         let title = match &d {
+            Dialog::VncOptions(_) => vnc_title(),
             Dialog::Edit(p) | Dialog::Login { profile: p, .. } => p.kind.label(),
             Dialog::Folder(..) | Dialog::RemoveFolder(..) => tr!("Group", "Grup"),
             Dialog::Import(..) => tr!("Import", "İçe aktar"),
@@ -713,6 +729,26 @@ impl Workspace {
                 ui.spacing_mut().item_spacing = egui::vec2(8., 5.);
                 ui.spacing_mut().button_padding = egui::vec2(10., 4.);
                 match &mut d {
+                    Dialog::VncOptions(options) => {
+                        crate::remote::ui::dialog::card(ui, |ui| options.ui(ui));
+                        ui.separator();
+                        ui.horizontal(|ui| {
+                            if primary(ui, tr!("Save", "Kaydet")) {
+                                self.book.vnc_defaults = Some(*options);
+                                self.dirty = true;
+                                keep = false;
+                            }
+                            if ui
+                                .button(tr!("Reset defaults", "Varsayılana dön"))
+                                .clicked()
+                            {
+                                *options = vnc_options::Options::default();
+                            }
+                            if ui.button(tr!("Cancel", "İptal")).clicked() {
+                                keep = false;
+                            }
+                        });
+                    }
                     Dialog::Edit(p) => {
                         let first = self.editing_profile.as_ref() != Some(&p.id);
                         if first {
@@ -935,9 +971,6 @@ impl Workspace {
                                     ));
                             });
                         }
-                        if p.kind == Kind::Vnc {
-                            p.vnc.ui(ui);
-                        }
                         ui.weak(tr!("Notes", "Notlar"));
                         ui.add(
                             TextEdit::multiline(&mut p.notes)
@@ -1142,7 +1175,9 @@ impl Workspace {
                         }
                     }
                 }
-                if !matches!(d, Dialog::Edit(_)) && ui.button(tr!("Cancel", "İptal")).clicked() {
+                if !matches!(d, Dialog::Edit(_) | Dialog::VncOptions(_))
+                    && ui.button(tr!("Cancel", "İptal")).clicked()
+                {
                     keep = false;
                 }
             },
@@ -1185,6 +1220,9 @@ fn changing_port_is_not_changing_the_host() -> Result<()> {
     Ok(())
 }
 
+fn vnc_title() -> &'static str {
+    tr!("VNC · General settings", "VNC · Genel ayarlar")
+}
 fn prefixes(folders: &mut BTreeSet<String>, path: &str) {
     let mut g = path;
     while !g.is_empty() {

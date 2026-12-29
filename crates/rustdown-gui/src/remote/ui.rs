@@ -242,6 +242,7 @@ impl Remote {
             return true;
         }
         self.desktop.modal()
+            || self.edit_favorite.is_some()
             || self.rename_account.is_some()
             || self.manager
             || self.running.as_ref().is_some_and(|run| {

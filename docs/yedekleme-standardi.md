@@ -17,12 +17,15 @@ Windows test grubundaki `new_profile_storage_requires_a_backup_decision` bilinen
 | --- | --- |
 | app_identity.rs | Kurulu ve taşınabilir profil kökü hedefte yeniden bulunur. |
 | preferences.rs | Tercihler, dil, görünüm, kısayollar, Hızlı Erişim, geçmiş, pano ayarları ve panel düzeni tam serileştirilir. |
+| explorer_ui/navigation.rs | `explorer.places` altında yerel favoriler, sıraları, adları, grupları, sabitleme, görünüm ve arama seçenekleri ile son klasörler şifreli tercih yedeğine girer. Görünüm kaydı olmayan eski yedeklerde hedefteki favoriler ve görünüm korunur. Oturumdaki geri ve ileri adımları, geçici dizin listeleri, kaydırma belleği ve erişim denetimleri taşınmaz. |
+| remote/desktop.rs | FTP, FTPS ve SFTP favori yolları ve sıraları `explorer.places.remote` alanında, adları, grupları ve sabitleme bilgisi `remote_tags` alanında hesap kimliği ve tam uzak yola göre şifreli tercih yedeğine girer. Etiket bölümü olmayan eski arşivlerde mevcut hedef bilgileri korunur. Favori düzenleyicisinde kaydedilmemiş değişiklikler, arama ve sunucu dizin listeleri geçicidir. |
 | about.rs | Yalnız ayar konumunu gösterir. |
 | remote.rs | FTP, SFTP ve SSH kayıtları ile bağlantı eşleşmeleri kasada taşınır. |
 | remote/vault.rs | Hatırlanan hesap parolaları, RDP, VNC, Tarayıcı, DB, gruplar ve kayıtlı geçmiş yeni hesapta korunur. |
 | remote/work.rs | RDP, VNC ve dahili tarayıcı profillerinin görev çubuğu tercihi şifreli yedekte taşınır. `browser_taskbar` alanı yoksa dahili tarayıcı sekmede açılır. `taskbar` alanı yoksa RDP ve VNC ayrı pencerede açılır. Harici tarayıcı seçimi korunur. Canlı pencere tanıtıcıları ve oturuma özel geçici seçimler taşınmaz. |
 | remote/work/viewer/tools.rs | VNC bağlantı kaydındaki pano paylaşımı hesapla taşınır. Oturumdaki ekran seçimi, geçici paylaşım değişikliği, zoom, duraklatma, basılı tuşlar, ekran görüntüsü ve bekleyen dosya listesi kalıcı değildir. Bunlar oturum kapanınca bırakılır. |
-| remote/work/vnc_options.rs | Her VNC hesabının kodlama, renk, JPEG, sıkıştırma, CopyRect, başlangıç ölçeği, ekranı kaplama, zil, fare tuşları, imleçler, salt okunur ve paylaşımlı oturum tercihleri şifreli yedekte taşınır. Eski yedeklerde eksik tercihler varsayılanları kullanır. Fare konumu ve imleç resmi kaydedilmez. |
+| remote/work/viewer/files.rs | VNC dosya görünümü ve uzak açılış klasörü profille taşınır. Bridge izni, kesilen öğeler, geçici kopyalar, çakışma kararları, devam eden işler, aktarılan dosyalar ve oturum günlüğü yedeklenmez. |
+| remote/work/vnc_options.rs | Genel VNC ayarları (`vnc_defaults`) ve önceki bağlantı tercihlerinin kodlama, renk, JPEG, sıkıştırma, CopyRect, başlangıç ölçeği, ekranı kaplama, zil, fare tuşları, imleçler, pano kısıtlaması, salt okunur ve paylaşımlı oturum tercihleri şifreli yedekte taşınır. Eski yedeklerde eksik tercihler varsayılanları kullanır. Fare konumu ve imleç resmi kaydedilmez. |
 | remote/work/sites.rs | Anahtar simgesiyle kaydedilen site girişleri adres, kullanıcı adı ve parolayla şifreli kasada durur. Yedek biçimi 3 bu girişleri taşır. 1 ve 2 sürümleri yüklenirken hedefin site girişleri korunur. Düz metin bağlantı listesine eklenmez. |
 | remote/jobs.rs | Görevler, Git, CMD komutları, DB yedek planları ve çalışma geçmişi taşınır. Harici SQL arşivlerinin silme listesi yeni makinede sıfırlanır. |
 | remote/jobs/transfer.rs | Şifreli taşıma, bekleyen işlem ve önceki profil. İç içe yedek oluşturulmaz. |
@@ -45,3 +48,7 @@ Windows test grubundaki `new_profile_storage_requires_a_backup_decision` bilinen
 | print.rs | Kurulu tarayıcıları okur, program dosyalarını taşımaz. |
 | crash_report.rs | Yerel tanılama günlüğü kapsam dışıdır. |
 | startup_timing.rs | Yerel performans günlüğü kapsam dışıdır. |
+
+### VNC dosya görünümü
+
+Bağlantı kaydının `file_view` alanı yerel ve uzak klasör geçmişini, uzak açılış klasörünü (`remote.startup`), son aktarım hedeflerini, favorileri, sütun genişliklerini, sıralamayı, gizli öğe tercihini, panel oranını, satır boyunu, kısayolları ve aktarım çekmecesinin açık durumunu saklar. Hesap metni paylaşılırken klasör yollarının da dahil olduğunu dikkate alın. Pano izinleriyle yardımcı etkinliği, geçici kopyalar, bekleyen işler ve oturum günlüğü bu alana yazılmaz. Geri yüklemede dosya aktarımı başlatılmaz. Eski kayıtlarda bu alan isteğe bağlıdır.

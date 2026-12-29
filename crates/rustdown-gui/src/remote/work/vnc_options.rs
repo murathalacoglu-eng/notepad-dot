@@ -1,4 +1,4 @@
-//! VNC preferences belong to the connection, not the last open viewer.
+//! Shared preferences for saved, recent and quick VNC connections.
 use crate::ui_style::controls::{Choice, Controls as _};
 use egui::Ui;
 use serde::{Deserialize, Serialize};
@@ -14,6 +14,7 @@ pub(super) enum Encoding {
 pub(super) enum Cursor {
     #[default]
     Local,
+    Rich,
     Server,
     Hidden,
 }
@@ -42,6 +43,7 @@ pub(super) struct Options {
     pub cursor: Cursor,
     pub shape: Shape,
     pub readonly: bool,
+    pub disable_clipboard: bool,
     pub shared: bool,
 }
 impl Default for Options {
@@ -59,6 +61,7 @@ impl Default for Options {
             cursor: Cursor::Local,
             shape: Shape::Arrow,
             readonly: false,
+            disable_clipboard: false,
             shared: true,
         }
     }
@@ -97,132 +100,128 @@ impl Options {
             && self.jpeg.is_none_or(|v| v <= 9)
     }
     pub(super) fn ui(&mut self, ui: &mut Ui) {
-        ui.collapsing(
-            tr!(
-                "VNC · Display, speed and mouse",
-                "VNC · Görüntü, hız ve fare"
-            ),
-            |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    if ui.button(tr!("Balanced", "Dengeli")).clicked() {
-                        self.picture(6, None);
-                    }
-                    if ui.button(tr!("Fast LAN", "Hızlı yerel ağ")).clicked() {
-                        self.picture(8, Some(1));
-                    }
-                    if ui.button(tr!("Low bandwidth", "Düşük bant")).clicked() {
-                        self.picture(3, Some(7));
-                    }
+        ui.scope(|ui| {
+            ui.horizontal_wrapped(|ui| {
+                if ui.button(tr!("Balanced", "Dengeli")).clicked() {
+                    self.picture(6, None);
+                }
+                if ui.button(tr!("Fast LAN", "Hızlı yerel ağ")).clicked() {
+                    self.picture(8, Some(1));
+                }
+                if ui.button(tr!("Low bandwidth", "Düşük bant")).clicked() {
+                    self.picture(3, Some(7));
+                }
+            });
+            ui.separator();
+            ui.columns(2, |cols| {
+                let left = &mut cols[0];
+                left.strong(tr!("Encoding", "Kodlama"));
+                pick(
+                    left,
+                    "vnc-codec",
+                    &mut self.encoding,
+                    &[
+                        (Encoding::Tight, "Tight"),
+                        (Encoding::Zrle, "ZRLE"),
+                        (Encoding::Raw, "Raw"),
+                    ],
+                );
+                left.check(&mut self.low_color, tr!("256 colours", "256 renk"));
+                if self.low_color && self.encoding == Encoding::Tight {
+                    left.weak(tr!(
+                        "Uses ZRLE in 8-bit mode.",
+                        "8 bit modunda ZRLE kullanılır."
+                    ));
+                }
+                left.check(&mut self.copy_rect, "CopyRect")
+                    .on_hover_text(tr!(
+                        "Reuse unchanged areas",
+                        "Değişmeyen alanları yeniden kullan"
+                    ));
+                left.add_enabled_ui(self.encoding == Encoding::Tight && !self.low_color, |ui| {
+                    level(
+                        ui,
+                        tr!("Compression", "Sıkıştırma"),
+                        &mut self.compression,
+                        6,
+                    );
+                    level(ui, tr!("JPEG quality", "JPEG kalitesi"), &mut self.jpeg, 6);
                 });
-                ui.separator();
-                ui.columns(2, |cols| {
-                    let left = &mut cols[0];
-                    left.strong(tr!("Encoding", "Kodlama"));
-                    pick(
-                        left,
-                        "vnc-codec",
-                        &mut self.encoding,
-                        &[
-                            (Encoding::Tight, "Tight"),
-                            (Encoding::Zrle, "ZRLE"),
-                            (Encoding::Raw, "Raw"),
-                        ],
+                left.separator();
+                left.strong(tr!("Access", "Erişim"));
+                left.check(&mut self.readonly, tr!("View only", "Salt okunur"));
+                left.check(
+                    &mut self.disable_clipboard,
+                    tr!("Disable clipboard", "Panoyu kapat"),
+                );
+                left.check(&mut self.shared, tr!("Shared session", "Paylaşımlı oturum"));
+                if !self.shared {
+                    left.colored_label(
+                        left.visuals().warn_fg_color,
+                        tr!(
+                            "Other viewers may disconnect.",
+                            "Diğer kullanıcıların bağlantısı kesilebilir."
+                        ),
                     );
-                    left.check(&mut self.low_color, tr!("256 colours", "256 renk"));
-                    if self.low_color && self.encoding == Encoding::Tight {
-                        left.weak(tr!(
-                            "Uses ZRLE in 8-bit mode.",
-                            "8 bit modunda ZRLE kullanılır."
-                        ));
-                    }
-                    left.check(&mut self.copy_rect, "CopyRect")
-                        .on_hover_text(tr!(
-                            "Reuse unchanged areas",
-                            "Değişmeyen alanları yeniden kullan"
-                        ));
-                    left.add_enabled_ui(
-                        self.encoding == Encoding::Tight && !self.low_color,
-                        |ui| {
-                            level(
-                                ui,
-                                tr!("Compression", "Sıkıştırma"),
-                                &mut self.compression,
-                                6,
-                            );
-                            level(ui, tr!("JPEG quality", "JPEG kalitesi"), &mut self.jpeg, 6);
-                        },
-                    );
-                    left.separator();
-                    left.strong(tr!("Access", "Erişim"));
-                    left.check(&mut self.readonly, tr!("View only", "Salt okunur"));
-                    left.check(&mut self.shared, tr!("Shared session", "Paylaşımlı oturum"));
-                    if !self.shared {
-                        left.colored_label(
-                            left.visuals().warn_fg_color,
-                            tr!(
-                                "Other viewers may disconnect.",
-                                "Diğer kullanıcıların bağlantısı kesilebilir."
-                            ),
-                        );
-                    }
-                    let right = &mut cols[1];
-                    right.strong(tr!("Display", "Görüntü"));
-                    let mut fit = self.scale == 0;
-                    if right
-                        .check(&mut fit, tr!("Fit window", "Pencereye sığdır"))
-                        .changed()
-                    {
-                        self.scale = if fit { 0 } else { 100 };
-                    }
-                    if !fit {
-                        right.spacing_mut().slider_width = (right.available_width() - 65.).max(65.);
-                        right.add(egui::Slider::new(&mut self.scale, 25..=250).suffix("%"));
-                    }
-                    right.check(
-                        &mut self.cover,
-                        tr!("Start maximized", "Ekranı kaplayarak aç"),
-                    );
-                    right.check(&mut self.bell, tr!("Restore on bell", "Zilde pencereyi aç"));
-                    right.separator();
-                    right.strong(tr!("Mouse", "Fare"));
-                    right.check(
-                        &mut self.swap,
-                        tr!("Swap right and middle", "Sağ ve orta tuşu değiştir"),
-                    );
-                    right.weak(tr!("Remote cursor", "Uzak imleç"));
-                    if self.low_color {
-                        right.label(tr!("Server (8-bit)", "Sunucu (8 bit)"));
-                    } else {
-                        pick(
-                            right,
-                            "remote-pointer",
-                            &mut self.cursor,
-                            &[
-                                (Cursor::Local, tr!("Track locally", "Yerelde izle")),
-                                (Cursor::Server, tr!("Server", "Sunucu")),
-                                (Cursor::Hidden, tr!("Hidden", "Gizli")),
-                            ],
-                        );
-                    }
-                    right.weak(tr!("Local cursor", "Yerel imleç"));
+                }
+                let right = &mut cols[1];
+                right.strong(tr!("Display", "Görüntü"));
+                let mut fit = self.scale == 0;
+                if right
+                    .check(&mut fit, tr!("Fit window", "Pencereye sığdır"))
+                    .changed()
+                {
+                    self.scale = if fit { 0 } else { 100 };
+                }
+                if !fit {
+                    right.spacing_mut().slider_width = (right.available_width() - 65.).max(65.);
+                    right.add(egui::Slider::new(&mut self.scale, 25..=250).suffix("%"));
+                }
+                right.check(
+                    &mut self.cover,
+                    tr!("Start maximized", "Ekranı kaplayarak aç"),
+                );
+                right.check(&mut self.bell, tr!("Restore on bell", "Zilde pencereyi aç"));
+                right.separator();
+                right.strong(tr!("Mouse", "Fare"));
+                right.check(
+                    &mut self.swap,
+                    tr!("Swap right and middle", "Sağ ve orta tuşu değiştir"),
+                );
+                right.weak(tr!("Remote cursor", "Uzak imleç"));
+                if self.low_color {
+                    right.label(tr!("Server (8-bit)", "Sunucu (8 bit)"));
+                } else {
                     pick(
                         right,
-                        "local-pointer",
-                        &mut self.shape,
+                        "remote-pointer",
+                        &mut self.cursor,
                         &[
-                            (Shape::Arrow, tr!("Arrow", "Ok")),
-                            (Shape::Dot, tr!("Dot", "Nokta")),
-                            (Shape::SmallDot, tr!("Small dot", "Küçük nokta")),
-                            (Shape::Hidden, tr!("Hidden", "Gizli")),
+                            (Cursor::Local, tr!("Instant · Windows", "Anlık · Windows")),
+                            (Cursor::Rich, tr!("Track remote shape", "Uzak şekli izle")),
+                            (Cursor::Server, tr!("Server", "Sunucu")),
+                            (Cursor::Hidden, tr!("Hidden", "Gizli")),
                         ],
                     );
-                });
-                ui.weak(tr!(
-                    "Reconnect to apply all changes.",
-                    "Tüm ayarları uygulamak için yeniden bağlanın."
-                ));
-            },
-        );
+                }
+                right.weak(tr!("Local cursor", "Yerel imleç"));
+                pick(
+                    right,
+                    "local-pointer",
+                    &mut self.shape,
+                    &[
+                        (Shape::Arrow, tr!("Arrow", "Ok")),
+                        (Shape::Dot, tr!("Dot", "Nokta")),
+                        (Shape::SmallDot, tr!("Small dot", "Küçük nokta")),
+                        (Shape::Hidden, tr!("Hidden", "Gizli")),
+                    ],
+                );
+            });
+            ui.weak(tr!(
+                "Applies to all VNC connections the next time they connect.",
+                "Tüm VNC bağlantılarında bir sonraki bağlantıda uygulanır."
+            ));
+        });
     }
     const fn picture(&mut self, quality: u8, compression: Option<u8>) {
         self.encoding = Encoding::Tight;

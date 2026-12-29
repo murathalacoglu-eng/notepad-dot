@@ -21,6 +21,7 @@ pub(super) fn stream(
     root: &Path,
     query: &str,
     cancel: &AtomicBool,
+    (hidden, shallow): (bool, bool),
     mut send: impl FnMut(Report),
 ) -> Result<Report, String> {
     let mut report = Report::default();
@@ -54,21 +55,27 @@ pub(super) fn stream(
             {
                 use std::os::windows::fs::MetadataExt as _;
                 // Hidden, system, or reparse point (including junctions).
-                if !entry
-                    .metadata()
-                    .is_ok_and(|m| m.file_attributes() & (2 | 4 | 0x400) == 0)
-                {
+                if !entry.metadata().is_ok_and(|m| {
+                    m.file_attributes() & (if hidden { 0 } else { 2 } | 4 | 0x400) == 0
+                }) {
                     continue;
                 }
             }
             let os = entry.file_name();
             let name = os.to_string_lossy();
             if kind.is_dir() {
-                if explorer_fs::is_dot_name(&name) || explorer_fs::is_heavy_dir_name(&name) {
+                if !hidden && explorer_fs::is_dot_name(&name)
+                    || explorer_fs::is_heavy_dir_name(&name)
+                {
                     continue;
                 }
-                dirs.push_back(entry.path());
-            } else if explorer_fs::is_dot_name(&name) && !crate::is_text_path(&entry.path()) {
+                if !shallow {
+                    dirs.push_back(entry.path());
+                }
+            } else if !hidden
+                && explorer_fs::is_dot_name(&name)
+                && !crate::is_text_path(&entry.path())
+            {
                 continue;
             }
             if crate::explorer_ui::name_matches(&name, &needle) {
@@ -104,7 +111,9 @@ pub(super) fn stream(
 #[cfg(test)]
 fn scan(root: &Path, query: &str, cancel: &AtomicBool) -> Result<Report, String> {
     let mut rows = Vec::new();
-    let report = stream(root, query, cancel, |batch| rows.extend(batch.rows))?;
+    let report = stream(root, query, cancel, (false, false), |batch| {
+        rows.extend(batch.rows);
+    })?;
     rows.extend(report.rows);
     Ok(Report {
         rows,

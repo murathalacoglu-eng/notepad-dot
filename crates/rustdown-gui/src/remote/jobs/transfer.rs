@@ -161,6 +161,38 @@ impl Paths {
         }
         let mut incoming = Self::protected(&self.pending())?;
         let previous = self.snapshot(None, None)?;
+        // Older profiles have paths but no labels, groups or view options.
+        // Keep target metadata for matching paths and any target-only favorites.
+        let doc = toml::from_str::<toml::Value>(&incoming.settings).map_err(err)?;
+        let saved = doc.get("explorer").and_then(|v| v.get("places"));
+        let keep_local = saved.and_then(|v| v.get("view")).is_none();
+        let keep_remote = saved.and_then(|v| v.get("remote_tags")).is_none();
+        if keep_local || keep_remote {
+            let mut restored: UserPreferences = toml::from_str(&incoming.settings).map_err(err)?;
+            let current: UserPreferences = toml::from_str(&previous.settings).map_err(err)?;
+            let target = &mut restored.explorer.places;
+            let old = current.explorer.places;
+            if keep_local {
+                target.view = old.view;
+                for p in old.favorites {
+                    if !target.favorites.contains(&p) {
+                        target.favorites.push(p);
+                    }
+                }
+            }
+            if keep_remote {
+                target.remote_tags = old.remote_tags;
+                for (id, paths) in old.remote {
+                    let list = target.remote.entry(id).or_default();
+                    for p in paths {
+                        if !list.contains(&p) {
+                            list.push(p);
+                        }
+                    }
+                }
+            }
+            incoming.settings = toml::to_string(&restored).map_err(err)?;
+        }
         if incoming.version < 3 {
             // Earlier archives had no concept of browser site logins.
             incoming.book.preserve_site_logins(&previous.book);
@@ -272,7 +304,7 @@ impl Bundle {
             portable::Portable::summary,
         );
         format!(
-            "{} FTP/SSH · {profiles} RDP/VNC/Tarayıcı · {web} tarayıcı parolası · {sites} site girişi · {} DB kaydı/grubu · {} görev · {} not · Ağ envanteri {}\n{extra}",
+            "{} FTP/SSH · {profiles} RDP/VNC/Tarayıcı · {web} tarayıcı parolası · {sites} site girişi · {} DB kaydı/grubu · {} görev · {} not · Klasör favorileri ve görünüm · Ağ envanteri {}\n{extra}",
             self.accounts.len(),
             self.book.databases.count(),
             self.plan.items.len()
@@ -416,6 +448,7 @@ mod tests {
             ..Account::new()
         };
         let workspace:Book=serde_json::from_value(serde_json::json!({
+            "vnc_defaults":{"jpeg":3,"compression":7,"disable_clipboard":true,"scale":150},
             "sites":[{"site":"https://portal.invalid:8843","user":"demo","password":"test-site-only"}],
             "items":[
                 {"id":"rd","kind":"Rdp","host":"example.invalid","password":"test-rdp","remember":true,"taskbar":true},
@@ -454,11 +487,49 @@ mod tests {
         fs::write(a.dictionary(), "Türkçe").map_err(err)?;
         let sql = rusqlite::Connection::open(a.db()).map_err(err)?;
         sql.execute_batch("create table org(id);create table device(id);create table history(id);create table preference(id);insert into org values(81)").map_err(err)?;
-        let prefs = UserPreferences {
+        let mut prefs = UserPreferences {
             quick_access:serde_json::from_value(serde_json::json!({"groups":[{"name":"Araçlar","links":[{"path":"D:\\Demo","label":"Örnek"}]}]})).map_err(err)?,
             zoom_factor: 1.25,
             ..Default::default()
         };
+        use crate::explorer_ui::navigation::{Bookmark, Order, View};
+        let sample = std::path::PathBuf::from(r"D:\siteler\örnek");
+        prefs.explorer.places.favorites.push(sample.clone());
+        prefs.explorer.places.view = View {
+            details: vec![Bookmark {
+                path: sample,
+                label: "Site".into(),
+                group: "Web".into(),
+                pinned: true,
+            }],
+            hidden: true,
+            hide_extensions: true,
+            lines: true,
+            shallow: true,
+            hide_pins: true,
+            order: Order::Type,
+        };
+        let ftp = String::from("sample-ftp");
+        let site = String::from("/www/Örnek");
+        prefs
+            .explorer
+            .places
+            .remote
+            .insert(ftp.clone(), vec![site.clone()]);
+        prefs
+            .explorer
+            .places
+            .remote_tags
+            .entry(ftp)
+            .or_default()
+            .insert(
+                site,
+                crate::remote::desktop::FavoriteInfo {
+                    label: "Ana sayfa".into(),
+                    group: "Web".into(),
+                    pinned: true,
+                },
+            );
         let src = a.root.join("Notes");
         let dst = b.root.join("Notes");
         fs::create_dir_all(&src).map_err(err)?;
@@ -565,12 +636,16 @@ mod tests {
         exact.stage_to(&c, true, true)?;
         assert_eq!(Paths::protected(&c.pending())?.cmd_setting(), Some(true));
         c.launch()?;
+        let restored: UserPreferences =
+            toml::from_str(&fs::read_to_string(&c.settings).map_err(err)?).map_err(err)?;
+        assert_eq!(restored.explorer.places, prefs.explorer.places);
         assert_eq!(
             serde_json::to_value(Plan::load(&c.plan())?).map_err(err)?,
             serde_json::to_value(&plan).map_err(err)?
         );
         let mut legacy = serde_json::to_value(&exact).map_err(err)?;
         legacy["version"] = 2.into();
+        legacy["settings"] = "[explorer.places]\nfavorites = []".into();
         legacy["book"]
             .as_object_mut()
             .ok_or("workspace")?
@@ -580,6 +655,21 @@ mod tests {
         legacy.stage_to(&c, false, false)?;
         c.launch()?;
         assert_eq!(vault::load_store(&c.vault)?.1.site_count(), 1);
+        let upgraded: UserPreferences =
+            toml::from_str(&fs::read_to_string(&c.settings).map_err(err)?).map_err(err)?;
+        assert_eq!(
+            upgraded.explorer.places.favorites,
+            prefs.explorer.places.favorites
+        );
+        assert_eq!(upgraded.explorer.places.view, prefs.explorer.places.view);
+        assert_eq!(
+            upgraded.explorer.places.remote_tags,
+            prefs.explorer.places.remote_tags
+        );
+        assert_eq!(
+            upgraded.explorer.places.remote,
+            prefs.explorer.places.remote
+        );
         let interrupted = paths("interrupted");
         fs::create_dir_all(&interrupted.root).map_err(err)?;
         fs::write(interrupted.dictionary(), "koru").map_err(err)?;
@@ -642,6 +732,10 @@ mod tests {
         let restored = serde_json::to_value(vault::load_store(&b.vault)?.1).map_err(err)?;
         assert_eq!(restored["items"][0]["taskbar"], true);
         assert_eq!(restored["items"][1]["taskbar"], false);
+        assert_eq!(restored["vnc_defaults"]["jpeg"], 3);
+        assert_eq!(restored["vnc_defaults"]["compression"], 7);
+        assert_eq!(restored["vnc_defaults"]["disable_clipboard"], true);
+        assert_eq!(restored["vnc_defaults"]["scale"], 150);
         let options = &restored["items"][1]["vnc"];
         assert_eq!(options["jpeg"], 4);
         assert_eq!(options["compression"], 2);
@@ -671,6 +765,7 @@ mod tests {
         assert_eq!(saved.extra[0].text, plan.extra[0].text);
         let imported: UserPreferences =
             toml::from_str(&fs::read_to_string(&b.settings).map_err(err)?).map_err(err)?;
+        assert_eq!(imported.explorer.places, prefs.explorer.places);
         assert!((imported.zoom_factor - 1.25).abs() < f32::EPSILON);
         assert_eq!(
             serde_json::to_value(imported.quick_access).map_err(err)?["groups"][0]["links"][0]["label"],
@@ -688,6 +783,11 @@ mod tests {
                 .map_err(err)?
                 .is_empty()
         );
+        let rollback: UserPreferences =
+            toml::from_str(&fs::read_to_string(&b.settings).map_err(err)?).map_err(err)?;
+        assert_eq!(rollback.explorer.places.view, View::default());
+        assert!(rollback.explorer.places.remote_tags.is_empty());
+        assert!(rollback.explorer.places.remote.is_empty());
         assert_eq!(fs::read_to_string(b.dictionary()).map_err(err)?, "before");
         assert!(vault::load_store(&b.vault)?.0.is_empty());
         assert_eq!(vault::load_store(&b.vault)?.1.site_count(), 0);

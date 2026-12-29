@@ -46,6 +46,8 @@ Ortak tema `crates/rustdown-gui/src/ui_style.rs` içinde kurulur. Renk, kenarlı
 | Özet | Kartları karşılaştırılabilir az sayıda değer için kullanın. Aynı satırdaki simgelerin, başlıkların ve değerlerin başlangıcını hizalayın. |
 | Boş durum | `fluent::empty_state` ile hiçbir kayıt eklenmemiş olması, aramada sonuç bulunmaması ve yükleme hatalarını ayrı gösterin. İlk kullanımda doğrudan eylem sunun. |
 | Formlar | Kısa etiketleri aynı hizada tutun. İçerik kayarken ana işlem görünür kalsın. Uzun metinler diğer eylemleri pencere dışına itmesin. |
+| Klasör ağacında gezinme | Yerel ve uzak ağaçlarda `explorer_ui::tree_keys` ile → ilk alt öğeyi, ← üst klasörü seçer. Yükleme bitince odağı yalnızca isteği başlatan satır hâlâ odaklıysa taşı. |
+| Listede harfle seçim | Yerel ve uzak dosya listelerinde ortak `explorer_ui::typeahead` davranışını kullan. Yalnızca odaklı listede, geçerli sıralama ve filtreye göre satırı seçip görünür kıl. Açma işlemini Enter’a bırak. |
 | Klasör seçimi | Seçiciyi alanın o anki tam yolunda açın. Klasör henüz yoksa en yakın mevcut üst klasörü kullanın. Geçerli başlangıç yolu yoksa seçimi Windows'a bırakın. İptal edildiğinde alanı değiştirmeyin. Görevler içinde `remote/jobs/ui.rs` dosyasındaki `pick_folder` işlevini kullanın. |
 | Boyutlandırılabilir panel | `split::remember` ile panel kimliğini oluşturun ve dönen nesneyi panel çizimi sonuna kadar saklayın. Yalnızca kullanıcı ayırıcıyı sürüklediğinde tercih değişsin. Küçültme, geçici alan darlığı ve tam ekrandan dönüşte önceki boyutu kontrol edin. |
 
@@ -62,3 +64,9 @@ Arama başlığı sabit olan menülerde `ui.set_max_height` çağrısını ilk s
 ## Metin girişi
 
 Formlarda yapıştırılan parçanın dışındaki boşluklar ortak `ui_style::paste` katmanında temizlenir. Elle girilen metne ve iç boşluklara dokunmayın. Kod, komut ve ham veri editörlerinde boşluklar anlamlıdır. Bu alanların yanıtını her karede `ui_style::paste::literal` ile işaretleyin. Belge üzerinde sağ tıklamak mevcut seçimi korumalıdır.
+
+## Çift panelli dosya görünümü
+
+VNC dosyalarında etkin paneli ince vurgu kenarlığıyla gösterin. Diğer taraftaki seçimi açık tonla koruyun. Yönlü ana düğmenin boyutu seçimle değişmesin. Adres, tam yol düzenleme ve filtreleme aynı satırı kullansın. Dosya adı solda, boyut sağda ve tarih yerel saatte görünsün. Sütun başlıkları içerikle aynı ölçüleri kullansın. Dar alanda önce tür, sonra tarih gizlensin. Daha dar alanda tek liste ve yerel / uzak geçişi kullanın.
+
+Gezinme, sıralama, seçim ve filtreleme ağ isteği gerektirmediğinde mevcut listeyi kullanın. Liste yenilenince hâlâ var olan seçimleri isimle geri yükleyin. Kullanıcı açmadıkça bildirim için ek satır oluşturmayın. Kopyalama, yeniden adlandırma, silme ve yenileme kısayollarını etkin görünümün komutlarından okuyun. Dosya aktarım panelinde değiştirilen kısayol ana editörün veya masaüstü oturumunun tuşlarını değiştirmemeli.

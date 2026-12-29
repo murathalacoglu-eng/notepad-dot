@@ -1,7 +1,11 @@
+mod files;
+pub(super) use files::FileView;
 mod frame;
 mod pointer;
 mod screens;
 mod tools;
+#[cfg(test)]
+pub(super) use tools::tests::fixture;
 mod wire;
 use super::display::Zoom;
 use super::{Profile, Result, egui, err};
@@ -12,7 +16,32 @@ use std::{
 };
 use tokio::sync::mpsc as channel;
 use vnc::{VncConnector, VncEvent, X11Event};
+// The session owns the viewer. A deferred viewport uses a weak handle so closing
+// the session still cancels the network worker immediately.
+pub(super) struct Shared(pub Arc<Mutex<Viewer>>);
+impl Shared {
+    pub fn healthy(&self) -> bool {
+        self.lock().error.is_empty()
+    }
+    pub fn lock(&self) -> std::sync::MutexGuard<'_, Viewer> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+#[derive(Clone, Default)]
+struct Repaint(Arc<Mutex<egui::ViewportId>>);
+impl Repaint {
+    fn wake(&self, ctx: &egui::Context) {
+        let id = *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        ctx.request_repaint_of(id);
+    }
+}
 enum Message {
+    Ready(mpsc::Receiver<(u8, Vec<u8>)>),
     Name(String),
     Update(VncEvent),
     Failure(String),
@@ -20,6 +49,8 @@ enum Message {
 }
 #[allow(clippy::struct_excessive_bools)]
 pub(super) struct Viewer {
+    pub(super) files: files::Files,
+    paint_to: Repaint,
     rx: mpsc::Receiver<Message>,
     tx: channel::Sender<X11Event>,
     texture: Option<egui::TextureHandle>,
@@ -32,6 +63,7 @@ pub(super) struct Viewer {
     mods: [bool; 3],
     focus: bool,
     clipboard: bool,
+    clipboard_disabled: bool,
     tools: tools::Tools,
     pub name: String,
     pub error: String,
@@ -49,6 +81,7 @@ async fn worker(
     motion: &mut tokio::sync::watch::Receiver<Option<(u16, u16, u8)>>,
     frame: &Arc<Mutex<frame::Frame>>,
     ctx: &egui::Context,
+    paint_to: &Repaint,
 ) -> Result<()> {
     let client = tokio::time::timeout(Duration::from_secs(20), async {
         let stream = tokio::net::TcpStream::connect((p.host.as_str(), p.port))
@@ -104,6 +137,8 @@ async fn worker(
     refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut last_request = Instant::now();
     let mut updated = false;
+    let mut file_replies = None;
+    let mut waiting = false;
     // Never reorder tiles or let expensive JPEG decoding block pointer writes.
     let mut decoding = tokio::task::JoinSet::<Result<bool>>::new();
     loop {
@@ -111,8 +146,10 @@ async fn worker(
             biased;
             input = rx.recv()=>match input {
                 Some(e)=>{
+                    if matches!(e,X11Event::FileTransfer(_)){waiting=true;}
                     let interactive=matches!(e,X11Event::PointerEvent(_)|X11Event::KeyEvent(_));
                     client.input(e).await.map_err(err)?;
+                    updated |= interactive;
                     if interactive && last_request.elapsed()>=Duration::from_millis(16){
                         client.input(X11Event::Refresh).await.map_err(err)?;
                         last_request=Instant::now();
@@ -126,30 +163,43 @@ async fn worker(
                 let latest=*motion.borrow_and_update();
                 if let Some(pos)=latest {
                     client.input(X11Event::PointerEvent(pos.into())).await.map_err(err)?;
+                    // Some servers answer incremental requests with zero tiles.
+                    // Hover and drag feedback must not wait for the idle timer.
+                    updated=true;
                 }
             }
             _=refresh.tick()=>{
-                if updated || last_request.elapsed()>Duration::from_millis(750) {
+                if updated || last_request.elapsed()>Duration::from_millis(250) {
                     client.input(X11Event::Refresh).await.map_err(err)?;
                     last_request=Instant::now();
                     updated=false;
                 }
             }
             Some(result)=decoding.join_next(), if !decoding.is_empty()=>{
-                if result.map_err(err)?? {ctx.request_repaint_of(egui::ViewportId::ROOT);}
+                if result.map_err(err)?? {paint_to.wake(ctx);}
             }
             event=client.recv_event(),if decoding.is_empty()=>match event.map_err(err)? {
                 VncEvent::Error(e)=>return Err(e),
+                VncEvent::FileTransferReady=>{
+                    let (sender,inbox)=mpsc::sync_channel(1);
+                    file_replies=Some(sender);
+                    send(tx,Message::Ready(inbox),ctx)?;
+                }
+                VncEvent::FileTransfer(code,data)=>{
+                    if !std::mem::take(&mut waiting) || file_replies.as_ref().is_none_or(|s|s.try_send((code,data)).is_err()){
+                        return Err(tr!("Unexpected VNC file response","Beklenmeyen VNC dosya yanıtı").into());
+                    }
+                }
                 VncEvent::Bell if p.vnc.bell=>{
-                    if tx.try_send(Message::Update(VncEvent::Bell)).is_ok(){ctx.request_repaint_of(egui::ViewportId::ROOT);}
+                    if tx.try_send(Message::Update(VncEvent::Bell)).is_ok(){paint_to.wake(ctx);}
                 }
                 VncEvent::SetCursor(rect,data)=>{
                     updated=true;
-                    if p.vnc.cursor==super::vnc_options::Cursor::Local && rect.width<=128 && rect.height<=128 &&
-                       tx.try_send(Message::Update(VncEvent::SetCursor(rect,data))).is_ok(){ctx.request_repaint_of(egui::ViewportId::ROOT);}
+                    if p.vnc.cursor==super::vnc_options::Cursor::Rich && rect.width<=128 && rect.height<=128 &&
+                       tx.try_send(Message::Update(VncEvent::SetCursor(rect,data))).is_ok(){paint_to.wake(ctx);}
                 }
                 VncEvent::Text(t) if t.len()<=1024*1024=>{
-                    if tx.try_send(Message::Update(VncEvent::Text(t))).is_ok(){ctx.request_repaint();}
+                    if tx.try_send(Message::Update(VncEvent::Text(t))).is_ok(){paint_to.wake(ctx);}
                 }
                 event=>{
                     updated=true;
@@ -160,7 +210,7 @@ async fn worker(
                         continue;
                     }
                     let repaint=frame.lock().map_err(err)?.apply(event,max_side)?;
-                    if repaint {ctx.request_repaint_of(egui::ViewportId::ROOT);}
+                    if repaint {paint_to.wake(ctx);}
                 }
             }
         }
@@ -168,6 +218,14 @@ async fn worker(
     client.close().await.map_err(err)
 }
 impl Viewer {
+    pub fn target(&self, id: egui::ViewportId) -> bool {
+        let mut current = self
+            .paint_to
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        std::mem::replace(&mut *current, id) != id
+    }
     pub fn start(p: &Profile, ctx: &egui::Context) -> Result<Self> {
         let (output, rx) = mpsc::sync_channel(16);
         let (tx, mut input) = channel::channel(512);
@@ -178,6 +236,8 @@ impl Viewer {
         let profile = p.clone();
         let frame = Arc::new(Mutex::new(frame::Frame::new(p.vnc.low_color)));
         let incoming = Arc::clone(&frame);
+        let paint_to = Repaint::default();
+        let target = paint_to.clone();
         std::thread::Builder::new()
             .name("vnc-session".into())
             .spawn(move || {
@@ -191,17 +251,20 @@ impl Viewer {
                     rt.block_on(async {
                         // A dropped tab cancels DNS, authentication and reads as well as a live session.
                         tokio::select! {
-                            result=worker(profile,&output,&mut input,&mut motion,&incoming,&ctx)=>result,
+                            result=worker(profile,&output,&mut input,&mut motion,&incoming,&ctx,&target)=>result,
                             _=cancel=>Ok(()),
                         }
                     })
                 };
                 if let Err(e) = run() {
                     let _ = send(&output, Message::Failure(e), &ctx);
+                    target.wake(&ctx);
                 }
             })
             .map_err(err)?;
         Ok(Self {
+            files: files::Files::for_profile(p),
+            paint_to,
             rx,
             tx,
             _stop: stop,
@@ -213,7 +276,8 @@ impl Viewer {
             pointer,
             mods: [false; 3],
             focus: false,
-            clipboard: p.clipboard,
+            clipboard: p.clipboard && !p.vnc.disable_clipboard,
+            clipboard_disabled: p.vnc.disable_clipboard,
             tools: tools::Tools::default(),
             name: String::new(),
             error: String::new(),
@@ -221,19 +285,30 @@ impl Viewer {
         })
     }
     pub fn poll(&mut self, ctx: &egui::Context, foreground: bool) -> bool {
+        self.files.poll(ctx, self.accepts_files());
+        if ctx.viewport_id() == egui::ViewportId::ROOT {
+            self.target(egui::ViewportId::ROOT);
+        }
         for _ in 0..48 {
             match self.rx.try_recv() {
                 Ok(Message::Name(name)) => self.name = name,
+                Ok(Message::Ready(inbox)) => self.files.enable(self.tx.clone(), inbox),
                 Ok(Message::Update(VncEvent::Bell)) => {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                 }
                 Ok(Message::Update(VncEvent::SetCursor(rect, pixels))) => {
                     self.pointer.update_icon(ctx, rect, &pixels);
                 }
+                Ok(Message::Update(VncEvent::Text(s))) if s.starts_with("NPD1:") => {
+                    if self.accepts_files() {
+                        self.files.receive(&s);
+                    }
+                }
                 Ok(Message::Update(VncEvent::Text(s)))
                     if foreground
                         && ctx.input(|i| i.focused)
                         && self.accepts_files()
+                        && !self.files.visible
                         && self.focus
                         && s.len() <= 1024 * 1024 =>
                 {
@@ -323,6 +398,23 @@ impl Viewer {
         self.focus
     }
     pub fn show(&mut self, ui: &mut egui::Ui) {
+        if self.accepts_files() && ui.is_enabled() {
+            if ui.ctx().viewport_id() != egui::ViewportId::ROOT {
+                let paths = ui
+                    .input_mut(|i| std::mem::take(&mut i.raw.dropped_files))
+                    .into_iter()
+                    .filter_map(|f| f.path)
+                    .collect::<Vec<_>>();
+                if !paths.is_empty() {
+                    self.offer_files(paths);
+                }
+            }
+            if self.files.visible {
+                self.release();
+                self.files.show(ui);
+                return;
+            }
+        }
         let Some(texture) = self.texture.as_ref() else {
             ui.spinner();
             return;
@@ -335,7 +427,7 @@ impl Viewer {
             (crop.max.to_vec2() / size).to_pos2(),
         );
         self.tools.area = ui.available_size();
-        self.zoom.show(ui, crop.size(), |ui, rect| {
+        self.zoom.canvas(ui, crop.size(), true, |ui, rect| {
             self.desktop(ui, rect, texture_id, uv, crop);
         });
     }
@@ -409,7 +501,15 @@ impl Viewer {
                     egui::Event::Key {
                         key: egui::Key::V, ..
                     } if (pasting || down || was_down) && self.accepts_files() => {}
-                    egui::Event::Copy => self.combo(99),
+                    egui::Event::Copy => self.copy_selection(),
+                    egui::Event::Key {
+                        key: egui::Key::C,
+                        pressed: true,
+                        repeat: false,
+                        ..
+                    } if m.ctrl && !m.alt && !m.shift && !i.events.contains(&egui::Event::Copy) => {
+                        self.copy_selection();
+                    }
                     egui::Event::Cut => self.combo(120),
                     egui::Event::Text(s) if !ctrl && !alt && (!m.ctrl || m.alt) => {
                         let saved = self.mods;
@@ -567,6 +667,78 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn pointer_writes_continue_while_full_hd_tile_is_pending()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let profile = Profile::quick(super::super::Kind::Vnc, &listener.local_addr()?.to_string())?;
+        let (start, go) = mpsc::channel();
+        let (sent, ready) = mpsc::channel();
+        let server = std::thread::spawn(move || -> std::io::Result<()> {
+            let (mut socket, _) = listener.accept()?;
+            socket.set_read_timeout(Some(Duration::from_secs(6)))?;
+            socket.set_write_timeout(Some(Duration::from_secs(6)))?;
+            socket.write_all(b"RFB 003.008\n")?;
+            socket.read_exact(&mut [0; 12])?;
+            socket.write_all(&[1, 1])?;
+            socket.read_exact(&mut [0])?;
+            socket.write_all(&[0; 4])?;
+            socket.read_exact(&mut [0])?;
+            socket.write_all(&[7, 128, 4, 56])?;
+            socket.write_all(&Vec::<u8>::from(PixelFormat::rgba()))?;
+            socket.write_all(b"\x00\x00\x00\x03Lab")?;
+            let mut setup = [0; 24];
+            socket.read_exact(&mut setup)?;
+            socket.read_exact(&mut vec![0; usize::from(setup[23]) * 4 + 10])?;
+            socket.write_all(b"\x03\0\0\0\0\0\0\x02ok")?;
+            go.recv_timeout(Duration::from_secs(6))
+                .map_err(std::io::Error::other)?;
+            socket.write_all(&[0, 0, 0, 1, 0, 0, 0, 0, 7, 128, 4, 56, 0, 0, 0, 0])?;
+            socket.write_all(&vec![0x3f; 1920 * 1080 * 4])?;
+            sent.send(()).map_err(std::io::Error::other)?;
+            for mask in [1, 0] {
+                loop {
+                    let mut tag = [0];
+                    socket.read_exact(&mut tag)?;
+                    if tag[0] == 3 {
+                        socket.read_exact(&mut [0; 9])?;
+                        continue;
+                    }
+                    assert_eq!(tag, [5]);
+                    let mut message = [0; 5];
+                    socket.read_exact(&mut message)?;
+                    assert_eq!(message, [mask, 0, 50, 0, 60]);
+                    break;
+                }
+            }
+            Ok(())
+        });
+        let v = Viewer::start(&profile, &egui::Context::default())?;
+        assert!(matches!(
+            v.rx.recv_timeout(Duration::from_secs(6))?,
+            Message::Name(_)
+        ));
+        assert!(matches!(
+            v.rx.recv_timeout(Duration::from_secs(6))?,
+            Message::Update(VncEvent::Text(_))
+        ));
+        // Hold the frame as a slow renderer would. No pointer write should need this lock.
+        let busy = v.frame.lock().map_err(err)?;
+        start.send(())?;
+        ready.recv_timeout(Duration::from_secs(6))?;
+        let started = Instant::now();
+        for mask in [1, 0] {
+            v.input(X11Event::PointerEvent((50, 60, mask).into()));
+        }
+        let result = server.join().map_err(|_| "fixture failed")?;
+        drop(busy);
+        result?;
+        eprintln!(
+            "Full HD pending, loopback press + release in {:?}",
+            started.elapsed()
+        );
+        Ok(())
+    }
+    #[test]
     fn native_desktop_vnc_loopback() -> std::result::Result<(), Box<dyn std::error::Error>> {
         let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
         let p = Profile::quick(super::super::Kind::Vnc, &listener.local_addr()?.to_string())?;
@@ -685,7 +857,7 @@ mod tests {
                 }
                 Message::Rejected => return Err("unexpected password prompt".into()),
                 Message::Failure(e) => return Err(e.into()),
-                Message::Update(_) => {}
+                Message::Update(_) | Message::Ready(_) => {}
             }
         }
         assert!(name);

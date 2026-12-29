@@ -229,6 +229,7 @@ enum Action {
     List,
     Reveal(String),
     Expand,
+    Peek,
     Open,
     Download(PathBuf),
     Take(PathBuf),
@@ -257,6 +258,7 @@ impl Action {
             Self::List
                 | Self::Reveal(_)
                 | Self::Expand
+                | Self::Peek
                 | Self::Open
                 | Self::Download(_)
                 | Self::DownloadTree(_)
@@ -350,6 +352,8 @@ impl FileRow {
 
 #[derive(Default)]
 struct View {
+    // Single transient breadcrumb listing, scoped to this account.
+    siblings: Option<(String, Vec<Entry>)>,
     visible: std::cell::OnceCell<Vec<FileRow>>,
     offset: f32,
     restore_offset: bool,
@@ -454,6 +458,8 @@ pub(crate) struct Remote {
     pub(crate) db: database::Workspace,
     links: links::State,
     pub(crate) desktop: desktop::Desktop,
+    pub(crate) edit_favorite: Option<(String, Option<String>)>,
+    pub(crate) folder_prefs_changed: bool,
     peer: Option<String>,
     comparison: Option<compare::Comparison>,
     #[cfg(windows)]
@@ -920,6 +926,9 @@ impl Remote {
         }
     }
     pub(crate) fn dropped(&mut self, ctx: &egui::Context) -> bool {
+        if self.work.vnc_drop(ctx, self.drag_pos) {
+            return true;
+        }
         let Some((rect, id, path)) = self.drop_target.clone() else {
             return false;
         };
@@ -962,7 +971,7 @@ fn execute(account: &Account, job: &Job, progress: &Progress) -> Result<Outcome>
     progress.check()?;
     let remote_path = &job.path;
     match &job.action {
-        Action::List | Action::Reveal(_) | Action::Expand => {
+        Action::List | Action::Reveal(_) | Action::Expand | Action::Peek => {
             return server.list(remote_path).map(Outcome::Listed);
         }
         Action::Open => {
@@ -1267,6 +1276,12 @@ impl RustdownApp {
                         }
                         Ok(Outcome::Trust(pin)) => self.remote.trust = Some((j, pin)),
                         Ok(Outcome::Compared(c)) => self.remote.comparison = Some(c),
+                        Ok(Outcome::Listed(mut rows)) if matches!(j.action, Action::Peek) => {
+                            if let Some(view) = self.remote.views.get_mut(id) {
+                                rows.retain(|r| r.dir && !matches!(r.name.as_str(), "." | ".."));
+                                view.siblings = Some((path.clone(), rows));
+                            }
+                        }
                         Ok(Outcome::Listed(rows)) => {
                             if !matches!(j.action, Action::Expand) {
                                 self.remote.resume_connected_links(&a);
@@ -1293,6 +1308,7 @@ impl RustdownApp {
                                     // Entering a new directory sets a new search scope.
                                     v.filter.clear();
                                 }
+                                v.siblings = None;
                                 v.dir.clone_from(path);
                                 v.rows = rows;
                                 v.branches.clear();

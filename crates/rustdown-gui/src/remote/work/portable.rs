@@ -8,6 +8,8 @@ use zeroize::Zeroize as _;
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(in crate::remote) struct Portable {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vnc_defaults: Option<super::vnc_options::Options>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     folders: Vec<Folder>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -63,6 +65,7 @@ impl Book {
             })
             .collect();
         Portable {
+            vnc_defaults: self.vnc_defaults.filter(|_| allow(Kind::Vnc)),
             folders,
             connections,
         }
@@ -75,6 +78,15 @@ impl Portable {
     pub(in crate::remote) fn plan(self, book: &Book) -> Result<Plan> {
         let mut next = book.clone();
         let mut rows = Vec::new();
+        if let Some(options) = self.vnc_defaults {
+            if !options.valid() {
+                return Err(invalid());
+            }
+            if book.vnc_defaults != Some(options) {
+                next.vnc_defaults = Some(options);
+                rows.push(tr!("VNC · General settings", "VNC · Genel ayarlar").into());
+            }
+        }
         let mut seen = HashSet::new();
         for f in self.folders {
             let path = clean_group(&f.path);

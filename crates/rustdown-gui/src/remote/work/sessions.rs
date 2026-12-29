@@ -60,7 +60,7 @@ enum Engine {
     Boot,
     Rdp(Rdp),
     Web(Web),
-    Vnc(viewer::Viewer),
+    Vnc(viewer::Shared),
     Rejected,
     Failed(String),
 }
@@ -128,7 +128,11 @@ impl Session {
                 }
                 Web::new(parent, &web).map(Engine::Web).map_err(err)
             }
-            Kind::Vnc => viewer::Viewer::start(&self.profile, ctx).map(Engine::Vnc),
+            Kind::Vnc => viewer::Viewer::start(&self.profile, ctx).map(|v| {
+                Engine::Vnc(viewer::Shared(std::sync::Arc::new(std::sync::Mutex::new(
+                    v,
+                ))))
+            }),
         }
         .unwrap_or_else(Engine::Failed);
     }
@@ -162,7 +166,7 @@ impl Session {
                 && p.clipboard != self.profile.clipboard
             {
                 self.profile.clipboard = p.clipboard;
-                v.set_clipboard(p.clipboard);
+                v.lock().set_clipboard(p.clipboard);
             }
             self.profile.notes.clone_from(&p.notes);
             self.profile.name.clone_from(&p.name);
@@ -221,7 +225,9 @@ impl Session {
                 Err(e) => failure = Some(e),
             },
             Engine::Vnc(v) => {
+                let mut v = v.lock();
                 if v.poll(ctx, foreground) {
+                    drop(v);
                     use zeroize::Zeroize as _;
                     self.profile.password.zeroize();
                     self.replace = None;
@@ -243,11 +249,11 @@ impl Session {
             self.ready = false;
         }
     }
-    const fn accepts_files(&self) -> bool {
+    fn accepts_files(&self) -> bool {
         self.ready
             && match &self.engine {
                 Engine::Rdp(_) => self.profile.clipboard,
-                Engine::Vnc(v) => v.accepts_files(),
+                Engine::Vnc(v) => v.lock().accepts_files(),
                 _ => false,
             }
     }
@@ -399,12 +405,12 @@ impl Session {
         stretch: &mut bool,
         mode: rdp_bar::Mode,
     ) -> rdp_bar::Action {
-        let vnc = if let Engine::Vnc(v) = &mut self.engine {
-            Some(v)
+        let mut vnc = if let Engine::Vnc(v) = &mut self.engine {
+            Some(v.lock())
         } else {
             None
         };
-        rdp_bar::show(ctx, &self.profile, vnc, stretch, mode)
+        rdp_bar::show(ctx, &self.profile, vnc.as_deref_mut(), stretch, mode)
     }
     fn render_rdp(
         &mut self,
@@ -438,6 +444,43 @@ impl Session {
     }
 }
 impl Workspace {
+    pub(in crate::remote) fn vnc_running(&self) -> bool {
+        self.sessions.values().any(
+            |s| matches!(&s.engine,Engine::Vnc(v) if v.0.try_lock().is_ok_and(|v|v.files.busy())),
+        )
+    }
+    pub(in crate::remote) fn vnc_rows(&self, ui: &mut Ui) {
+        for s in self.sessions.values() {
+            if let Engine::Vnc(v) = &s.engine
+                && let Ok(v) = v.0.try_lock()
+                && v.files.busy()
+            {
+                v.files.status(ui, &s.profile.host);
+            }
+        }
+    }
+    pub(in crate::remote) fn vnc_drop(&self, ctx: &Context, pos: Option<egui::Pos2>) -> bool {
+        for (id, rect) in &self.shown {
+            if let Some(s) = self.sessions.get(id)
+                && let Engine::Vnc(v) = &s.engine
+                && ctx.input(|i| {
+                    pos.or_else(|| i.pointer.hover_pos())
+                        .is_some_and(|p| rect.contains(p))
+                        && !i.raw.dropped_files.is_empty()
+                })
+            {
+                v.lock().offer_files(ctx.input(|i| {
+                    i.raw
+                        .dropped_files
+                        .iter()
+                        .filter_map(|f| f.path.clone())
+                        .collect()
+                }));
+                return true;
+            }
+        }
+        false
+    }
     pub(super) fn live_web(&self, id: u64) -> Option<&Web> {
         if let Engine::Web(w) = &self.sessions.get(&id)?.engine {
             Some(w)
@@ -510,7 +553,10 @@ impl Workspace {
             if self.desktop_cover {
                 let fill = Some(self.stretch);
                 match &mut s.engine {
-                    Engine::Vnc(v) => v.show(ui),
+                    Engine::Vnc(v) => {
+                        self.shown.push((id, ui.available_rect_before_wrap()));
+                        v.lock().show(ui);
+                    }
                     Engine::Rdp(_) => s.render_rdp(ui, id, &mut self.shown, fill),
                     _ => {}
                 }
@@ -750,29 +796,12 @@ impl Workspace {
                     endpoint(ui, &s.profile.address(), reserved);
                 }
                 if let Engine::Vnc(v) = &mut s.engine {
+                    let mut v = v.lock();
                     if wide {
-                        let width = (ui.available_width() - 245.).max(235.);
+                        let width = (ui.available_width() - 168.).max(235.);
                         v.controls(ui, width);
                     } else {
                         v.compact(ui);
-                    }
-                    if wide {
-                        ui.menu_button("FTP/SFTP", |ui| {
-                            if Symbol::Folder.row(ui, tr!("Show in sidebar", "Yan panelde göster"))
-                            {
-                                self.show_transfer = true;
-                                ui.close();
-                            }
-                            if Symbol::Paste.key(
-                                ui,
-                                tr!("Paste files", "Dosyaları yapıştır"),
-                                "Ctrl+V",
-                                s.ready && v.accepts_files(),
-                            ) {
-                                self.paste_files = Some(id);
-                                ui.close();
-                            }
-                        });
                     }
                 }
                 if !compact {
@@ -980,7 +1009,12 @@ impl Workspace {
                         self.error = problem;
                     }
                 }
-                Engine::Vnc(v) => v.show(ui),
+                Engine::Vnc(v) => {
+                    if !detached {
+                        self.shown.push((id, rect));
+                    }
+                    v.lock().show(ui);
+                }
                 Engine::Rdp(_) => s.render_rdp(ui, id, &mut self.shown, None),
                 Engine::Web(_) => {
                     self.shown.push((id, rect));
@@ -1128,7 +1162,7 @@ impl RustdownApp {
                 .work
                 .sessions
                 .values()
-                .any(|s| matches!(&s.engine,Engine::Vnc(v) if v.focused()))
+                .any(|s| matches!(&s.engine,Engine::Vnc(v) if v.lock().focused()))
         {
             return true;
         }
@@ -1162,7 +1196,8 @@ impl RustdownApp {
         work.shown.clear();
         work.sessions
             .retain(|id, s| s.window.is_some() || self.tabs.iter().any(|t| t.id == *id));
-        if let Some(p) = work.launch.take() {
+        if let Some(mut p) = work.launch.take() {
+            work.book.apply_vnc_settings(&mut p);
             let reconnect = std::mem::take(&mut work.reconnect);
             let existing = work
                 .sessions
@@ -1235,6 +1270,39 @@ impl RustdownApp {
             ctx.request_repaint();
         }
         self.desktop_windows(ctx);
+        let remote = &mut self.remote;
+        for s in remote.work.sessions.values() {
+            if let Engine::Vnc(v) = &s.engine
+                && let Ok(mut v) = v.0.try_lock()
+            {
+                remote.work.vnc_clipboard.append(&mut v.files.keep);
+                if let Some(view) = v.files.changed.take() {
+                    for item in remote
+                        .work
+                        .book
+                        .items
+                        .iter_mut()
+                        .chain(&mut remote.work.book.recent)
+                    {
+                        if (item.id == s.profile.id || item.same(&s.profile))
+                            && item.kind == Kind::Vnc
+                            && item.host.eq_ignore_ascii_case(&s.profile.host)
+                            && item.port == s.profile.port
+                        {
+                            item.file_view = Some(view.clone());
+                            remote.work.dirty = true;
+                        }
+                    }
+                }
+                for mut log in v.files.logs.drain(..) {
+                    log.account = format!("VNC · {}", s.profile.host);
+                    if log.error.is_some() {
+                        remote.problems.push(remote.history.len());
+                    }
+                    remote.history.push_front(log);
+                }
+            }
+        }
         let id = self.tab().id;
         let parent = self.windows.parent_window();
         let modal = self.dialog_open();
@@ -1413,8 +1481,8 @@ impl RustdownApp {
                             )
                         } else {
                             tr!(
-                                "Drop to choose an FTP/SFTP destination",
-                                "FTP/SFTP hedefi seçmek için bırakın"
+                                "Drop to choose a destination folder",
+                                "Hedef klasörü seçmek için bırakın"
                             )
                         };
                         let over = ui.rect_contains_pointer(rect);
@@ -1437,43 +1505,23 @@ impl RustdownApp {
                         if over && accepts && ctx.input(|i| i.pointer.primary_released()) {
                             let paths = crate::explorer_ui::manager::paths(ctx, &source);
                             egui::DragAndDrop::clear_payload(ctx);
-                            file_drop =
-                                Some((session.profile.kind, session.profile.host.clone(), paths));
+                            if let Engine::Vnc(v) = &session.engine {
+                                v.lock().offer_files(paths);
+                                ctx.request_repaint();
+                            } else {
+                                file_drop = Some(paths);
+                            }
                         }
                         return;
                     }
                     if work.display(ui, t, parent) {
                         close = Some(t);
-                    } else if let Some(session) = work.sessions.get_mut(&t)
-                        && let Engine::Vnc(v) = &mut session.engine
-                        && let Some(paths) = v.take_files()
-                    {
-                        file_drop = Some((Kind::Vnc, session.profile.host.clone(), paths));
                     }
                 });
             }
         });
-        if let Some(tab) = work.paste_files.take()
-            && let Some(session) = work.sessions.get(&tab)
-            && session.profile.kind == Kind::Vnc
-            && session.accepts_files()
-        {
-            if let Some((files, _)) = crate::win_ffi::clipboard_paths() {
-                file_drop = Some((Kind::Vnc, session.profile.host.clone(), files));
-            } else {
-                work.error = tr!(
-                    "Copy files or folders first.",
-                    "Önce dosya veya klasör kopyalayın."
-                )
-                .into();
-            }
-        }
-        let transfer = std::mem::take(&mut work.show_transfer);
-        if let Some((kind, host, files)) = file_drop {
-            self.remote.desktop_drop(ctx, kind, host, files);
-        }
-        if transfer {
-            self.show_remote_sidebar();
+        if let Some(files) = file_drop {
+            self.remote.rdp_drop(ctx, &files);
         }
         if let Some(id) = close {
             self.request_close_tab(id);
@@ -1497,7 +1545,6 @@ impl RustdownApp {
                 }
             }
         }
-        self.remote.desktop_upload_sheet(ctx);
         let blocked = self.dialog_open() || self.show_about || egui::Popup::is_any_open(ctx);
         let parent = self.windows.parent_window();
         let active = self.tab().id;

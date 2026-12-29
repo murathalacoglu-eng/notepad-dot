@@ -62,7 +62,7 @@ pub(crate) fn f5_target(ctx: &egui::Context) -> Option<RefreshTarget> {
 }
 
 /// Indent per tree level.
-const INDENT: f32 = 14.0;
+const INDENT: f32 = 12.0;
 /// Inset of row highlights from the panel edges.
 const ROW_INSET: f32 = 6.0;
 /// Space before the chevron / icon column.
@@ -109,16 +109,28 @@ pub(crate) fn panel_contents(
                 pin_button(ui, state.pinned, out);
             },
         );
+        let fav = ui.button(tr!("Favorites", "Favoriler"));
+        menu::popup_menu(&fav)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| state.nav.favorites(ui, None, places, out));
         no_folder(ui, out);
         return;
     };
     header(ui, tree, show_all, state.pinned, &font, out);
-    manager::setup(ui, tree, places, out, state.click_preview);
+    tree.configure(&places.view);
+    state.nav.address(ui, tree.root(), places.view.hidden, out);
+    state.nav.toolbar(ui, tree, places, show_all, out);
+    manager::setup(ui, tree, places, state.click_preview);
     if tree.root_missing() {
         root_missing(ui, tree, &font, out);
         return;
     }
-    if state.search.panel(ui, tree.root(), out) {
+    state
+        .search
+        .options(places.view.hidden, places.view.shallow);
+    if state.search.panel(ui, tree.root(), out, |ui, out| {
+        state.nav.pins(ui, places, out);
+    }) {
         return;
     }
     if let Some(err) = tree.watch_error() {
@@ -138,6 +150,7 @@ pub(crate) fn panel_contents(
     tree_rows(
         ui,
         tree,
+        &places.view,
         show_all,
         &font,
         out,
@@ -150,9 +163,12 @@ pub(crate) fn fold_name(s: &str) -> String {
     if s.is_ascii() {
         return s.to_ascii_lowercase();
     }
+    folded_chars(s).collect()
+}
+
+fn folded_chars(s: &str) -> impl Iterator<Item = char> {
     s.chars()
-        .flat_map(|c| if c == 'İ' { 'i' } else { c }.to_lowercase())
-        .collect()
+        .flat_map(|c| if matches!(c, 'İ' | 'ı') { 'i' } else { c }.to_lowercase())
 }
 
 /// The query is folded once per search. Most source file names are ASCII.
@@ -170,6 +186,68 @@ pub(crate) fn name_matches(name: &str, needle: &str) -> bool {
             .get(..needle.len())
             .is_some_and(|s| s.eq_ignore_ascii_case(needle.as_bytes()))
     })
+}
+
+pub(crate) fn folder_filter(
+    ui: &mut egui::Ui,
+    field: egui::Id,
+    text: &mut String,
+) -> egui::Response {
+    filter_input(
+        ui,
+        field,
+        text,
+        tr!("Find file or folder…", "Dosya veya klasör ara…"),
+    )
+}
+fn filter_input(
+    ui: &mut egui::Ui,
+    field: egui::Id,
+    text: &mut String,
+    hint: &str,
+) -> egui::Response {
+    let esc = !text.is_empty()
+        && ui.memory(|m| m.has_focus(field) || m.had_focus_last_frame(field))
+        && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+    let stroke = if ui.memory(|m| m.has_focus(field)) {
+        ui.visuals().selection.stroke
+    } else {
+        ui.visuals().widgets.noninteractive.bg_stroke
+    };
+    egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(4, 2))
+        .corner_radius(6.)
+        .stroke(stroke)
+        .fill(ui.visuals().extreme_bg_color)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.;
+                let (rect, _) = ui.allocate_exact_size(vec2(20., 24.), Sense::hover());
+                menu::Symbol::Search.draw(
+                    ui.painter(),
+                    rect.center(),
+                    ui.visuals().weak_text_color(),
+                );
+                let mut r = ui.add(
+                    egui::TextEdit::singleline(text)
+                        .frame(false)
+                        .id(field)
+                        .desired_width((ui.available_width() - 27.).max(36.))
+                        .hint_text(hint),
+                );
+                if esc
+                    || !text.is_empty()
+                        && icon_button(ui, Icon::Close, tr!("Clear", "Temizle")).clicked()
+                {
+                    text.clear();
+                    r.request_focus();
+                    r.mark_changed();
+                }
+                r
+            })
+            .inner
+        })
+        .inner
 }
 
 pub(crate) fn name_filter(
@@ -228,13 +306,22 @@ pub(crate) fn name_results(
     root: &Path,
     rows: &[Row],
     out: &mut Vec<ExplorerCommand>,
+    query: &str,
 ) {
     let font = tree_font(ui);
     let small = egui::TextStyle::Small.resolve(ui.style());
     let hint_h = small.size + 6.;
     ui.spacing_mut().item_spacing.y = 0.;
-    egui::ScrollArea::vertical()
-        .id_salt("name_results")
+    let mut area = egui::ScrollArea::vertical();
+    if let Some(index) = manager::typeahead(ui, egui::Id::new(("results", root, query)), rows) {
+        let height = row_height(&font) + hint_h;
+        let id = ui.make_persistent_id(egui::Id::new("name_results"));
+        let y = egui::scroll_area::State::load(ui.ctx(), id).map_or(0., |s| s.offset.y);
+        if let Some(offset) = scroll_offset_to_show(index, height, (y, ui.available_height())) {
+            area = area.vertical_scroll_offset(offset);
+        }
+    }
+    area.id_salt("name_results")
         .auto_shrink([false, false])
         .show_rows(ui, row_height(&font) + hint_h, rows.len(), |ui, range| {
             for row in rows.get(range).unwrap_or_default() {
@@ -247,6 +334,7 @@ pub(crate) fn name_results(
                     &font,
                     out,
                     None,
+                    query,
                 );
                 let dir = row.path.parent().unwrap_or(root);
                 let relative = dir.strip_prefix(root).unwrap_or(dir);
@@ -334,13 +422,6 @@ fn header(
             ui.spacing_mut().item_spacing.x = 2.0;
             ui.add_space(ROW_INSET);
             pin_button(ui, pinned, out);
-            if icon_button(ui, Icon::CollapseAll, tr!("Collapse all", "Tümünü daralt")).clicked()
-            {
-                out.push(ExplorerCommand::CollapseAll);
-            }
-            if icon_button(ui, Icon::Refresh, tr!("Refresh", "Yenile")).clicked() {
-                out.push(ExplorerCommand::Refresh);
-            }
             if icon_button(ui, Icon::OpenFolder, tr!("Open folder…", "Klasör aç…")).clicked()
             {
                 out.push(ExplorerCommand::OpenFolderDialog);
@@ -365,34 +446,6 @@ fn header(
             });
         },
     );
-    // Keep the path outside the scrolling rows and give it the entire
-    // panel width. Drive roots are already shown in full in the title.
-    if root.file_name().is_some() {
-        ui.horizontal(|ui| {
-            ui.add_space(ROW_INSET + ROW_LEAD);
-            let path = display_path(root);
-            let response = ui
-                .add(
-                    egui::Label::new(RichText::new(&path).small().weak())
-                        .truncate()
-                        .sense(Sense::click()),
-                )
-                .on_hover_text(path);
-            download_target(ui, response.rect, root, out);
-            manager::root_focus(&response);
-            folder_widget(&response, RefreshTarget::Local(root.to_path_buf()));
-            follow_folder(&response, root, out);
-            menu::context_menu(&response, |ui| {
-                folder_menu(ui, root, None, true, show_all, out);
-            });
-        });
-        ui.add_space(4.0);
-    }
-    let y = ui.cursor().top();
-    let x = ui.max_rect().x_range();
-    ui.painter()
-        .hline(x, y, ui.visuals().widgets.noninteractive.bg_stroke);
-    ui.add_space(4.0);
 }
 
 fn root_missing(
@@ -424,11 +477,27 @@ fn root_missing(
 }
 
 use manager::target as download_target;
+mod favorites;
 pub(crate) mod manager;
+pub(crate) mod navigation;
+pub(crate) mod tree_keys;
+pub(crate) mod typeahead;
 
+pub(crate) fn indent_guides(ui: &egui::Ui, depth: usize, row_h: f32) {
+    let at = ui.cursor().left_top();
+    for i in 0..depth {
+        let x = (i as f32).mul_add(INDENT, at.x + ROW_INSET + ROW_LEAD + CHEVRON_WIDTH / 2.);
+        ui.painter().vline(
+            x,
+            at.y..=at.y + row_h,
+            ui.visuals().widgets.noninteractive.bg_stroke,
+        );
+    }
+}
 fn tree_rows(
     ui: &mut egui::Ui,
     tree: &mut ExplorerTree,
+    view: &navigation::View,
     show_all: bool,
     font: &FontId,
     out: &mut Vec<ExplorerCommand>,
@@ -439,11 +508,21 @@ fn tree_rows(
     if tree.prepare_rows(show_all) {
         manager::retain_visible(ui.ctx(), tree.rows());
     }
+    manager::tree_navigation(ui, tree, show_all, out);
+    if let Some(index) = manager::typeahead(ui, egui::Id::new(("local", tree.root())), tree.rows())
+    {
+        tree.scroll_row(tree.rows()[index].path.clone());
+    }
     let row_h = row_height(font);
     let mut area = egui::ScrollArea::vertical()
-        .id_salt("explorer_tree")
+        .id_salt(("explorer_tree", tree.root()))
         .auto_shrink([false, false]);
-    if let Some(offset) = tree
+    if tree.restore_offset.is_some() && !tree.is_loading() {
+        if let Some(y) = tree.restore_offset.take() {
+            area = area.vertical_scroll_offset(y);
+        }
+        let _ = tree.take_scroll_index();
+    } else if let Some(offset) = tree
         .take_scroll_index()
         .and_then(|index| scroll_offset_to_show(index, row_h, tree.viewport))
     {
@@ -458,13 +537,27 @@ fn tree_rows(
         for row in rows.get(range).unwrap_or_default() {
             let is_selected = selected == Some(row.path.as_path()) && row.is_entry();
             #[cfg(windows)]
-            let icon = if row.is_entry() {
+            let icon = if matches!(row.kind, RowKind::File { .. }) {
                 icons.get(&row.path)
             } else {
                 None
             };
             #[cfg(not(windows))]
             let icon = None;
+            let mut display;
+            let row = if view.hide_extensions
+                && matches!(row.kind, RowKind::File { .. })
+                && let Some(stem) = row.path.file_stem()
+            {
+                display = row.clone();
+                display.name = stem.to_string_lossy().into_owned();
+                &display
+            } else {
+                row
+            };
+            if view.lines {
+                indent_guides(ui, row.depth, row_h);
+            }
             tree_row(
                 ui,
                 row,
@@ -474,6 +567,7 @@ fn tree_rows(
                 font,
                 out,
                 icon,
+                "",
             );
         }
     });
@@ -511,9 +605,10 @@ fn tree_row(
     font: &FontId,
     out: &mut Vec<ExplorerCommand>,
     icon: Option<egui::TextureId>,
+    query: &str,
 ) {
     let id = egui::Id::new(("explorer_row", row.is_entry(), &row.path));
-    let (response, elided) = paint_row(ui, row, selected, show_all, font, icon, id);
+    let (response, elided) = paint_row(ui, row, selected, show_all, font, icon, id, query);
     let multi = row.is_entry() && manager::interact(&response, row, rows);
     if row.is_entry() && response.drag_started() {
         response.dnd_set_drag_payload(row.path.clone());
@@ -716,7 +811,6 @@ pub(crate) enum Icon {
     Top,
     Up,
     Add,
-    Upload(bool),
     Accounts,
     Down,
     Close,
@@ -799,13 +893,8 @@ pub(crate) fn icon_button(ui: &mut egui::Ui, icon: Icon, tooltip: &str) -> egui:
             }
         }
         Icon::Down => paint_chevron(painter, c, true, color),
-        Icon::Up | Icon::Upload(_) => {
-            let pos = if matches!(icon, Icon::Upload(true)) {
-                paint_folder(painter, c - vec2(3., 0.));
-                c + vec2(5., 1.)
-            } else {
-                c
-            };
+        Icon::Up => {
+            let pos = c;
             painter.add(Shape::line(
                 vec![
                     pos + vec2(-4., -1.),
@@ -815,17 +904,6 @@ pub(crate) fn icon_button(ui: &mut egui::Ui, icon: Icon, tooltip: &str) -> egui:
                 stroke,
             ));
             painter.line_segment([pos - vec2(0., 5.), pos + vec2(0., 4.)], stroke);
-            if matches!(icon, Icon::Upload(false)) {
-                painter.add(Shape::line(
-                    vec![
-                        pos + vec2(-6., 3.),
-                        pos + vec2(-6., 6.),
-                        pos + vec2(6., 6.),
-                        pos + vec2(6., 3.),
-                    ],
-                    stroke,
-                ));
-            }
         }
         Icon::Top => {
             // An arrow up to a bar.
@@ -1438,6 +1516,22 @@ fn file_list_row(
     response.on_hover_text(display_path(path));
 }
 
+fn match_range(text: &str, query: &str) -> Option<std::ops::Range<usize>> {
+    if query.is_empty() {
+        return None;
+    }
+    let needle = fold_name(query);
+    let lower = fold_name(text);
+    let start = lower.find(&needle)?;
+    let a = lower[..start].chars().count();
+    let mut offsets = text.char_indices().map(|(i, _)| i);
+    let from = offsets.nth(a)?;
+    let end = offsets
+        .nth(needle.chars().count() - 1)
+        .unwrap_or(text.len());
+    Some(from..end)
+}
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn paint_row(
     ui: &mut egui::Ui,
     row: &Row,
@@ -1446,6 +1540,7 @@ pub(crate) fn paint_row(
     font: &FontId,
     icon: Option<egui::TextureId>,
     id: egui::Id,
+    query: &str,
 ) -> (egui::Response, bool) {
     let row_h = row_height(font);
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::hover());
@@ -1499,8 +1594,13 @@ pub(crate) fn paint_row(
         x += ICON_WIDTH;
     } else {
         match row.kind {
-            RowKind::Folder { .. } => {
-                paint_folder(painter, Pos2::new(x + ICON_WIDTH / 2.0 - 3.0, center_y));
+            RowKind::Folder { expanded } => {
+                let center = Pos2::new(x + ICON_WIDTH / 2. - 3., center_y);
+                if expanded {
+                    paint_open_folder(painter, center, Stroke::new(1.5, FOLDER_COLOR));
+                } else {
+                    paint_folder(painter, center);
+                }
                 x += ICON_WIDTH;
             }
             RowKind::File { markdown } => {
@@ -1530,16 +1630,26 @@ pub(crate) fn paint_row(
         RowKind::Error(message) => (message.as_str(), visuals.error_fg_color, false),
     };
     let mut job = LayoutJob::default();
-    job.append(
-        text,
-        0.0,
-        TextFormat {
-            font_id: font.clone(),
-            color,
-            italics,
-            ..Default::default()
-        },
-    );
+    let fmt = TextFormat {
+        font_id: font.clone(),
+        color,
+        italics,
+        ..Default::default()
+    };
+    if let Some(range) = match_range(text, query) {
+        job.append(&text[..range.start], 0., fmt.clone());
+        job.append(
+            &text[range.clone()],
+            0.,
+            TextFormat {
+                background: visuals.selection.bg_fill.gamma_multiply(0.55),
+                ..fmt.clone()
+            },
+        );
+        job.append(&text[range.end..], 0., fmt);
+    } else {
+        job.append(text, 0., fmt);
+    }
     job.wrap = TextWrapping::truncate_at_width((highlight.right() - 4.0 - x).max(0.0));
     let galley = ui.painter().layout_job(job);
     let elided = galley.elided;

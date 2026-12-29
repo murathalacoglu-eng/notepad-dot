@@ -12,20 +12,17 @@ pub(super) struct Tools {
     pub(super) paste_down: bool,
     pub(super) area: egui::Vec2,
     pub(super) latched_key: Option<u32>,
-    files: Option<Vec<PathBuf>>,
     notice: Option<(std::time::Instant, &'static str)>,
 }
 
 impl Viewer {
     pub fn set_clipboard(&mut self, enabled: bool) {
+        let enabled = enabled && !self.clipboard_disabled;
         self.clipboard = enabled;
         if !enabled {
-            self.tools.files = None;
+            self.files.disable();
             self.tools.refocus = false;
         }
-    }
-    pub const fn take_files(&mut self) -> Option<Vec<PathBuf>> {
-        self.tools.files.take()
     }
 
     pub(super) fn paste(&mut self, text: Option<String>) {
@@ -33,7 +30,11 @@ impl Viewer {
             return;
         }
         if let Some((paths, _)) = crate::win_ffi::clipboard_paths() {
-            self.tools.files = Some(paths);
+            if self.files.request_target(&paths) {
+                self.bridge_key(0xffd5);
+            } else {
+                self.offer_files(paths);
+            }
             return;
         }
         if let Some(text) = text
@@ -41,6 +42,13 @@ impl Viewer {
             .filter(|s| !s.is_empty() && s.len() <= 1024 * 1024)
         {
             self.send_text(text);
+        } else if self.files.supported
+            && let Some(image) = crate::win_ffi::clipboard_image()
+        {
+            if let Err(problem) = self.files.image_file(image) {
+                self.files.open(Vec::new());
+                self.files.notice = problem;
+            }
         } else {
             self.tools.notice = Some((
                 std::time::Instant::now(),
@@ -62,12 +70,61 @@ impl Viewer {
         }
     }
 
+    pub fn offer_files(&mut self, paths: Vec<PathBuf>) {
+        if !self.accepts_files() || paths.is_empty() {
+            return;
+        }
+        if self.files.supported {
+            self.files.open(paths);
+        } else {
+            self.tools.notice = Some((
+                std::time::Instant::now(),
+                tr!(
+                    "No TightVNC file transfer support",
+                    "Sunucu TightVNC dosya aktarımını desteklemiyor"
+                ),
+            ));
+        }
+    }
+    fn bridge_key(&mut self, code: u32) {
+        self.modifiers([false; 3]);
+        self.key(code, true);
+        self.key(code, false);
+    }
+    pub(super) fn copy_selection(&mut self) {
+        self.combo(99);
+        if self.accepts_files() && self.files.request_copy() {
+            self.bridge_key(0xffd4);
+        }
+    }
     fn clipboard_buttons(&mut self, ui: &mut egui::Ui) {
         let enabled = self.accepts_files() && self.active;
         let off = tr!(
             "Enable clipboard sharing and remote control",
             "Pano paylaşımını ve uzaktan denetimi açın"
         );
+        if self.files.supported
+            && action(
+                ui,
+                Symbol::Folder,
+                if enabled {
+                    tr!("VNC file transfer", "VNC dosya aktarımı")
+                } else {
+                    off
+                },
+                enabled,
+            )
+            .clicked()
+        {
+            if self.files.visible {
+                self.files.visible = false;
+            } else {
+                self.files.open(Vec::new());
+            }
+        }
+        if self.files.visible && enabled {
+            return;
+        }
         if action(
             ui,
             Symbol::Copy,
@@ -83,7 +140,7 @@ impl Viewer {
         )
         .clicked()
         {
-            self.combo(u32::from(b'c'));
+            self.copy_selection();
             self.tools.refocus = true;
         }
         if action(
@@ -91,8 +148,8 @@ impl Viewer {
             Symbol::Paste,
             if enabled {
                 tr!(
-                    "Paste local text or transfer files via FTP/SFTP · Ctrl+V",
-                    "Metni yapıştır veya dosyaları FTP/SFTP ile gönder · Ctrl+V"
+                    "Paste text or transfer files · Ctrl+V",
+                    "Metni yapıştır veya dosya gönder · Ctrl+V"
                 )
             } else {
                 off
@@ -195,23 +252,69 @@ impl Viewer {
             .check(&mut self.readonly, tr!("Read only", "Salt okunur"))
             .changed()
         {
+            if self.readonly {
+                self.files.disable();
+            }
             self.release();
         }
         let mut shared = self.clipboard;
         if ui
-            .check(&mut shared, tr!("Share clipboard", "Panoyu paylaş"))
-            .changed()
+            .add_enabled_ui(!self.clipboard_disabled, |ui| {
+                ui.check(&mut shared, tr!("Share clipboard", "Panoyu paylaş"))
+                    .changed()
+            })
+            .inner
         {
             self.set_clipboard(shared);
         }
         ui.separator();
+        if self.files.supported && self.accepts_files() {
+            self.files.bridge_control(ui);
+            self.files.options(ui);
+        }
         ui.weak(&self.name);
         if let Some(t) = &self.texture {
             let [w, h] = t.size();
             ui.weak(format!("{w} × {h}"));
         }
     }
+    fn file_bar(&mut self, ui: &mut egui::Ui, compact: bool) {
+        ui.spacing_mut().item_spacing.x = 3.;
+        if compact {
+            if action(
+                ui,
+                Symbol::View,
+                tr!("Remote desktop", "Uzak masaüstü"),
+                true,
+            )
+            .clicked()
+            {
+                self.files.visible = false;
+            }
+        } else {
+            if ui
+                .selectable_label(false, tr!("Desktop", "Masaüstü"))
+                .clicked()
+            {
+                self.files.visible = false;
+            }
+            let _ = ui.selectable_label(true, tr!("Files", "Dosyalar"));
+        }
+        ui.menu_button("⋯", |ui| {
+            crate::menu::popup_style(ui.style_mut());
+            self.settings(ui);
+        });
+    }
     pub fn controls(&mut self, ui: &mut egui::Ui, width: f32) {
+        if self.files.visible && self.accepts_files() {
+            self.file_bar(ui, width < 225.);
+            return;
+        }
+        let width = if self.files.supported {
+            width - 30.
+        } else {
+            width
+        };
         let size = self.texture.as_ref().map(egui::TextureHandle::size_vec2);
         let before = size.map(|s| self.screens.crop(s));
         let expanded = width >= 760.;
@@ -227,6 +330,7 @@ impl Viewer {
         self.clipboard_buttons(ui);
         ui.separator();
         if let Some(s) = size {
+            self.zoom.auto_button(ui);
             self.screens.controls(ui, s);
             if quick {
                 self.screens.quick(ui, s);
@@ -273,6 +377,13 @@ impl Viewer {
         self.notice(ui);
     }
     pub fn compact(&mut self, ui: &mut egui::Ui) {
+        if self.files.visible && self.accepts_files() {
+            self.file_bar(ui, true);
+            return;
+        }
+        if self.texture.is_some() {
+            self.zoom.auto_button(ui);
+        }
         ui.menu_button("VNC", |ui| {
             ui.horizontal(|ui| {
                 self.playback(ui);
@@ -303,6 +414,7 @@ impl Viewer {
         if self.tools.refocus && egui::Popup::is_any_open(ui.ctx()) {
             egui::Popup::close_all(ui.ctx());
         }
+        self.files.toast(ui);
         if let Some((start, text)) = self.tools.notice {
             if start.elapsed().as_secs() >= 3 {
                 self.tools.notice = None;
@@ -326,12 +438,15 @@ impl Viewer {
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::remote::work) mod tests {
     use super::*;
     use crate::test_harness::{Harness, find_text};
-    fn fixture(ctx: &egui::Context) -> (Viewer, tokio::sync::mpsc::Receiver<X11Event>) {
+    pub(in crate::remote::work) fn fixture(
+        ctx: &egui::Context,
+    ) -> (Viewer, tokio::sync::mpsc::Receiver<X11Event>) {
         let (tx, keys) = tokio::sync::mpsc::channel(64);
         let mut viewer = Viewer {
+            paint_to: super::super::Repaint::default(),
             rx: std::sync::mpsc::channel().1,
             tx,
             texture: Some(ctx.load_texture(
@@ -348,7 +463,9 @@ mod tests {
             mods: [false; 3],
             focus: false,
             clipboard: true,
+            clipboard_disabled: false,
             tools: Tools::default(),
+            files: super::super::files::Files::default(),
             name: "Test".to_owned(),
             error: String::new(),
             active: true,
@@ -486,6 +603,7 @@ mod tests {
     fn responsive_bar_switches_screens_and_stays_within_budget() -> Result<(), String> {
         let ctx = Harness::new().ctx;
         let (mut viewer, _keys) = fixture(&ctx);
+        viewer.files.supported = true;
         let mut draw = |width: f32, events| {
             let mut input = crate::diagnostics::diagnostics_raw_input();
             input.events = events;

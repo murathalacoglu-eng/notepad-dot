@@ -8,7 +8,6 @@ use super::{
         windows_component,
     },
 };
-use crate::explorer::ExplorerCommand;
 use eframe::egui;
 use std::{
     fs,
@@ -63,12 +62,22 @@ pub(crate) enum Request {
 pub(crate) struct Places {
     pub links: Vec<super::links::Link>,
     pub favorites: Vec<PathBuf>,
+    pub view: crate::explorer_ui::navigation::View,
     pub delay_ms: u16,
     pub remote: std::collections::HashMap<String, Vec<String>>,
+    pub remote_tags:
+        std::collections::HashMap<String, std::collections::HashMap<String, FavoriteInfo>>,
     pub expanded: Vec<PathBuf>,
     pub recent: Vec<PathBuf>,
     pub sessions: std::collections::HashMap<String, Location>,
     pub account: Option<String>,
+}
+#[derive(Clone, Default, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub(crate) struct FavoriteInfo {
+    pub label: String,
+    pub group: String,
+    pub pinned: bool,
 }
 #[derive(Clone, Default, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -379,8 +388,6 @@ pub(crate) struct Desktop {
     redo: Vec<Task>,
     prompt: Option<Request>,
     name: String,
-    back: Vec<PathBuf>,
-    forward: Vec<PathBuf>,
     pub places: Places,
     pub notice: Option<(String, std::time::Instant)>,
 }
@@ -539,41 +546,10 @@ impl RustdownApp {
             return;
         }
         match req {
-            Request::Navigate(dir) => {
-                if dir.is_file() {
-                    self.execute_explorer(ExplorerCommand::OpenFile(dir), ctx);
-                    return;
-                }
-                if let Some(tree) = &self.explorer.tree
-                    && dir != tree.root()
-                {
-                    d.back.push(tree.root().to_owned());
-                    d.forward.clear();
-                }
-                self.open_folder(&dir);
-                self.save_preferences();
-            }
-            Request::History(back) => {
-                let (from, to) = if back {
-                    (&mut d.back, &mut d.forward)
-                } else {
-                    (&mut d.forward, &mut d.back)
-                };
-                if let Some(path) = from.pop() {
-                    if let Some(t) = &self.explorer.tree {
-                        to.push(t.root().to_owned());
-                    }
-                    self.open_folder(&path);
-                    self.save_preferences();
-                }
-            }
+            Request::Navigate(dir) => self.explorer.nav.request(ctx, dir, None),
+            Request::History(back) => self.explorer.nav.history(ctx, back),
             Request::Favorite(path) => {
-                let list = &mut d.places.favorites;
-                if list.contains(&path) {
-                    list.retain(|p| p != &path);
-                } else {
-                    list.push(path);
-                }
+                crate::explorer_ui::navigation::toggle(&mut d.places, path);
                 self.save_preferences();
             }
             Request::Terminal(dir) => {

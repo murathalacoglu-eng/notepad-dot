@@ -485,6 +485,234 @@ fn opening_a_file_keeps_keyboard_focus_on_the_selected_row() -> std::io::Result<
     Ok(())
 }
 #[test]
+fn folder_arrows_follow_keyboard_selection_after_clicking_adb() -> std::io::Result<()> {
+    let mut window = Window::new("adb-arrows");
+    let adb = window.folder.join("adb");
+    let api = adb.join("api");
+    let nested = api.join("client.md");
+    fs::create_dir_all(&api)?;
+    fs::write(&nested, "test")?;
+    for name in ["backups", "dokumanlar", "lib64"] {
+        fs::create_dir(adb.join(name))?;
+    }
+    let mut app = window.app(&UserPreferences::default());
+    app.show_explorer = true;
+    let output = window.frames(&mut app, Vec::new());
+    let pos = text_rects(&output, "adb")
+        .first()
+        .ok_or_else(|| std::io::Error::other("missing adb"))?
+        .center();
+    window.click(&mut app, pos);
+    let settle = |window: &mut Window, app: &mut RustdownApp| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while app
+            .explorer
+            .tree
+            .as_ref()
+            .is_some_and(crate::explorer_tree::ExplorerTree::is_loading)
+            && Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(5));
+            window.frame(app, Vec::new());
+        }
+        window.frame(app, Vec::new())
+    };
+    let loaded = settle(&mut window, &mut app);
+    let hover = text_rects(&loaded, "lib64")
+        .first()
+        .ok_or_else(|| std::io::Error::other("missing lib64"))?
+        .center();
+    window.frame(&mut app, vec![Event::PointerMoved(hover)]);
+    let row = |p: &std::path::Path| egui::Id::new(("explorer_row", true, p));
+    assert!(window.ctx.memory(|m| m.has_focus(row(&adb))));
+    for (arrow, target) in [
+        (Key::ArrowDown, &api),
+        (Key::ArrowRight, &nested),
+        (Key::ArrowLeft, &api),
+        (Key::ArrowDown, &nested),
+        (Key::ArrowUp, &api),
+        (Key::ArrowLeft, &adb),
+    ] {
+        window.frame(&mut app, vec![key(arrow, Modifiers::NONE)]);
+        settle(&mut window, &mut app);
+        assert_eq!(
+            app.explorer
+                .tree
+                .as_ref()
+                .and_then(crate::explorer_tree::ExplorerTree::selected),
+            Some(target.as_path()),
+            "{arrow:?}"
+        );
+        assert_eq!(
+            window.ctx.memory(egui::Memory::focused),
+            Some(row(target)),
+            "{arrow:?} at {target:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn folder_arrows_enter_children_return_to_parent_and_leave_files_closed() -> std::io::Result<()> {
+    let mut window = Window::new("folder-arrows");
+    let parent = window.folder.join("Projeler");
+    let child = parent.join("Web");
+    let file = child.join("index.md");
+    fs::create_dir_all(&child)?;
+    fs::write(&file, "test")?;
+    fs::create_dir(parent.join("Yedek"))?;
+    let mut app = window.app(&UserPreferences::default());
+    app.show_explorer = true;
+    let original = app.tab().id;
+    let output = window.frames(&mut app, Vec::new());
+    let pos = text_rects(&output, "notes.md")
+        .first()
+        .ok_or_else(|| std::io::Error::other("missing start row"))?
+        .center();
+    window.click(&mut app, pos);
+    window.frame(&mut app, vec![Event::Text("p".into())]);
+    let mut press = |arrow, target: &std::path::Path| {
+        window.frame(&mut app, vec![key(arrow, Modifiers::NONE)]);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while app
+            .explorer
+            .tree
+            .as_ref()
+            .is_some_and(crate::explorer_tree::ExplorerTree::is_loading)
+            && Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(5));
+            window.frame(&mut app, Vec::new());
+        }
+        window.frame(&mut app, Vec::new());
+        assert_eq!(
+            app.explorer
+                .tree
+                .as_ref()
+                .and_then(crate::explorer_tree::ExplorerTree::selected),
+            Some(target),
+            "{arrow:?}"
+        );
+        let id = egui::Id::new(("explorer_row", true, target));
+        assert!(
+            window.ctx.memory(|m| m.has_focus(id)),
+            "{arrow:?} at {target:?}"
+        );
+        assert_eq!(app.tab().id, original);
+    };
+    press(Key::ArrowRight, &child);
+    press(Key::ArrowRight, &file);
+    press(Key::ArrowRight, &file);
+    press(Key::ArrowLeft, &child);
+    press(Key::ArrowLeft, &parent);
+    press(Key::ArrowRight, &child);
+    Ok(())
+}
+
+#[test]
+fn typeahead_leaves_editor_and_search_input_alone() -> std::io::Result<()> {
+    let mut window = Window::new("typeahead-text");
+    fs::write(window.folder.join("son.md"), "")?;
+    let mut app = window.app(&UserPreferences::default());
+    app.show_explorer = true;
+    app.mode = Mode::Edit;
+    let output = window.frames(&mut app, Vec::new());
+    let pos = text_rects(&output, "notes.md")
+        .first()
+        .ok_or_else(|| std::io::Error::other("missing start row"))?
+        .center();
+    window.click(&mut app, pos);
+    let initial = app
+        .explorer
+        .tree
+        .as_ref()
+        .and_then(|tree| tree.selected().map(PathBuf::from));
+    let editor = app.tab().editor_id();
+    window.ctx.memory_mut(|m| m.request_focus(editor));
+    window.frame(
+        &mut app,
+        vec![key(Key::S, Modifiers::NONE), Event::Text("s".into())],
+    );
+    assert_eq!(app.tab().doc.text.len(), DOC.len() + 1);
+    window
+        .ctx
+        .memory_mut(|m| m.request_focus(egui::Id::new("folder_search_text")));
+    window.frame(&mut app, vec![Event::Text("s".into())]);
+    assert!(crate::folder_search::input_focused(&window.ctx));
+    assert!(app.explorer.search.active());
+    assert_eq!(
+        app.explorer
+            .tree
+            .as_ref()
+            .and_then(crate::explorer_tree::ExplorerTree::selected),
+        initial.as_deref()
+    );
+    Ok(())
+}
+
+#[test]
+fn typeahead_cycles_folders_and_files_and_reveals_offscreen_matches() -> std::io::Result<()> {
+    let mut window = Window::new("typeahead");
+    fs::create_dir(window.folder.join("Raporlar"))?;
+    for name in ["resim.md", "rehber.md", "İzin.md", "şablon.md"] {
+        fs::write(window.folder.join(name), "")?;
+    }
+    for index in 0..70 {
+        fs::write(window.folder.join(format!("p{index}.md")), "")?;
+    }
+    let mut app = window.app(&UserPreferences::default());
+    app.show_explorer = true;
+    let original = app.tab().id;
+    let output = window.frames(&mut app, Vec::new());
+    let pos = text_rects(&output, "notes.md")
+        .first()
+        .ok_or_else(|| std::io::Error::other("missing start row"))?
+        .center();
+    window.click(&mut app, pos);
+    let mut step = |letter: &str, target: &str| {
+        window.frame_after(&mut app, vec![Event::Text(letter.into())], 0.08);
+        let path = window.folder.join(target);
+        let id = egui::Id::new(("explorer_row", true, &path));
+        assert_eq!(
+            window.ctx.memory(egui::Memory::focused),
+            Some(id),
+            "{letter} -> {target}"
+        );
+        assert!(window.ctx.read_response(id).is_some());
+        assert_eq!(
+            app.explorer
+                .tree
+                .as_ref()
+                .and_then(crate::explorer_tree::ExplorerTree::selected),
+            Some(path.as_path())
+        );
+        assert_eq!(app.tab().id, original);
+    };
+    step("r", "rehber.md");
+    step("E", "rehber.md");
+    step("s", "resim.md");
+    step("x", "resim.md");
+    step("r", "Raporlar");
+    step("R", "rehber.md");
+    step("r", "resim.md");
+    step("r", "Raporlar");
+    step("a", "Raporlar");
+    window.time += 1.2;
+    window.frame(&mut app, vec![Event::Text("Ş".into())]);
+    let folder = window.folder.clone();
+    let selected = |name: &str| egui::Id::new(("explorer_row", true, folder.join(name)));
+    assert!(window.ctx.memory(|m| m.has_focus(selected("şablon.md"))));
+    window.frame(&mut app, vec![Event::Text("ı".into())]);
+    assert!(window.ctx.memory(|m| m.has_focus(selected("İzin.md"))));
+    window.frame(&mut app, vec![key(Key::Enter, Modifiers::NONE)]);
+    assert_eq!(
+        app.tab().doc.path.as_deref(),
+        Some(window.folder.join("İzin.md").as_path())
+    );
+    Ok(())
+}
+
+#[test]
 fn single_click_then_copy_targets_the_file_and_double_click_opens_it() -> std::io::Result<()> {
     use crate::explorer::ExplorerCommand;
     let mut window = Window::new("select-copy");
@@ -623,8 +851,11 @@ fn explorer_context_menus_use_the_menu_rows() {
     };
     let secondary = egui::PointerButton::Secondary;
     let folder = crate::explorer_fs::folder_display_name(&window.folder);
-    let path = crate::explorer_fs::display_path(&window.folder);
-    assert!(last(&output, &path).top() > last(&output, &folder).top());
+    // The path is a separate row of clickable segments below the title.
+    let segments = text_rects(&output, &folder);
+    let title = segments[0];
+    assert!(last(&output, &folder).top() > title.top());
+    assert!(last(&output, "notes.md").top() > title.bottom() + 50.);
     for (target, items, check_item) in [
         ("notes.md", ["Yolu kopyala", "Klasörde göster"], false),
         (
@@ -633,7 +864,11 @@ fn explorer_context_menus_use_the_menu_rows() {
             true,
         ),
     ] {
-        let at = last(&output, target).center();
+        let at = if check_item {
+            title.center()
+        } else {
+            last(&output, target).center()
+        };
         let menu = window.click_with(&mut app, at, secondary);
         let (first, second) = (last(&menu, items[0]), last(&menu, items[1]));
         // Glyph ink (both labels have ascenders, so their tops line up).

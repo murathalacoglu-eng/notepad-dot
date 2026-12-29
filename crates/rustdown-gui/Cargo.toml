@@ -113,7 +113,7 @@ calamine = "0.40"
 rust_xlsxwriter = "0.107"
 windows = { version = "0.62", features = ["Media_Ocr", "Globalization", "Graphics_Imaging", "Storage_Streams", "Win32_System_WinRT", "Win32_UI_Shell", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Ole", "Win32_System_Variant", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell_PropertiesSystem", "Win32_Storage_EnhancedStorage", "Win32_System_Com_StructuredStorage"] }
 webview2-com = "0.39.1"
-vnc-rs = "0.6.1"
+vnc-rs = { path = "../../vendor/vnc-rs", version = "=0.6.1" }
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "time", "net", "macros", "sync"] }
 csv = "1.3"
 # Shell integration: file association (registry) and single instance (named pipe);
@@ -136,6 +136,7 @@ windows-sys = { version = "0.61", features = [
   "Win32_System_Ole",
   "Win32_Security",
   "Win32_Storage_FileSystem",
+  "Win32_System_Time",
   "Win32_Storage_Xps",
   "Win32_UI_Controls_Dialogs",
   "Win32_System_IO",

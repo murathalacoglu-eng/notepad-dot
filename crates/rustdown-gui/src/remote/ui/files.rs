@@ -5,8 +5,7 @@ use super::{
 use crate::{
     explorer::FileAction,
     explorer_tree::{Row, RowKind},
-    explorer_ui::{self, Icon, icon_button},
-    menu,
+    explorer_ui, menu,
     remote::{
         Entry, NameMode, RemoteClipboard, RemoteItem, View, clipboard_event, destination, join,
         local_name, parent_dir,
@@ -17,10 +16,111 @@ use std::path::{Path, PathBuf};
 
 use crate::remote::FileRow;
 use std::sync::Arc;
+mod navigation;
+
+fn remote_parts(dir: &str) -> (Vec<String>, Vec<String>) {
+    let mut names = vec![String::from("/")];
+    let mut paths = names.clone();
+    let mut parent = String::from("/");
+    for name in dir.split('/').filter(|s| !s.is_empty()) {
+        parent = join(&parent, name);
+        names.push(name.to_owned());
+        paths.push(parent.clone());
+    }
+    (names, paths)
+}
 
 impl View {
     fn marked(&self, path: &str) -> bool {
         self.selected == path || self.marked.contains(path)
+    }
+
+    fn position(&self, rows: &[FileRow], path: &str) -> Option<usize> {
+        let parent = parent_dir(path);
+        let name = path.rsplit('/').next()?;
+        rows.iter().position(|r| {
+            r.parent.as_ref() == parent && r.get(self).is_some_and(|e| e.name == name)
+        })
+    }
+
+    fn tree_navigation(
+        &mut self,
+        ui: &egui::Ui,
+        account: &str,
+        expanding: impl Fn(&str) -> bool,
+        command: &mut Option<Command>,
+    ) -> Option<usize> {
+        use explorer_ui::tree_keys::{self, Step};
+        let scope = egui::Id::new(("ftp_child_focus", account));
+        let widget = |path: &str| egui::Id::new(("ftp_entry", account, path));
+        let step = tree_keys::take(ui, scope, || Some(widget(&self.selected)))?;
+        let rows = self.visible.get_or_init(|| self.visible_rows());
+        let index = self.position(rows, &self.selected)?;
+        let row = &rows[index];
+        let target = if step == Step::Previous {
+            (0..index).rev().find(|&i| rows[i].get(self).is_some())?
+        } else if step == Step::Next {
+            (index + 1..rows.len()).find(|&i| rows[i].get(self).is_some())?
+        } else if step == Step::Parent {
+            if row.depth == 0 {
+                if self.dir != "/" && !self.dir.is_empty() {
+                    *command = Some(open(parent_dir(&self.dir), true));
+                }
+                return None;
+            }
+            self.position(rows, &row.parent)?
+        } else {
+            if !row.get(self)?.dir {
+                return None;
+            }
+            if !self.branches.contains_key(&self.selected) {
+                if !expanding(&self.selected) {
+                    if step == Step::Loaded {
+                        return None;
+                    }
+                    *command = Some(Command::Request(self.selected.clone(), Action::Expand));
+                }
+                tree_keys::wait(ui, scope, widget(&self.selected));
+                return None;
+            }
+            let child = rows.get(index + 1)?;
+            if child.parent.as_ref() != self.selected {
+                return None;
+            }
+            index + 1
+        };
+        self.focus_entry(ui, account, target)
+    }
+
+    fn focus_entry(&mut self, ui: &egui::Ui, account: &str, index: usize) -> Option<usize> {
+        let row = self.visible.get()?.get(index)?;
+        let path = join(&row.parent, &row.get(self)?.name);
+        ui.memory_mut(|m| m.request_focus(egui::Id::new(("ftp_entry", account, &path))));
+        self.select_row(path, false, false);
+        Some(index)
+    }
+
+    fn typeahead(&mut self, ui: &egui::Ui, account: &str) -> Option<usize> {
+        use explorer_ui::typeahead::{self, Start};
+        let rows = self.visible.get_or_init(|| self.visible_rows());
+        let widget = |path: &str| egui::Id::new(("ftp_entry", account, path));
+        let scope = egui::Id::new((account, &self.dir, &self.filter));
+        let index = typeahead::pick(
+            ui,
+            scope,
+            rows.len(),
+            |focus| {
+                if focus == egui::Id::new(("ftp_blank", account, &self.dir)) {
+                    return Some(Start::Top);
+                }
+                if focus != widget(&self.selected) {
+                    return None;
+                }
+                self.position(rows, &self.selected).map(Start::Row)
+            },
+            |i| rows[i].get(self).map(|e| e.name.as_str()),
+        )?;
+        self.focus_entry(ui, account, index)
     }
 
     fn select_row(&mut self, path: String, ctrl: bool, shift: bool) {
@@ -31,15 +131,7 @@ impl View {
                 &self.anchor
             };
             let rows = self.visible.get_or_init(|| self.visible_rows());
-            let position = |p: &str| {
-                rows.iter().position(|row| {
-                    row.parent.as_ref() == parent_dir(p)
-                        && row
-                            .get(self)
-                            .is_some_and(|entry| p.rsplit('/').next() == Some(&entry.name))
-                })
-            };
-            if let (Some(a), Some(b)) = (position(anchor), position(&path)) {
+            if let (Some(a), Some(b)) = (self.position(rows, anchor), self.position(rows, &path)) {
                 let range = rows[a.min(b)..=a.max(b)]
                     .iter()
                     .filter_map(|row| row.get(self).map(|e| join(&row.parent, &e.name)))
@@ -176,14 +268,12 @@ impl View {
     }
 
     fn filter_bar(&mut self, ui: &mut egui::Ui, account: &str) -> bool {
-        let hidden = self.hidden;
-        let edit = explorer_ui::name_filter(
+        let edit = explorer_ui::folder_filter(
             ui,
             egui::Id::new(("ftp_search", account)),
             &mut self.filter,
-            Some(&mut self.hidden),
         );
-        if edit.changed() || hidden != self.hidden {
+        if edit.changed() {
             self.marked.clear();
             self.anchor.clear();
             self.visible.take();
@@ -300,120 +390,6 @@ fn folder_target(
         && let Some(op) = clipboard_key(response, None, dir, clip)
     {
         *command = Some(op);
-    }
-}
-
-// Ancestors come from the current path. Showing them never requires a
-// listing or permissions on any directory above a linked project's root.
-struct Parents<'a> {
-    account: &'a str,
-    dir: &'a str,
-    readonly: bool,
-    drag: Option<egui::Pos2>,
-    target: &'a mut String,
-    command: &'a mut Option<Command>,
-}
-impl Parents<'_> {
-    fn show(&mut self, ui: &mut egui::Ui) {
-        let id = egui::Id::new(("ftp_parents", self.account, self.dir));
-        let mut expanded = ui.data(|data| data.get_temp::<bool>(id)).unwrap_or(false);
-        let parent = parent_dir(self.dir);
-        ui.scope(|ui| {
-            ui.spacing_mut().item_spacing.y = 0.;
-            let row = self.row(ui, parent, true);
-            if parent == "/" {
-                return;
-            }
-            let toggle = ui
-                .interact(
-                    egui::Rect::from_min_size(row.min, egui::vec2(24., row.height())),
-                    id,
-                    egui::Sense::click(),
-                )
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text(if expanded {
-                    tr!("Collapse", "Daralt")
-                } else {
-                    tr!("Expand", "Genişlet")
-                });
-            if toggle.clicked() {
-                expanded = !expanded;
-                ui.data_mut(|data| data.insert_temp(id, expanded));
-            }
-            explorer_ui::paint_chevron(
-                ui.painter(),
-                toggle.rect.center(),
-                expanded,
-                ui.visuals().text_color(),
-            );
-            if expanded {
-                egui::ScrollArea::vertical()
-                    .id_salt(id)
-                    .max_height((ui.available_height() * 0.35).max(28.))
-                    .show(ui, |ui| {
-                        let mut next = parent;
-                        while next != "/" {
-                            next = parent_dir(next);
-                            self.row(ui, next, false);
-                        }
-                    });
-            }
-        });
-    }
-    fn row(&mut self, ui: &mut egui::Ui, path: &str, first: bool) -> egui::Rect {
-        let font = explorer_ui::tree_font(ui);
-        let (rect, _) = ui.allocate_exact_size(
-            egui::vec2(ui.available_width(), explorer_ui::row_height(&font)),
-            egui::Sense::hover(),
-        );
-        let mut hit = rect;
-        if first && path != "/" {
-            hit.min.x += 24.;
-        }
-        let id = egui::Id::new(("ftp_parent_row", self.account, self.dir, path));
-        let response = ui
-            .interact(hit, id, egui::Sense::click())
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text(path);
-        let over = self.drag.map_or_else(
-            || response.hovered(),
-            |pos| hit.intersect(ui.clip_rect()).contains(pos),
-        );
-        if over || response.has_focus() {
-            ui.painter()
-                .rect_filled(hit, 4., ui.visuals().widgets.hovered.weak_bg_fill);
-        }
-        if over && !self.readonly {
-            path.clone_into(self.target);
-        }
-        let icon = rect.left_center() + egui::vec2(33., 0.);
-        explorer_ui::paint_folder(ui.painter(), icon);
-        let label = if first {
-            let name = path
-                .rsplit('/')
-                .next()
-                .filter(|s| !s.is_empty())
-                .unwrap_or("/");
-            format!("..  {}  ·  {name}", tr!("Parent folder", "Üst klasör"))
-        } else {
-            path.to_owned()
-        };
-        ui.painter()
-            .with_clip_rect(rect.intersect(ui.clip_rect()))
-            .text(
-                icon + egui::vec2(16., 0.),
-                egui::Align2::LEFT_CENTER,
-                label,
-                font,
-                ui.visuals().hyperlink_color,
-            );
-        if response.clicked() {
-            *self.command = Some(open(path, true));
-        }
-        if !self.readonly {
-            drop_into(ui, &response, self.account, path, self.command);
-        }
-        rect
     }
 }
 
@@ -723,196 +699,6 @@ impl Remote {
             self.open_panel(id);
         }
     }
-    fn file_toolbar(
-        &mut self,
-        ui: &mut egui::Ui,
-        id: &str,
-        dir: &str,
-        readonly: bool,
-    ) -> Option<Command> {
-        let mut command = None;
-        let compact = !readonly && ui.available_width() < 185.;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.;
-            // Keep the header and the scroll viewport fixed while the server responds.
-            // The existing disconnect button also cancels pending work.
-            let busy = self.busy(id);
-            let refresh = if busy {
-                let pending = icon_button(ui, Icon::Refresh, tr!("Loading…", "Yükleniyor…"));
-                let rect = pending.rect.shrink(3.);
-                ui.painter().hline(
-                    rect.x_range(),
-                    rect.bottom(),
-                    egui::Stroke::new(2., ui.visuals().hyperlink_color),
-                );
-                false
-            } else {
-                icon_button(ui, Icon::Refresh, tr!("Refresh", "Yenile")).clicked()
-            };
-            if refresh {
-                self.browse(id, dir.to_owned());
-            }
-            let collapse = tr!("Collapse all", "Tümünü daralt");
-            let upload = tr!("Upload files", "Dosya yükle");
-            let folder = tr!("Upload folder", "Klasör yükle");
-            let mut fold = !compact && icon_button(ui, Icon::CollapseAll, collapse).clicked();
-            if !readonly {
-                if icon_button(
-                    ui,
-                    Icon::Add,
-                    tr!("New file or folder", "Yeni dosya veya klasör"),
-                )
-                .clicked()
-                {
-                    self.focus_name = true;
-                    self.new_name.clear();
-                    self.rename = Some((id.to_owned(), dir.to_owned(), NameMode::Create));
-                }
-                let (mut files, mut folders) = (false, false);
-                if compact {
-                    let more = ui
-                        .add_sized([24., 24.], egui::Button::new("•••").frame(false))
-                        .on_hover_text(tr!("More actions", "Diğer işlemler"));
-                    menu::popup_menu(&more).show(|ui| {
-                        files = menu::Symbol::Upload.row(ui, upload);
-                        folders = menu::Symbol::NewFolder.row(ui, folder);
-                        fold = menu::Symbol::Collapse.row(ui, collapse);
-                        if files || folders || fold {
-                            ui.close();
-                        }
-                    });
-                } else {
-                    files = icon_button(ui, Icon::Upload(false), upload).clicked();
-                    folders = icon_button(ui, Icon::Upload(true), folder).clicked();
-                }
-                if files && let Some(paths) = rfd::FileDialog::new().pick_files() {
-                    self.upload_selection(id, dir, paths);
-                }
-                if folders
-                    && let Some(path) = rfd::FileDialog::new().pick_folder()
-                    && let Ok(name) = local_name(&path)
-                {
-                    self.enqueue(id, join(dir, name), Action::Upload(path));
-                }
-            }
-            if fold && let Some(v) = self.views.get_mut(id) {
-                ui.data_mut(|data| data.remove::<bool>(egui::Id::new(("ftp_parents", id, dir))));
-                v.branches.clear();
-                v.visible.take();
-            }
-            ui.add_space((ui.available_width() - 26.).max(0.));
-            let close = icon_button(ui, Icon::Close, tr!("Disconnect", "Bağlantıyı kes"));
-            let close = if busy {
-                close.on_hover_text(tr!("Cancel", "İptal"))
-            } else {
-                close
-            };
-            if close.clicked() {
-                self.disconnect(id);
-            }
-        });
-        let favorite = self
-            .views
-            .get(id)
-            .map_or(dir, View::favorite_dir)
-            .to_owned();
-        let path = ui
-            .horizontal(|ui| {
-                ui.menu_button("★", |ui| {
-                    let list = self.desktop.places.remote.entry(id.to_owned()).or_default();
-                    favorite_menu(ui, &favorite, list);
-                    for p in list.iter() {
-                        if menu::Symbol::Favorite.row(ui, p) {
-                            command = Some(open(p, true));
-                        }
-                    }
-                })
-                .response
-                .on_hover_text(format!("{} · {favorite}", tr!("Favorites", "Favoriler")));
-                ui.add(
-                    egui::Label::new(egui::RichText::new(dir).small().monospace())
-                        .truncate()
-                        .sense(egui::Sense::click()),
-                )
-                .on_hover_text(dir)
-            })
-            .inner;
-        if !readonly {
-            folder_target(
-                ui,
-                &path,
-                id,
-                dir,
-                self.views.get(id).and_then(|v| v.clipboard.as_ref()),
-                &mut command,
-            );
-        }
-        explorer_ui::folder_widget(
-            &path,
-            explorer_ui::RefreshTarget::Remote(id.to_owned(), dir.to_owned()),
-        );
-        menu::context_menu(&path, |ui| {
-            if menu::plain_row(
-                ui,
-                tr!("Compare with local folder…", "Yerel klasörle karşılaştır…"),
-                menu::Mark::Action(menu::Symbol::Move),
-            ) {
-                let mut picker = rfd::FileDialog::new();
-                if let Some(a) = self.get(id)
-                    && !a.local.is_empty()
-                {
-                    picker = picker.set_directory(&a.local);
-                }
-                if let Some(folder) = picker.pick_folder() {
-                    command = Some(Command::Request(
-                        dir.to_owned(),
-                        Action::Compare(folder, false),
-                    ));
-                }
-            }
-            let list = self.desktop.places.remote.entry(id.to_owned()).or_default();
-            favorite_menu(ui, &favorite, list);
-            let address_id = egui::Id::new(("address", id, dir));
-            let mut address = ui
-                .data(|d| d.get_temp::<String>(address_id))
-                .unwrap_or_else(|| dir.to_owned());
-            let edit = ui.text_edit_singleline(&mut address);
-            if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                command = Some(open(&address, true));
-                ui.close();
-            }
-            ui.data_mut(|d| d.insert_temp(address_id, address));
-            for p in list.iter() {
-                if menu::Symbol::Favorite.row(ui, p) {
-                    command = Some(open(p, true));
-                }
-            }
-            #[cfg(windows)]
-            if self
-                .get(id)
-                .is_some_and(crate::remote::Account::shell_enabled)
-                && menu::plain_row(
-                    ui,
-                    tr!("Open SSH terminal", "SSH terminali aç"),
-                    menu::Mark::Action(menu::Symbol::Terminal),
-                )
-            {
-                self.ssh.open(id, Some(dir.to_owned()), true);
-            }
-            if menu::Symbol::Path.row(ui, tr!("Copy path", "Yolu kopyala")) {
-                ui.ctx().copy_text(dir.to_owned());
-            }
-            if !readonly {
-                folder_menu(
-                    ui,
-                    dir,
-                    self.views.get(id).and_then(|v| v.clipboard.as_ref()),
-                    &mut command,
-                );
-            }
-        });
-        command
-    }
     pub(crate) fn panel(&mut self, ui: &mut egui::Ui) {
         self.drop_target = None;
         self.account_rows(ui);
@@ -964,13 +750,23 @@ impl Remote {
             ui.set_width((ui.available_width() - 12.).max(60.));
             ui.horizontal(|ui| {
                 ui.add_space(4.);
-                ui.vertical(|ui| command = self.file_toolbar(ui, &id, &dir, readonly));
+                ui.vertical(|ui| {
+                    self.path_bar(ui, &id, &dir, readonly, &mut command);
+                    self.file_toolbar(ui, &id, &dir, readonly, &mut command, &mut target);
+                });
             });
         });
-        if self.active.is_none() {
+        if self.active.is_none()
+            || !(self.active.as_ref() == Some(&id) || self.peer.as_ref() == Some(&id))
+        {
             return;
         }
         let busy = self.busy(&id);
+        let changed = self
+            .views
+            .get_mut(&id)
+            .is_some_and(|v| v.filter_bar(ui, &id));
+        self.pinned_folders(ui, &id, &mut command);
         let expanding = |path: &str| {
             self.running
                 .iter()
@@ -981,19 +777,9 @@ impl Remote {
                 })
         };
         if let Some(view) = self.views.get_mut(&id) {
-            let changed = view.filter_bar(ui, &id);
             ui.separator();
-            if dir != "/" && !dir.is_empty() {
-                Parents {
-                    account: &id,
-                    dir: &dir,
-                    readonly,
-                    drag: self.drag_pos,
-                    target: &mut target,
-                    command: &mut command,
-                }
-                .show(ui);
-            }
+            let view_settings = &self.desktop.places.view;
+            let mut favorite_change = None;
             #[cfg(windows)]
             let icons = self
                 .type_icons
@@ -1001,6 +787,9 @@ impl Remote {
             #[cfg(windows)]
             icons.prepare(ui.ctx());
             let font = explorer_ui::tree_font(ui);
+            let keyboard_target = view
+                .tree_navigation(ui, &id, expanding, &mut command)
+                .or_else(|| view.typeahead(ui, &id));
             let scroll = std::mem::take(&mut view.scroll_to_selection);
             let restore_offset = std::mem::take(&mut view.restore_offset);
             let rows = view.visible.get_or_init(|| view.visible_rows());
@@ -1028,14 +817,14 @@ impl Remote {
                 });
             }
             let mut area = egui::ScrollArea::vertical();
-            if scroll
-                && let Some(index) = rows.iter().position(|row| {
-                    row.parent.as_ref() == parent_dir(&view.selected)
-                        && row.get(view).is_some_and(|e| {
-                            view.selected.rsplit('/').next() == Some(e.name.as_str())
-                        })
-                })
-            {
+            if let Some(index) = keyboard_target {
+                let viewport = (view.offset, ui.available_height());
+                if let Some(offset) =
+                    crate::explorer_tree::scroll_offset_to_show(index, height, viewport)
+                {
+                    area = area.vertical_scroll_offset(offset);
+                }
+            } else if scroll && let Some(index) = view.position(rows, &view.selected) {
                 let offset =
                     (index as f32).mul_add(height, -(ui.available_height() - height).max(0.) / 2.);
                 area = area.vertical_scroll_offset(offset.max(0.));
@@ -1066,7 +855,7 @@ impl Remote {
                                 }
                                 ui.painter().text(
                                     rect.left_center()
-                                        + egui::vec2((depth as f32).mul_add(14., 20.), 0.),
+                                        + egui::vec2((depth as f32).mul_add(12., 20.), 0.),
                                     egui::Align2::LEFT_CENTER,
                                     view.empty_hint(parent),
                                     font.clone(),
@@ -1085,15 +874,29 @@ impl Remote {
                             };
                             let row = Row {
                                 kind,
-                                name: e.name.clone(),
+                                name: if view_settings.hide_extensions && !e.dir {
+                                    Path::new(&e.name).file_stem().map_or_else(
+                                        || e.name.clone(),
+                                        |v| v.to_string_lossy().into_owned(),
+                                    )
+                                } else {
+                                    e.name.clone()
+                                },
                                 depth,
                                 path: PathBuf::from(&path),
                             };
                             #[cfg(windows)]
-                            let icon = icons.for_entry(&e.name, e.dir);
+                            let icon = if e.dir {
+                                None
+                            } else {
+                                icons.for_entry(&e.name, false)
+                            };
                             #[cfg(not(windows))]
                             let icon = None;
                             let widget = egui::Id::new(("ftp_entry", &id, &path));
+                            if view_settings.lines {
+                                explorer_ui::indent_guides(ui, depth, height);
+                            }
                             let (response, _) = explorer_ui::paint_row(
                                 ui,
                                 &row,
@@ -1102,6 +905,7 @@ impl Remote {
                                 &font,
                                 icon,
                                 widget,
+                                view.filter.trim(),
                             );
                             let loading = e.dir && busy && expanding(&path);
                             if !readonly
@@ -1121,7 +925,7 @@ impl Remote {
                             if loading {
                                 // Paint over the chevron without moving the rows below it.
                                 let center = response.rect.left_center()
-                                    + egui::vec2((depth as f32).mul_add(14., 14.), 0.);
+                                    + egui::vec2((depth as f32).mul_add(12., 18.), 0.);
                                 let rect =
                                     egui::Rect::from_center_size(center, egui::Vec2::splat(15.));
                                 ui.painter()
@@ -1225,6 +1029,24 @@ impl Remote {
                                 let dest = local.as_ref().and_then(|p| {
                                     Path::new(&path).strip_prefix(&root).ok().map(|s| p.join(s))
                                 });
+                                if e.dir {
+                                    let saved = self
+                                        .desktop
+                                        .places
+                                        .remote
+                                        .get(&id)
+                                        .is_some_and(|list| list.contains(&path));
+                                    if menu::Symbol::Favorite.row(
+                                        ui,
+                                        if saved {
+                                            tr!("Remove favorite", "Favorilerden kaldır")
+                                        } else {
+                                            tr!("Add favorite", "Favorilere ekle")
+                                        },
+                                    ) {
+                                        favorite_change = Some(path.clone());
+                                    }
+                                }
                                 row_menu(
                                     ui,
                                     &path,
@@ -1250,6 +1072,9 @@ impl Remote {
             view.offset = output.state.offset.y;
             if let Some((path, ctrl, shift)) = selection {
                 view.select_row(path, ctrl, shift);
+            }
+            if let Some(path) = favorite_change {
+                self.toggle_remote_favorite(&id, &path);
             }
         } else if busy {
             ui.weak(tr!("Loading…", "Yükleniyor…"));
@@ -1339,26 +1164,6 @@ impl Remote {
     }
 }
 
-fn favorite_menu(ui: &mut egui::Ui, dir: &str, list: &mut Vec<String>) {
-    let saved = list.iter().any(|p| p == dir);
-    ui.add(egui::Label::new(egui::RichText::new(dir).small()).truncate())
-        .on_hover_text(dir);
-    if menu::plain_row(
-        ui,
-        if saved {
-            tr!("Remove favorite", "Favorilerden kaldır")
-        } else {
-            tr!("Add favorite", "Favorilere ekle")
-        },
-        menu::Mark::Action(menu::Symbol::Favorite),
-    ) {
-        if saved {
-            list.retain(|p| p != dir);
-        } else {
-            list.push(dir.to_owned());
-        }
-    }
-}
 fn account_row(ui: &mut egui::Ui, text: &str, expanded: bool, listed: bool) -> egui::Response {
     use egui::{Rect, Stroke, StrokeKind, vec2};
     let (rect, response) =
@@ -1548,7 +1353,97 @@ mod toolbar_tests {
     }
 
     #[test]
-    fn linked_path_has_collapsed_parents_and_a_direct_up_row() -> Result<(), &'static str> {
+    fn remote_breadcrumb_previews_without_navigation() -> Result<(), &'static str> {
+        let mut h = crate::test_harness::Harness::with_sidebars();
+        let mut app = crate::RustdownApp::default();
+        let mut account = crate::remote::Account::new();
+        account.readonly = true;
+        let id = account.id.clone();
+        app.remote.accounts.push(account);
+        let dir = "/siteler/sekeris.org.tr";
+        let (names, paths) = remote_parts(dir);
+        assert_eq!(names, ["/", "siteler", "sekeris.org.tr"]);
+        assert_eq!(paths, ["/", "/siteler", dir]);
+        app.remote.views.insert(
+            id.clone(),
+            View {
+                dir: dir.into(),
+                rows: vec![entry("sayfa.php", false)],
+                selected: "/siteler/sekeris.org.tr/sayfa.php".into(),
+                ..Default::default()
+            },
+        );
+        app.remote.open_panel(id.clone());
+        app.show_remote_sidebar();
+        h.settle(&mut app);
+        let arrow = h
+            .ctx
+            .read_response(egui::Id::new(("remote_path", &id, dir)).with(1usize))
+            .ok_or("missing arrow")?;
+        h.click(&mut app, arrow.rect.center());
+        h.settle(&mut app);
+        assert_eq!(app.remote.queue.len(), 1);
+        let job = app.remote.queue.pop_front().ok_or("preview")?;
+        assert!(matches!(job.action, Action::Peek));
+        assert_eq!(job.path, "/siteler");
+        let view = app.remote.views.get_mut(&id).ok_or("view")?;
+        view.siblings = Some((job.path, vec![entry("ornek.com", true)]));
+        let out = h.settle(&mut app);
+        let row = crate::test_harness::find_text(&out, "ornek.com").ok_or("missing sibling")?;
+        let v = &app.remote.views[&id];
+        assert_eq!(v.dir, dir);
+        assert_eq!(v.selected, "/siteler/sekeris.org.tr/sayfa.php");
+        assert!(v.branches.is_empty());
+        h.click(&mut app, row.center());
+        let job = app.remote.queue.pop_front().ok_or("navigate")?;
+        assert!(matches!(job.action, Action::List));
+        assert_eq!(job.path, "/siteler/ornek.com");
+        Ok(())
+    }
+
+    #[test]
+    fn readonly_toolbar_allows_favorites_without_server_writes() -> Result<(), &'static str> {
+        let mut h = crate::test_harness::Harness::with_sidebars();
+        let mut app = crate::RustdownApp::default();
+        let mut a = crate::remote::Account::new();
+        a.readonly = true;
+        let id = a.id.clone();
+        app.remote.accounts.push(a);
+        app.remote.views.insert(
+            id.clone(),
+            View {
+                dir: "/web".into(),
+                ..Default::default()
+            },
+        );
+        app.remote.open_panel(id.clone());
+        app.show_remote_sidebar();
+        h.settle(&mut app);
+        for key in ["ftp_new", "ftp_upload"] {
+            assert!(h.ctx.read_response(egui::Id::new((key, &id))).is_none());
+        }
+        let button = |name: &str, ctx: &egui::Context| {
+            ctx.read_response(egui::Id::new((name, &id)))
+                .map(|r| r.rect.center())
+                .ok_or("toolbar control")
+        };
+        h.click(&mut app, button("ftp_star", &h.ctx)?);
+        let out = h.settle(&mut app);
+        let add =
+            crate::test_harness::find_text(&out, "Bu klasörü favorilere ekle").ok_or("add")?;
+        h.click(&mut app, add.center());
+        assert_eq!(app.remote.desktop.places.remote[&id], ["/web"]);
+        h.settle(&mut app);
+        h.click(&mut app, button("ftp_star", &h.ctx)?);
+        let out = h.settle(&mut app);
+        let manage = crate::test_harness::find_text(&out, "Favorileri yönet").ok_or("manage")?;
+        h.click(&mut app, manage.center());
+        assert_eq!(app.remote.edit_favorite, Some((id, None)));
+        assert!(app.remote.queue.is_empty());
+        Ok(())
+    }
+    #[test]
+    fn linked_path_opens_parent_from_toolbar_without_prefetch() -> Result<(), &'static str> {
         let mut h = crate::test_harness::Harness::with_sidebars();
         let mut app = crate::RustdownApp::default();
         let account = crate::remote::Account::new();
@@ -1565,23 +1460,10 @@ mod toolbar_tests {
         app.remote.open_panel(id.clone());
         app.show_remote_sidebar();
         h.settle(&mut app);
-        let row = |path: &str| egui::Id::new(("ftp_parent_row", &id, dir, path));
-        let toggle = egui::Id::new(("ftp_parents", &id, dir));
-        assert!(h.ctx.read_response(row("/sites")).is_none());
-        let button = h
-            .ctx
-            .read_response(toggle)
-            .ok_or("no parents")?
-            .rect
-            .center();
-        h.click(&mut app, button);
-        h.settle(&mut app);
-        assert!(h.ctx.read_response(row("/sites")).is_some());
-        assert!(h.ctx.read_response(row("/")).is_some());
         assert!(app.remote.queue.is_empty());
         let parent = h
             .ctx
-            .read_response(row("/sites/shop"))
+            .read_response(egui::Id::new(("ftp_up", &id)))
             .ok_or("no parent")?
             .rect
             .center();
@@ -1594,6 +1476,167 @@ mod toolbar_tests {
         app.remote.views.get_mut(&id).ok_or("no view")?.dir = "/".into();
         let output = h.settle(&mut app);
         assert!(crate::test_harness::find_text(&output, "..  Üst klasör  ·  /").is_none());
+        assert!(
+            !h.ctx
+                .read_response(egui::Id::new(("ftp_up", &id)))
+                .ok_or("no root")?
+                .enabled()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn folder_arrows_wait_for_remote_children_without_stealing_focus() -> Result<(), &'static str> {
+        use egui::Key;
+        let arrow = |key| Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        let mut h = crate::test_harness::Harness::with_sidebars();
+        let mut app = crate::RustdownApp::default();
+        let account = crate::remote::Account::new();
+        let id = account.id.clone();
+        app.remote.accounts.push(account);
+        app.remote.views.insert(
+            id.clone(),
+            View {
+                dir: "/siteler".into(),
+                rows: vec![entry("web", true), entry("test.txt", false)],
+                ..Default::default()
+            },
+        );
+        app.remote.open_panel(id.clone());
+        app.show_remote_sidebar();
+        h.settle(&mut app);
+        let row = |path: &str| egui::Id::new(("ftp_entry", &id, path));
+        let start = h
+            .ctx
+            .read_response(row("/siteler/test.txt"))
+            .ok_or("file")?
+            .rect
+            .center();
+        h.click(&mut app, start);
+        for (key, path) in [
+            (Key::ArrowUp, "/siteler/web"),
+            (Key::ArrowDown, "/siteler/test.txt"),
+            (Key::ArrowUp, "/siteler/web"),
+        ] {
+            h.frame(&mut app, vec![arrow(key)]);
+            h.settle(&mut app);
+            assert_eq!(app.remote.views[&id].selected, path);
+            assert!(h.ctx.memory(|m| m.has_focus(row(path))));
+        }
+        for _ in 0..2 {
+            h.frame(&mut app, vec![arrow(Key::ArrowRight)]);
+        }
+        assert_eq!(app.remote.queue.len(), 1);
+        let request = app.remote.queue.pop_front().ok_or("missing expand")?;
+        assert!(matches!(request.action, Action::Expand));
+        assert_eq!(request.path, "/siteler/web");
+        app.remote.views.get_mut(&id).ok_or("view")?.expanded(
+            &request.path,
+            vec![entry("assets", true), entry("index.html", false)],
+        );
+        h.settle(&mut app);
+        let child = "/siteler/web/assets";
+        assert_eq!(app.remote.views[&id].selected, child);
+        assert!(h.ctx.memory(|m| m.has_focus(row(child))));
+        h.frame(&mut app, vec![arrow(Key::ArrowLeft)]);
+        assert_eq!(app.remote.views[&id].selected, "/siteler/web");
+        h.frame(&mut app, vec![arrow(Key::ArrowRight)]);
+        assert_eq!(app.remote.views[&id].selected, child);
+        assert!(app.remote.queue.is_empty());
+        h.frame(&mut app, vec![arrow(Key::ArrowRight)]);
+        let field = egui::Id::new(("ftp_search", &id));
+        h.ctx.memory_mut(|m| m.request_focus(field));
+        let pending = app.remote.queue.pop_front().ok_or("missing assets")?;
+        app.remote
+            .views
+            .get_mut(&id)
+            .ok_or("view")?
+            .expanded(&pending.path, vec![entry("a.png", false)]);
+        // Deliver the response on the first frame the text field has focus.
+        // egui registers its caret arrow filter when that frame is drawn.
+        h.frame(&mut app, Vec::new());
+        assert!(h.ctx.memory(|m| m.has_focus(field)));
+        assert_eq!(app.remote.views[&id].selected, child);
+        h.frame(&mut app, vec![arrow(Key::ArrowLeft)]);
+        assert!(h.ctx.memory(|m| m.has_focus(field)));
+        assert_eq!(app.remote.views[&id].selected, child);
+        assert!(app.remote.queue.is_empty());
+
+        // An empty branch is followed by a sibling, which must not be selected.
+        app.remote
+            .views
+            .get_mut(&id)
+            .ok_or("view")?
+            .expanded(child, Vec::new());
+        h.ctx.memory_mut(|m| m.request_focus(row(child)));
+        h.frame(&mut app, vec![arrow(Key::ArrowRight)]);
+        assert_eq!(app.remote.views[&id].selected, child);
+        assert!(h.ctx.memory(|m| m.has_focus(row(child))));
+        h.frame(&mut app, vec![arrow(Key::ArrowLeft)]);
+        h.frame(&mut app, vec![arrow(Key::ArrowLeft)]);
+        let up = app
+            .remote
+            .queue
+            .pop_front()
+            .ok_or("missing parent request")?;
+        assert_eq!(up.path, "/");
+        assert!(matches!(up.action, Action::List));
+        assert!(app.remote.queue.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn typeahead_respects_ftp_filter_focus_and_does_not_request_files() -> Result<(), &'static str>
+    {
+        let mut h = crate::test_harness::Harness::with_sidebars();
+        let mut app = crate::RustdownApp::default();
+        let account = crate::remote::Account::new();
+        let id = account.id.clone();
+        app.remote.accounts.push(account);
+        app.remote.views.insert(
+            id.clone(),
+            View {
+                dir: "/".into(),
+                filter: "ab".into(),
+                rows: vec![
+                    entry("abc.txt", false),
+                    entry("sample", true),
+                    entry("site-ab", true),
+                    entry("sunucu-ab.zip", false),
+                ],
+                ..Default::default()
+            },
+        );
+        app.remote.open_panel(id.clone());
+        app.show_remote_sidebar();
+        h.settle(&mut app);
+        let row = |path: &str| egui::Id::new(("ftp_entry", &id, path));
+        let start = h
+            .ctx
+            .read_response(row("/abc.txt"))
+            .ok_or("start")?
+            .rect
+            .center();
+        h.click(&mut app, start);
+        h.frame_modified(&mut app, vec![Event::Text("s".into())], Modifiers::CTRL);
+        assert_eq!(app.remote.views[&id].selected, "/abc.txt");
+        for (letter, target) in [("s", "/site-ab"), ("u", "/sunucu-ab.zip")] {
+            h.frame(&mut app, vec![Event::Text(letter.into())]);
+            assert_eq!(app.remote.views[&id].selected, target);
+            assert!(h.ctx.memory(|m| m.has_focus(row(target))));
+        }
+        h.ctx
+            .memory_mut(|m| m.request_focus(egui::Id::new(("ftp_search", &id))));
+        h.frame(&mut app, vec![Event::Text("s".into())]);
+        assert!(app.remote.views[&id].filter.contains('s'));
+        assert_eq!(app.remote.views[&id].selected, "/sunucu-ab.zip");
+        assert!(app.remote.queue.is_empty());
         Ok(())
     }
 
@@ -1914,7 +1957,14 @@ mod toolbar_tests {
                     ui.scope(|ui| {
                         ui.set_width(width);
                         let top = ui.cursor().top();
-                        let _ = remote.file_toolbar(ui, "test", "/", false);
+                        remote.file_toolbar(
+                            ui,
+                            &format!("test{width}"),
+                            "/",
+                            false,
+                            &mut None,
+                            &mut String::new(),
+                        );
                         let h = ui.min_rect().bottom() - top;
                         assert!(h < 55., "{width} x {h}");
                         assert!(

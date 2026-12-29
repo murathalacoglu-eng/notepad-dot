@@ -36,7 +36,7 @@ pub(super) fn document(tab: &Tab) -> String {
 fn display(path: &Path) -> String {
     path.display().to_string()
 }
-fn clock() -> String {
+pub(super) fn clock() -> String {
     let time = crate::edit_ops::now_local();
     format!("{:02}:{:02}", time.hour, time.minute)
 }
@@ -95,9 +95,11 @@ impl Remote {
                 path.clone(),
             ),
             Action::New | Action::Mkdir => ("—".into(), path.clone()),
-            Action::Delete(_) | Action::List | Action::Expand | Action::Reveal(_) => {
-                (path.clone(), "—".into())
-            }
+            Action::Delete(_)
+            | Action::List
+            | Action::Expand
+            | Action::Peek
+            | Action::Reveal(_) => (path.clone(), "—".into()),
             Action::Open => (path.clone(), editor()),
             Action::Compare(local, _) => (display(local), path.clone()),
         }
@@ -110,7 +112,7 @@ impl Remote {
     ) {
         if matches!(
             job.action,
-            Action::List | Action::Expand | Action::Reveal(_)
+            Action::List | Action::Expand | Action::Peek | Action::Reveal(_)
         ) && error.is_none()
         {
             return;
@@ -196,7 +198,7 @@ impl Remote {
     pub(super) fn log_cancelled(&mut self, job: &Job) {
         if !matches!(
             job.action,
-            Action::List | Action::Reveal(_) | Action::Expand
+            Action::List | Action::Reveal(_) | Action::Expand | Action::Peek
         ) {
             self.log_transfer(job, None, Some(tr!("Cancelled", "İptal edildi").to_owned()));
         }

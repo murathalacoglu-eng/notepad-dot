@@ -14,6 +14,45 @@ use std::{
     time::Duration,
 };
 
+#[allow(unsafe_code)]
+pub(crate) fn logical_drives() -> Vec<String> {
+    // SAFETY: GetLogicalDrives takes no arguments and returns a drive mask.
+    let mask = unsafe { windows_sys::Win32::Storage::FileSystem::GetLogicalDrives() };
+    (0u8..26)
+        .filter(|n| mask & (1u32 << n) != 0)
+        .map(|n| format!("{}:\\", char::from(b'A' + n)))
+        .collect()
+}
+
+#[allow(unsafe_code)]
+pub(crate) fn file_local_date(ms: u64) -> Option<String> {
+    use windows_sys::Win32::{
+        Foundation::SYSTEMTIME,
+        System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime},
+    };
+    let t = ms
+        .checked_mul(10000)?
+        .checked_add(116_444_736_000_000_000)?;
+    let file = FILETIME {
+        dwLowDateTime: t as u32,
+        dwHighDateTime: (t >> 32) as u32,
+    };
+    let mut utc = SYSTEMTIME::default();
+    let mut local = SYSTEMTIME::default();
+    // SAFETY: all buffers are distinct, live structs. Null selects the system time zone.
+    unsafe {
+        if FileTimeToSystemTime(&raw const file, &raw mut utc) == 0
+            || SystemTimeToTzSpecificLocalTime(ptr::null(), &raw const utc, &raw mut local) == 0
+        {
+            return None;
+        }
+    }
+    Some(format!(
+        "{:02}.{:02}.{} {:02}:{:02}",
+        local.wDay, local.wMonth, local.wYear, local.wHour, local.wMinute
+    ))
+}
+
 use windows_sys::Win32::{
     Foundation::{ERROR_PIPE_CONNECTED, FILETIME, GlobalFree, HWND, INVALID_HANDLE_VALUE, POINT},
     Graphics::Dwm::{
@@ -578,6 +617,12 @@ impl OpenedClipboard {
         // SAFETY: use this UI thread's active window as owner. After
         // EmptyClipboard, Windows requires a non-null owner to set data.
         let owner = unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow() };
+        // A VNC download can finish after focus moved to Explorer.
+        let owner = if owner.is_null() {
+            desktop::owner()
+        } else {
+            owner
+        };
         if owner.is_null() {
             return Err(io::Error::other("No active clipboard owner"));
         }
@@ -767,6 +812,28 @@ pub(crate) fn clipboard_sequence() -> u32 {
     unsafe { windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber() }
 }
 
+/// The shell exposes only the exact `CF_HDROP` selection published after a download.
+#[allow(unsafe_code)]
+pub(crate) fn drag_staged_files(sequence: u32) -> io::Result<()> {
+    use windows::Win32::{
+        System::Ole::{DROPEFFECT_COPY, OleGetClipboard, OleInitialize, OleUninitialize},
+        UI::Shell::SHDoDragDrop,
+    };
+    // SAFETY: all OLE calls stay on this GUI thread. The data object is released
+    // before balancing OleInitialize, including when the operation is cancelled.
+    unsafe {
+        OleInitialize(None).map_err(io::Error::other)?;
+        let result = OleGetClipboard().and_then(|data| {
+            if sequence == clipboard_sequence() {
+                SHDoDragDrop(None, &data, None, DROPEFFECT_COPY)?;
+            }
+            Ok(())
+        });
+        OleUninitialize();
+        result.map_err(io::Error::other)
+    }
+}
+
 fn decode_file_list(data: &[u8]) -> Option<Vec<std::path::PathBuf>> {
     use std::os::windows::ffi::OsStringExt as _;
     let offset = u32::from_le_bytes(data.get(..4)?.try_into().ok()?) as usize;
@@ -836,14 +903,24 @@ fn windows_file_list_roundtrips_multiple_unicode_paths() {
     assert!(decode_file_list(&encoded[..17]).is_none());
 }
 
-#[allow(unsafe_code)]
 pub(crate) fn set_clipboard_paths(paths: &[std::path::PathBuf], cut: bool) -> io::Result<()> {
+    publish_paths(paths, cut, None)
+}
+#[allow(unsafe_code)]
+pub(crate) fn publish_paths(
+    paths: &[std::path::PathBuf],
+    cut: bool,
+    sequence: Option<u32>,
+) -> io::Result<()> {
     if paths.is_empty() || paths.iter().any(|p| !p.is_absolute()) {
         return Err(io::Error::other("Invalid file selection"));
     }
     let data = encode_file_list(paths);
     let effect = clipboard_format("Preferred DropEffect");
     let clipboard = OpenedClipboard::for_write()?;
+    if sequence.is_some_and(|s| s != clipboard_sequence()) {
+        return Err(io::Error::other("Clipboard changed"));
+    }
     // SAFETY: we hold the clipboard open until both data blocks are published.
     if effect == 0 || unsafe { EmptyClipboard() } == 0 {
         return Err(io::Error::last_os_error());
@@ -1391,4 +1468,89 @@ pub(crate) fn interrupt_transfer(worker: &std::thread::JoinHandle<()>) {
     unsafe {
         let _ = CancelSynchronousIo(worker.as_raw_handle());
     }
+}
+
+/// Run a native copy/move from the VNC local pane on its worker thread.
+/// Windows owns the conflict dialog and the local undo history.
+#[allow(unsafe_code)]
+pub(crate) fn shell_paste(
+    paths: &[std::path::PathBuf],
+    dest: &std::path::Path,
+    cut: bool,
+) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt as _;
+    use windows_sys::Win32::UI::Shell::{
+        FO_COPY, FO_MOVE, FOF_ALLOWUNDO, FOF_RENAMEONCOLLISION, SHFILEOPSTRUCTW, SHFileOperationW,
+    };
+    let valid =
+        |p: &std::path::Path| p.is_absolute() && !p.to_string_lossy().contains(['*', '?', '\0']);
+    if paths.is_empty()
+        || !valid(dest)
+        || !dest.is_dir()
+        || paths.iter().any(|p| !valid(p) || p.file_name().is_none())
+    {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let same = |p: &std::path::PathBuf| {
+        p.parent()
+            .is_some_and(|d| d.as_os_str().eq_ignore_ascii_case(dest.as_os_str()))
+    };
+    let mut source = Vec::new();
+    for path in paths {
+        if cut && same(path) {
+            continue;
+        }
+        source.extend(path.as_os_str().encode_wide().chain([0]));
+    }
+    if source.is_empty() {
+        return Ok(());
+    }
+    source.push(0);
+    let target: Vec<u16> = dest.as_os_str().encode_wide().chain([0, 0]).collect();
+    let mut op = SHFILEOPSTRUCTW {
+        wFunc: if cut { FO_MOVE } else { FO_COPY },
+        pFrom: source.as_ptr(),
+        pTo: target.as_ptr(),
+        fFlags: (FOF_ALLOWUNDO
+            | if !cut && paths.iter().all(same) {
+                FOF_RENAMEONCOLLISION
+            } else {
+                0
+            }) as u16,
+        ..Default::default()
+    };
+    // SAFETY: both double-NUL terminated UTF-16 lists remain alive for the shell call.
+    let code = unsafe { SHFileOperationW(&raw mut op) };
+    if op.fAnyOperationsAborted != 0 {
+        return Err(io::ErrorKind::Interrupted.into());
+    }
+    if code != 0 {
+        return Err(io::Error::from_raw_os_error(code));
+    }
+    Ok(())
+}
+
+/// Only retire the exact cut that the user just pasted.
+#[allow(unsafe_code)]
+pub(crate) fn finish_file_cut(seq: u32) {
+    let Some(_guard) = OpenedClipboard::open() else {
+        return;
+    };
+    if seq == clipboard_sequence() {
+        // SAFETY: we hold the clipboard open and verified its sequence.
+        unsafe {
+            EmptyClipboard();
+        }
+    }
+}
+/// A remote cut is session-scoped. Do not expose stale `CF_HDROP` paths while it is pending.
+#[allow(unsafe_code)]
+pub(crate) fn mark_remote_cut() -> io::Result<()> {
+    let format = clipboard_format("NotepadDot.VNC.Cut");
+    let clipboard = OpenedClipboard::for_write()?;
+    // SAFETY: clipboard ownership is held through publication of the marker.
+    if format == 0 || unsafe { EmptyClipboard() } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    clipboard.publish(format, &[1])
 }

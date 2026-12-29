@@ -13,7 +13,7 @@ impl Action {
     pub(in crate::remote) fn label(&self) -> &'static str {
         match self {
             Self::Linked(batch) => batch.label(),
-            Self::List | Self::Reveal(_) | Self::Expand => tr!("Folder", "Klasör"),
+            Self::List | Self::Reveal(_) | Self::Expand | Self::Peek => tr!("Folder", "Klasör"),
             Self::Open => tr!("Open", "Aç"),
             Self::Download(_) | Self::DownloadTree(_) | Self::DownloadMany(..) => {
                 tr!("Download", "İndir")
@@ -38,15 +38,19 @@ impl Action {
 }
 impl Remote {
     fn has_activity(&self) -> bool {
-        self.running.as_ref().is_some_and(|run| {
-            !matches!(
-                run.job.action,
-                Action::List | Action::Reveal(_) | Action::Expand
-            )
-        }) || self
-            .queue
-            .iter()
-            .any(|j| !matches!(j.action, Action::List | Action::Reveal(_) | Action::Expand))
+        self.work.vnc_running()
+            || self.running.as_ref().is_some_and(|run| {
+                !matches!(
+                    run.job.action,
+                    Action::List | Action::Reveal(_) | Action::Expand | Action::Peek
+                )
+            })
+            || self.queue.iter().any(|j| {
+                !matches!(
+                    j.action,
+                    Action::List | Action::Reveal(_) | Action::Expand | Action::Peek
+                )
+            })
             || self.failed.is_some()
             || !self.history.is_empty()
     }
@@ -141,13 +145,16 @@ impl Remote {
         let mut remove = None;
         let mut promote = None;
         let queued = self.queue.len();
+        self.work.vnc_rows(ui);
         let logged = if self.problems_only {
             self.problems.len()
         } else {
             self.history.len()
         };
         if queued == 0 && self.history.is_empty() {
-            ui.weak(tr!("No transfers", "Aktarım yok"));
+            if !self.work.vnc_running() {
+                ui.weak(tr!("No transfers", "Aktarım yok"));
+            }
             return;
         }
         let width = (ui.available_width() - 55.).max(240.);

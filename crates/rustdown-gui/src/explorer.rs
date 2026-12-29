@@ -33,6 +33,7 @@ const PANEL_MAX_WIDTH: f32 = 600.0;
 pub(crate) enum ExplorerCommand {
     Link(crate::remote::links::Command),
     Handled,
+    SaveView,
     Manage(crate::remote::desktop::Request),
     Expand(PathBuf),
     ScrollTo(PathBuf),
@@ -407,6 +408,7 @@ pub(crate) struct ExplorerState {
     pub(crate) icons: crate::shell_icons::Icons,
     /// The open folder's tree; `None` when no folder is open.
     pub(crate) tree: Option<ExplorerTree>,
+    pub(crate) nav: explorer_ui::navigation::Navigator,
     file_prompt: Option<FilePrompt>,
     pub(crate) show_all_files: bool,
     pub(crate) click_preview: bool,
@@ -549,6 +551,7 @@ impl RustdownApp {
     pub(crate) fn execute_explorer(&mut self, cmd: ExplorerCommand, ctx: &egui::Context) {
         match cmd {
             ExplorerCommand::Handled => (),
+            ExplorerCommand::SaveView => self.save_preferences(),
             ExplorerCommand::CopyFiles(paths, cut) => explorer_ui::manager::copy(ctx, &paths, cut),
             ExplorerCommand::Link(cmd) => self.link_command(cmd),
             ExplorerCommand::Manage(req) => self.manage(ctx, req),
@@ -569,8 +572,7 @@ impl RustdownApp {
                     dialog = dialog.set_directory(start);
                 }
                 if let Some(dir) = dialog.pick_folder() {
-                    self.open_folder(&dir);
-                    self.save_preferences();
+                    self.explorer.nav.request(ctx, dir, None);
                 }
             }
             ExplorerCommand::CloseFolder => {
@@ -705,6 +707,8 @@ impl RustdownApp {
             ));
             return;
         }
+        self.explorer.nav.cancel();
+        self.explorer.search.reset();
         self.explorer.tree = Some(ExplorerTree::new(root));
         self.explorer.synced = None;
         self.show_folder_tree();
@@ -773,6 +777,7 @@ impl RustdownApp {
 
     pub(crate) fn close_folder(&mut self) {
         self.explorer.search.reset();
+        self.explorer.nav = explorer_ui::navigation::Navigator::default();
         self.explorer.tree = None;
         self.explorer.synced = None;
     }
@@ -919,6 +924,29 @@ impl RustdownApp {
     /// Apply background listings / watcher events; runs every frame, also
     /// while the panel is hidden, so the cache stays fresh.
     fn poll_explorer(&mut self, ctx: &egui::Context) {
+        if let Some(result) = self
+            .explorer
+            .nav
+            .poll(self.explorer.tree.as_ref(), &mut self.remote.desktop.places)
+        {
+            match result {
+                Ok(tree) => {
+                    self.explorer.tree = Some(tree);
+                    self.explorer.search.reset();
+                    self.explorer.synced = None;
+                    self.show_folder_tree();
+                    self.save_preferences();
+                }
+                Err(Some(file)) => self.open_from_explorer(file),
+                Err(None) => self.notify(
+                    ctx,
+                    tr!(
+                        "Cannot open this location. Check the path and permissions.",
+                        "Konum açılamadı. Yolu ve erişim iznini kontrol edin."
+                    ),
+                ),
+            }
+        }
         let Some(tree) = self.explorer.tree.as_mut() else {
             return;
         };
@@ -1107,6 +1135,40 @@ impl RustdownApp {
     pub(crate) fn refresh_folder_shortcut(&mut self, ctx: &egui::Context) -> bool {
         if self.focus_mode || !self.show_explorer || self.explorer.collapsed {
             return false;
+        }
+        if self.page_open(SidebarPage::Folders)
+            && self.explorer.tree.is_some()
+            && !egui::Popup::is_any_open(ctx)
+            && (explorer_ui::manager::focused(ctx)
+                || crate::folder_search::input_focused(ctx)
+                || explorer_ui::navigation::focused(ctx))
+        {
+            if ctx.input_mut(|i| i.consume_key(Modifiers::ALT, Key::D)) {
+                if let Some(tree) = &self.explorer.tree {
+                    self.explorer.nav.edit(tree.root());
+                }
+                return true;
+            }
+            for (key, back) in [
+                (Key::ArrowLeft, Some(true)),
+                (Key::ArrowRight, Some(false)),
+                (Key::ArrowUp, None),
+            ] {
+                if ctx.input_mut(|i| i.consume_key(Modifiers::ALT, key)) {
+                    if let Some(b) = back {
+                        self.explorer.nav.history(ctx, b);
+                    } else if let Some(p) =
+                        self.explorer.tree.as_ref().and_then(|t| t.root().parent())
+                    {
+                        self.explorer.nav.request(ctx, p.to_owned(), None);
+                    }
+                    return true;
+                }
+            }
+            if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F5)) {
+                self.execute_explorer(ExplorerCommand::Refresh, ctx);
+                return true;
+            }
         }
         let Some(target) = explorer_ui::f5_target(ctx) else {
             return false;
@@ -1338,6 +1400,9 @@ impl RustdownApp {
         crate::remote::drag::begin(ctx, self.remote.desktop.places.delay_ms);
         explorer_ui::manager::external_position(ctx, self.remote.drag_pos);
         self.desktop_frame(ctx);
+        if std::mem::take(&mut self.remote.folder_prefs_changed) {
+            self.save_preferences();
+        }
         explorer_ui::clear_folder_rows(ctx);
         if let Some(id) = self.explorer.revealed
             && (id != self.tab().id
@@ -1431,12 +1496,18 @@ impl RustdownApp {
         if let Some(delay) = self.explorer.update_auto_hide(
             now,
             interacting
+                || explorer_ui::row_focused(ctx)
                 || classic
                 || self.explorer.revealed.is_some()
                 || (self.page_open(SidebarPage::Folders)
-                    && (self.explorer.search.active() || crate::folder_search::input_focused(ctx)))
+                    && (self.explorer.nav.editing()
+                        || self.explorer.search.active()
+                        || crate::folder_search::input_focused(ctx)))
                 || self.remote.active.as_ref().is_some_and(|id| {
-                    ctx.memory(|m| m.has_focus(egui::Id::new(("ftp_search", id))))
+                    ctx.memory(|m| {
+                        m.has_focus(egui::Id::new(("ftp_search", id)))
+                            || m.has_focus(egui::Id::new(("ftp_path_edit", id)))
+                    })
                 })
                 || self.remote.dialog_open()
                 || egui::Popup::is_any_open(ctx),
@@ -1522,12 +1593,28 @@ struct FilePrompt {
 }
 impl ExplorerState {
     pub(crate) const fn file_prompt_open(&self) -> bool {
-        self.file_prompt.is_some()
+        self.file_prompt.is_some() || self.nav.dialog_open()
     }
 }
 impl RustdownApp {
     pub(crate) fn explorer_file_dialog(&mut self, ctx: &egui::Context) {
         use crate::dialog::{self, Role};
+        if let Some((id, selected)) = self.remote.edit_favorite.take() {
+            let title = self.remote.tab_tooltip(&id);
+            self.explorer.nav.remote_library(
+                &self.remote.desktop.places,
+                id,
+                title.lines().next().unwrap_or_default().to_owned(),
+                selected.as_deref(),
+            );
+        }
+        if self
+            .explorer
+            .nav
+            .dialog(ctx, &mut self.remote.desktop.places)
+        {
+            self.save_preferences();
+        }
         let Some(mut prompt) = self.explorer.file_prompt.take() else {
             return;
         };
