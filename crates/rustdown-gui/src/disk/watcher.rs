@@ -214,7 +214,7 @@ impl Tab {
         }
         self.drain_disk_read_results();
 
-        if self.reader.is_some() || self.disk.awaits_answer() {
+        if !self.text_editor() || self.disk.awaits_answer() {
             return;
         }
 

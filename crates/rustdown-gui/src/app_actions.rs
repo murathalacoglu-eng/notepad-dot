@@ -121,6 +121,10 @@ impl RustdownApp {
 
     /// Before the active tab changes: keep its mode in the tab.
     pub(crate) fn store_active_mode(&mut self) {
+        #[cfg(windows)]
+        if self.tab().sheet.is_some() {
+            self.tab_mut().flush_draft();
+        }
         let mode = self.mode;
         self.tab_mut().mode = mode;
     }
@@ -330,7 +334,7 @@ impl RustdownApp {
 
     fn request_tab_close_with_exit(&mut self, id: TabId, exit_if_last: bool) {
         #[cfg(windows)]
-        if !self.remote.db.confirm(Some(id)) {
+        if !self.remote.api.confirm(Some(id)) || !self.remote.db.confirm(Some(id)) {
             return;
         }
         if self.remote.writing(id) {
@@ -375,6 +379,8 @@ impl RustdownApp {
             return;
         }
         self.store_active_mode();
+        #[cfg(windows)]
+        self.remote.api.closed(self.tabs[index].id);
         self.closed_tabs.remember(&self.tabs[index], index);
         if self.tabs.len() == 1 {
             // An explicitly closed document must not return in the saved session.
@@ -409,7 +415,12 @@ impl RustdownApp {
     /// ignored.
     pub(crate) fn dialog_open(&self) -> bool {
         #[cfg(windows)]
-        if self.desktop.open
+        if self
+            .tabs
+            .get(self.active)
+            .and_then(|t| t.sheet.as_ref())
+            .is_some_and(|s| s.has_dialog())
+            || self.desktop.open
             || self.remote.db.modal()
             || self.terminal.confirming_paste()
             || self.remote.work.modal()
@@ -436,7 +447,10 @@ impl RustdownApp {
     /// tab (activating the first) and returns `false`.
     pub(crate) fn begin_window_close(&mut self) -> bool {
         #[cfg(windows)]
-        if !self.remote.db.confirm(None) || !self.remote.work.confirm_exit() {
+        if !self.remote.api.confirm(None)
+            || !self.remote.db.confirm(None)
+            || !self.remote.work.confirm_exit()
+        {
             return false;
         }
         if !self.remote.stop_for_exit() {
@@ -448,7 +462,14 @@ impl RustdownApp {
         for tab in &mut self.tabs {
             tab.flush_draft();
         }
-        if self.keeps_session() && !self.tabs.iter().any(|t| t.remote.is_some() && t.doc.dirty) {
+        if self.keeps_session()
+            && !self.tabs.iter().any(|t| {
+                let external = t.remote.is_some();
+                #[cfg(windows)]
+                let external = external || t.sheet.is_some();
+                external && t.doc.dirty
+            })
+        {
             // Unsaved text is kept for the next start, so nothing to ask.
             self.save_session();
             return true;

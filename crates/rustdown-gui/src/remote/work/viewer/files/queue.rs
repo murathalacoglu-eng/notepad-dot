@@ -258,10 +258,10 @@ impl Files {
                 }
                 if self.retry.is_some()
                     && free
-                    && action(ui, Symbol::Refresh, tr!("Retry", "Tekrar dene"), true).clicked()
+                    && ui.button(tr!("Retry", "Yeniden dene")).clicked()
                     && let Some((dir, job)) = self.retry.take()
                 {
-                    self.start(dir, job);
+                    self.dispatch(dir, job, true);
                 }
                 let text = if let Some(path) = self.pending.first() {
                     format!("{} → {}", path.display(), display(&self.dir))
@@ -321,8 +321,13 @@ impl Files {
                 for h in &self.queue.history {
                     ui.horizontal(|ui| {
                         if h.retry.is_some()
-                            && action(ui, Symbol::Refresh, tr!("Retry", "Yeniden dene"), true)
-                                .clicked()
+                            && action(
+                                ui,
+                                Symbol::Refresh,
+                                tr!("Retry", "Yeniden dene"),
+                                self.active.is_none(),
+                            )
+                            .clicked()
                         {
                             retry.clone_from(&h.retry);
                         }
@@ -350,7 +355,7 @@ impl Files {
             self.queue.waiting.remove(n);
         }
         if let Some((dir, job)) = retry {
-            self.start(dir, job);
+            self.dispatch(dir, job, true);
         }
         if let Some((remote, path)) = open {
             self.browser.right = remote;

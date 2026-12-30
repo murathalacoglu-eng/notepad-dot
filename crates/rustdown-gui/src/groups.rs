@@ -11,9 +11,9 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Groups {
-    folders: BTreeSet<String>,
-    closed: BTreeSet<String>,
-    members: BTreeMap<String, String>,
+    pub(crate) folders: BTreeSet<String>,
+    pub(crate) closed: BTreeSet<String>,
+    pub(crate) members: BTreeMap<String, String>,
 }
 
 fn parent(path: &str) -> &str {
@@ -159,6 +159,40 @@ impl Groups {
         self.closed.retain(|p| !below(p, path));
         self.members.retain(|_, g| !below(g, path));
     }
+    pub(crate) fn connection_rows<'b>(
+        &self,
+        ui: &Ui,
+        query: &str,
+        items: impl Iterator<Item = (usize, &'b str, bool)>,
+    ) -> Vec<Row> {
+        #[cfg(not(windows))]
+        {
+            let _ = ui;
+            self.rows(query, items)
+        }
+        #[cfg(windows)]
+        {
+            use crate::remote::work::directory;
+            let mut paths = Vec::new();
+            let mut blocks = BTreeMap::<String, Vec<Row>>::new();
+            let mut folder = String::new();
+            for row in self.rows(query, items.filter(|(_, id, _)| directory::visible(ui, id))) {
+                if let Row::Folder(g, _) = &row {
+                    folder.clone_from(g);
+                    paths.push(g.clone());
+                }
+                blocks.entry(folder.clone()).or_default().push(row);
+            }
+            directory::sort_paths(ui, &mut paths);
+            let mut rows = blocks.remove("").unwrap_or_default();
+            for path in paths {
+                if let Some(block) = blocks.remove(&path) {
+                    rows.extend(block);
+                }
+            }
+            rows
+        }
+    }
     pub(crate) fn rows<'a, 'b>(
         &'a self,
         query: &str,
@@ -252,6 +286,8 @@ struct Prompt {
 #[derive(Default)]
 pub(crate) struct Panel {
     pub(crate) selected: String,
+    #[cfg(windows)]
+    pub(crate) new_table: bool,
     prompt: Option<Prompt>,
     pending: Option<Groups>,
 }
@@ -298,7 +334,7 @@ impl Panel {
     pub(crate) fn button(&mut self, ui: &mut Ui) {
         if explorer_ui::icon_button(
             ui,
-            explorer_ui::Icon::OpenFolder,
+            explorer_ui::Icon::NewFolder,
             tr!("New folder", "Yeni klasör"),
         )
         .clicked()
@@ -323,7 +359,14 @@ impl Panel {
             let button = if remove {
                 (tr!("Remove", "Kaldır"), Role::Destructive)
             } else {
-                (tr!("Save", "Kaydet"), Role::Primary)
+                (
+                    if matches!(p.edit, Edit::New) {
+                        tr!("Create", "Oluştur")
+                    } else {
+                        tr!("Save", "Kaydet")
+                    },
+                    Role::Primary,
+                )
             };
             let choice = dialog::show(
                 ctx,
@@ -334,7 +377,7 @@ impl Panel {
                 },
                 title,
                 |ui| {
-                    ui.label(join(kind.title(), &p.path).trim_end_matches('/'));
+                    dialog::location(ui, join(kind.title(), &p.path).trim_end_matches('/'));
                     if remove {
                         ui.label(match kind {
                             Kind::Notes => tr!(
@@ -347,6 +390,7 @@ impl Panel {
                             ),
                         });
                     } else {
+                        dialog::field_label(ui, tr!("Folder name", "Klasör adı"));
                         enter = explorer_ui::label_input(
                             ui,
                             &mut p.value,
@@ -394,6 +438,11 @@ impl Panel {
             groups.group(id).clone_into(&mut self.selected);
         }
         if r.drag_started() {
+            #[cfg(windows)]
+            if kind != Kind::Notes {
+                crate::remote::work::directory::drag_account(r, id, groups.group(id), false);
+                return;
+            }
             r.dnd_set_drag_payload(Drag {
                 kind,
                 folder: false,
@@ -429,6 +478,92 @@ impl Panel {
         g.clone_into(&mut self.selected);
         self.pending = Some(next);
     }
+    pub(crate) fn expand_branch(&mut self, groups: &Groups, path: &str, open: bool) {
+        let mut next = groups.clone();
+        let matches = |p: &str| path.is_empty() || below(p, path);
+        if open {
+            next.closed.retain(|p| !matches(p));
+        } else {
+            next.closed
+                .extend(groups.folders.iter().filter(|p| matches(p)).cloned());
+        }
+        self.pending = Some(next);
+    }
+    pub(crate) fn dragging_notes(ui: &Ui) -> bool {
+        egui::DragAndDrop::has_payload_of_type::<Drag>(ui.ctx())
+    }
+    pub(crate) fn note_root(&mut self, ui: &mut Ui, groups: &Groups, h: f32) {
+        let r = crate::remote::drag::root(ui, h);
+        self.drop_at(ui, &r, groups, Kind::Notes, "", false);
+    }
+    fn drop_at(
+        &mut self,
+        ui: &Ui,
+        r: &egui::Response,
+        groups: &Groups,
+        kind: Kind,
+        path: &str,
+        closed: bool,
+    ) {
+        let Some(d) = r.dnd_hover_payload::<Drag>().filter(|d| d.kind == kind) else {
+            return;
+        };
+        let src = if d.folder {
+            parent(&d.key)
+        } else {
+            groups.group(&d.key)
+        };
+        let reason = if d.folder && below(path, &d.key) {
+            Some(tr!(
+                "Cannot move into this folder or its children",
+                "Klasör kendisine veya alt klasörüne taşınamaz"
+            ))
+        } else if src == path {
+            Some(tr!("Already here", "Zaten burada"))
+        } else if d.folder && {
+            let dest = crate::notes::fold(&join(path, leaf(&d.key)));
+            groups.folders.iter().any(|p| crate::notes::fold(p) == dest)
+        } {
+            Some(tr!("Folder already exists", "Bu klasör zaten var"))
+        } else {
+            None
+        };
+        {
+            use crate::remote::{desktop::Kind as Op, drag};
+            drag::feedback(
+                ui,
+                r.rect,
+                if reason.is_some() {
+                    Op::Invalid
+                } else {
+                    Op::Move
+                },
+                if path.is_empty() {
+                    tr!("Root", "Ana liste")
+                } else {
+                    path
+                },
+                1,
+                reason,
+            );
+            if closed && !(d.folder && below(path, &d.key)) && drag::dwell_list(ui, r.rect, path) {
+                let mut next = groups.clone();
+                next.closed.remove(path);
+                self.pending = Some(next);
+            }
+        }
+        if reason.is_none() && r.dnd_release_payload::<Drag>().is_some() {
+            if d.folder {
+                let mut next = groups.clone();
+                if let Ok(to) = next.change(Some(&d.key), path, leaf(&d.key)) {
+                    self.selected = to;
+                    self.pending = Some(next);
+                }
+            } else {
+                self.assign(groups, &d.key, path);
+            }
+        }
+    }
     // Returns (create a child item, clear the selected connection).
     pub(crate) fn folder(
         &mut self,
@@ -439,6 +574,26 @@ impl Panel {
         closed: bool,
         search: bool,
     ) -> (bool, bool) {
+        #[cfg(windows)]
+        if kind != Kind::Notes {
+            let (r, add) = ui
+                .push_id(path, |ui| {
+                    crate::remote::work::directory::folder(ui, path, closed, self.selected == path)
+                })
+                .inner;
+            let clicked = r.clicked() || r.secondary_clicked();
+            if clicked || add {
+                path.clone_into(&mut self.selected);
+            }
+            if r.clicked() && !search {
+                let mut next = groups.clone();
+                if !next.closed.remove(path) {
+                    next.closed.insert(path.into());
+                }
+                self.pending = Some(next);
+            }
+            return (add, clicked);
+        }
         let title = leaf(path);
         let selected = self.selected == path;
         let depth = path.matches('/').count();
@@ -481,38 +636,48 @@ impl Panel {
                 key: path.into(),
             });
         }
-        if r.dnd_hover_payload::<Drag>()
-            .is_some_and(|d| d.kind == kind)
+        self.drop_at(ui, &r, groups, kind, path, closed);
+        if r.has_focus()
+            && !egui::Popup::is_any_open(ui.ctx())
+            && ui.input_mut(|input| {
+                input.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::N)
+            })
         {
-            ui.painter().rect_stroke(
-                r.rect,
-                3.,
-                (1.5, ui.visuals().hyperlink_color),
-                egui::StrokeKind::Inside,
-            );
-            if let Some(d) = r.dnd_release_payload::<Drag>() {
-                if d.folder {
-                    let mut next = groups.clone();
-                    if let Ok(to) = next.change(Some(&d.key), path, leaf(&d.key)) {
-                        self.selected = to;
-                        self.pending = Some(next);
-                    }
-                } else {
-                    self.assign(groups, &d.key, path);
-                }
-            }
+            self.ask(Edit::New, path);
         }
         if explorer_ui::rename_key(&r) {
             self.ask(Edit::Rename, path);
+        } else if explorer_ui::delete_key(&r) {
+            self.ask(Edit::Remove, path);
         }
         let mut add = false;
         menu::context_menu(&r, |ui| {
-            if Symbol::Add.row(ui, kind.add()) {
+            if (if kind == Kind::Notes {
+                Symbol::Document
+            } else {
+                Symbol::Add
+            })
+            .row(ui, kind.add())
+            {
                 path.clone_into(&mut self.selected);
                 add = true;
             }
-            if Symbol::NewFolder.row(ui, tr!("New folder", "Yeni klasör")) {
+            #[cfg(windows)]
+            if matches!(kind, Kind::Notes) && Symbol::Table.row(ui, tr!("New table", "Yeni tablo"))
+            {
+                path.clone_into(&mut self.selected);
+                self.new_table = true;
+            }
+            if Symbol::NewFolder.key(
+                ui,
+                tr!("New subfolder", "Yeni alt klasör"),
+                "Ctrl+Shift+N",
+                true,
+            ) {
                 self.ask(Edit::New, path);
+            }
+            if let Some(open) = explorer_ui::branch_controls(ui) {
+                self.expand_branch(groups, path, open);
             }
             menu::separator(ui);
             if Symbol::Rename.key(ui, tr!("Rename", "Yeniden adlandır"), "F2", true) {
@@ -548,6 +713,80 @@ impl Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn folder_input_is_outlined_with_and_without_focus() -> Result<(), &'static str> {
+        use crate::{test_harness::find_text, ui_style};
+        for visuals in [
+            ui_style::notepad_light_visuals(),
+            ui_style::notepad_dark_visuals(),
+            ui_style::paper_visuals(),
+            ui_style::neon_visuals(),
+        ] {
+            for scale in [1., 1.25, 1.5, 2.] {
+                let ctx = crate::test_harness::Harness::new().ctx;
+                ctx.set_visuals(visuals.clone());
+                let selection = ctx.style().visuals.selection;
+                let mut panel = Panel::default();
+                panel.ask(Edit::New, "");
+                let groups = Groups::default();
+                let screen =
+                    egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640., 600.) / scale);
+                let frame = |panel: &mut Panel| {
+                    let mut raw = egui::RawInput {
+                        screen_rect: Some(screen),
+                        ..Default::default()
+                    };
+                    raw.viewports
+                        .entry(egui::ViewportId::ROOT)
+                        .or_default()
+                        .native_pixels_per_point = Some(scale);
+                    ctx.run(raw, |ctx| {
+                        assert!(panel.finish(ctx, &groups, Kind::Notes).is_none());
+                    })
+                };
+                for _ in 0..10 {
+                    frame(&mut panel);
+                }
+                let id = ctx
+                    .memory(egui::Memory::focused)
+                    .ok_or("folder name gets initial focus")?;
+                for focused in [true, false] {
+                    if !focused {
+                        ctx.memory_mut(|m| m.surrender_focus(id));
+                    }
+                    let out = frame(&mut panel);
+                    let label = find_text(&out, tr!("Folder name", "Klasör adı"))
+                        .ok_or("persistent field label")?;
+                    let field = ctx.read_response(id).ok_or("folder input")?;
+                    assert_eq!(field.has_focus(), focused);
+                    assert!(
+                        screen.contains_rect(field.rect) && field.rect.top() > label.bottom(),
+                        "scale={scale} field={:?} label={label:?}",
+                        field.rect
+                    );
+                    let outline = out
+                        .shapes
+                        .iter()
+                        .find_map(|s| match &s.shape {
+                            egui::Shape::Rect(r)
+                                if r.rect.min.distance(field.rect.min) < 1.
+                                    && r.rect.max.distance(field.rect.max) < 1. =>
+                            {
+                                Some(r)
+                            }
+                            _ => None,
+                        })
+                        .ok_or("field must paint a frame")?;
+                    assert!(outline.stroke.width >= if focused { 1.5 } else { 1. });
+                    assert!(
+                        (outline.fill.intensity() - outline.stroke.color.intensity()).abs() > 0.25
+                    );
+                    assert_eq!(ctx.style().visuals.selection, selection);
+                }
+            }
+        }
+        Ok(())
+    }
     #[test]
     fn nested_moves_preserve_members_and_reject_cycles() -> Result<(), &'static str> {
         let mut g = Groups::default();

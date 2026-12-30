@@ -46,7 +46,7 @@ fn ssh(accounts: &[Account], p: &Profile) -> Option<Account> {
 }
 fn field(ui: &mut Ui, title: &str, s: &mut String) {
     ui.label(title);
-    ui.add(TextEdit::singleline(s).desired_width(f32::INFINITY));
+    ui.add(crate::dialog::input(s));
     ui.end_row();
 }
 fn strong(ui: &mut Ui, label: &str, enabled: bool) -> bool {
@@ -160,9 +160,9 @@ impl Environment {
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub(super) struct Profile {
-    id: String,
-    name: String,
-    group: String,
+    pub(super) id: String,
+    pub(super) name: String,
+    pub(super) group: String,
     engine: Engine,
     host: String,
     port: u16,
@@ -324,9 +324,9 @@ impl Profile {
 #[serde(default, deny_unknown_fields)]
 pub(super) struct Book {
     version: u8,
-    groups: BTreeSet<String>,
-    collapsed: BTreeSet<String>,
-    entries: Vec<Profile>,
+    pub(super) groups: BTreeSet<String>,
+    pub(super) collapsed: BTreeSet<String>,
+    pub(super) entries: Vec<Profile>,
     recent: Vec<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     favorites: BTreeMap<String, BTreeMap<String, String>>,
@@ -430,8 +430,8 @@ pub(crate) struct Workspace {
     pub(crate) standard_dock: bool,
     find_object: bool,
     refresh: bool,
-    selected: String,
-    group: String,
+    pub(super) selected: String,
+    pub(super) group: String,
     dialog: Option<Dialog>,
     rename: Option<super::rename::Prompt>,
     open: Option<Open>,

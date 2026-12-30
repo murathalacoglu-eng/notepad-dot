@@ -190,6 +190,7 @@ impl QuickOpen {
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 72.0))
             .show(ctx, |ui| {
+                crate::dialog::form(ui);
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.set_width(WIDTH.min((ctx.content_rect().width() - 40.0).max(120.0)));
                     // Arrow navigation can move egui focus to a result row.

@@ -1,5 +1,7 @@
 //! Remote documents belong to their opening account, not the current sidebar.
 mod activity;
+#[cfg(windows)]
+pub(crate) mod api;
 mod compare;
 #[cfg(windows)]
 mod credentials;
@@ -360,6 +362,10 @@ struct View {
     dir: String,
     rows: Vec<Entry>,
     branches: HashMap<String, Vec<Entry>>,
+    // Breadth-first listing, only for an already connected file pane.
+    expansion: std::collections::VecDeque<String>,
+    expanding_path: Option<String>,
+    cancelled_path: Option<String>,
     filter: String,
     hidden: bool,
     selected: String,
@@ -402,7 +408,20 @@ impl RemoteItem {
     }
 }
 impl View {
+    fn stop_expansion(&mut self) {
+        self.expansion.clear();
+        if let Some(p) = self.expanding_path.take() {
+            self.cancelled_path = Some(p);
+        }
+    }
     fn expanded(&mut self, path: &str, rows: Vec<Entry>) {
+        if self.cancelled_path.as_deref() == Some(path) {
+            self.cancelled_path = None;
+            return;
+        }
+        if self.expanding_path.as_deref() == Some(path) {
+            self.expanding_path = None;
+        }
         self.visible.take();
         if self.dir == path {
             self.rows = rows;
@@ -444,7 +463,12 @@ impl View {
         })
     }
     fn collapse(&mut self, path: &str) {
+        self.stop_expansion();
         self.visible.take();
+        if path == self.dir {
+            self.branches.clear();
+            return;
+        }
         self.branches
             .retain(|p, _| p != path && !p.strip_prefix(path).is_some_and(|s| s.starts_with('/')));
     }
@@ -454,6 +478,8 @@ impl View {
 pub(crate) struct Remote {
     #[cfg(windows)]
     pub(crate) work: work::Workspace,
+    #[cfg(windows)]
+    pub(crate) api: api::Manager,
     #[cfg(windows)]
     pub(crate) db: database::Workspace,
     links: links::State,
@@ -525,6 +551,56 @@ enum NameMode {
     File,
     Folder,
 }
+#[cfg(windows)]
+impl Remote {
+    pub(crate) fn sheet_profiles(&self) -> Vec<(String, String)> {
+        let mut profiles = self.work.sheet_profiles();
+        profiles.extend(self.accounts.iter().map(|a| {
+            (
+                format!("a:{}", a.id),
+                format!("{} · {}", a.protocol.label(), a.name),
+            )
+        }));
+        profiles
+    }
+    pub(crate) fn sheet_credentials(&self, ui: &mut egui::Ui, key: &str) {
+        if let Some(id) = key.strip_prefix("a:")
+            && let Some(a) = self.get(id)
+        {
+            a.copy_fields().menu(ui);
+        } else if let Some(id) = key.strip_prefix("w:") {
+            self.work.sheet_credentials(ui, id);
+        }
+    }
+}
+#[cfg(windows)]
+impl RustdownApp {
+    pub(crate) fn open_sheet_link(&mut self, key: &str) -> Result<()> {
+        let missing = "Kayıt bulunamadı. Bağlantıyı yeniden seçin.";
+        if let Some(id) = key.strip_prefix("w:") {
+            self.remote
+                .work
+                .sheet_open(id)
+                .then_some(())
+                .ok_or_else(|| missing.to_owned())
+        } else if let Some(id) = key.strip_prefix("a:") {
+            let a = self.remote.get(id).ok_or(missing)?;
+            if a.protocol == Protocol::Ssh {
+                self.remote.ssh.open(id, None, false);
+            } else {
+                if self.remote.active.as_deref() != Some(id) {
+                    self.remote.open_panel(id.into());
+                }
+                self.show_remote_sidebar();
+            }
+            Ok(())
+        } else if key.starts_with("https://") || key.starts_with("http://") {
+            self.remote.work.connect(work::Kind::Browser, key)
+        } else {
+            Err(missing.into())
+        }
+    }
+}
 impl Remote {
     fn get(&self, id: &str) -> Option<&Account> {
         self.accounts.iter().find(|a| a.id == id)
@@ -535,8 +611,22 @@ impl Remote {
             return false;
         }
         #[cfg(windows)]
-        let saved =
-            vault_path().and_then(|p| vault::save_store(&p, &self.accounts, &self.work.book));
+        let saved = vault_path().and_then(|p| {
+            let mut candidate = self.work.book.clone();
+            candidate.sync_directory();
+            vault::save_store(&p, &self.accounts, &candidate)?;
+            if !self
+                .work
+                .book
+                .directory
+                .same_assignments(&candidate.directory)
+            {
+                self.work.organizer.forget_moves();
+            }
+            self.work.book = candidate;
+            self.work.organizer.invalidate();
+            Ok(())
+        });
         #[cfg(not(windows))]
         let saved = vault_path().and_then(|p| vault::save_local(&p, &self.accounts));
         match saved {
@@ -1200,6 +1290,8 @@ impl RustdownApp {
                     .and_then(|path| vault::load_store(&path))
                     .map(|(accounts, book)| {
                         self.remote.work.book = book;
+                        self.remote.work.book.sync_directory();
+                        self.remote.work.organizer.invalidate();
                         self.remote.work.book.compact_history();
                         accounts
                     });
@@ -1261,6 +1353,13 @@ impl RustdownApp {
                     }
                     match outcome {
                         Err(e) => {
+                            if matches!(j.action, Action::Expand)
+                                && let Some(view) = self.remote.views.get_mut(id)
+                            {
+                                view.expansion.clear();
+                                view.expanding_path = None;
+                                view.cancelled_path = None;
+                            }
                             self.remote.message = format!("{} · {path} · {e}", a.name);
                             #[cfg(windows)]
                             if let Action::Save(tab_id, ..) = &j.action
@@ -1313,6 +1412,9 @@ impl RustdownApp {
                                     v.filter.clear();
                                 }
                                 v.siblings = None;
+                                v.expansion.clear();
+                                v.expanding_path = None;
+                                v.cancelled_path = None;
                                 v.dir.clone_from(path);
                                 v.rows = rows;
                                 v.branches.clear();
@@ -1742,10 +1844,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn ftp_group_drag_never_uploads_or_changes_ssh_membership() -> Result<()> {
-        use crate::{
-            groups::Kind,
-            test_harness::{Harness, find_text},
-        };
+        use crate::test_harness::{Harness, find_text};
         let mut app = RustdownApp::default();
         let mut h = Harness::with_sidebars();
         app.explorer.pinned = true;
@@ -1759,6 +1858,7 @@ mod tests {
         app.remote.work.book.ftp_groups = toml::from_str("folders = ['Siteler']").map_err(err)?;
         app.remote.work.book.ssh_groups = toml::from_str("folders = ['Kabuk']").map_err(err)?;
         app.remote.work.book.ssh_groups.assign(&id, "Kabuk");
+        app.remote.work.book.sync_directory();
         app.remote.resume_panel();
         app.show_remote_sidebar();
         let frame = h.settle(&mut app);
@@ -1766,10 +1866,7 @@ mod tests {
         let to = find_text(&frame, "Siteler").ok_or("folder")?.center();
         h.drag(&mut app, from, to - from);
         let remote = &mut app.remote;
-        remote.work.book.ftp_groups = remote
-            .ftp_panel
-            .finish(&h.ctx, &remote.work.book.ftp_groups, Kind::Ftp)
-            .ok_or("drop")?;
+        remote.directory_actions(&h.ctx);
         assert_eq!(remote.work.book.ftp_groups.group(&id), "Siteler");
         assert_eq!(remote.work.book.ssh_groups.group(&id), "Kabuk");
         assert!(remote.active.is_none() && remote.queue.is_empty() && remote.running.is_none());

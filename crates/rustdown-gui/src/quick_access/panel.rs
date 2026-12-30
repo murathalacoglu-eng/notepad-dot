@@ -435,11 +435,29 @@ impl Launcher {
                             || r.dnd_hover_payload::<Slot>().is_some()
                             || dragging(ui) && pointer.is_some_and(|p| r.rect.contains(p))
                         {
-                            ui.painter().rect_stroke(
+                            use crate::remote::{desktop::Kind, drag};
+                            let slot = r.dnd_hover_payload::<Slot>();
+                            let shifting = r.dnd_hover_payload::<GroupDrag>().is_some();
+                            let n = slot
+                                .as_ref()
+                                .filter(|s| self.selected.contains(s.as_ref()))
+                                .map_or(1, |_| self.selected.len());
+                            let hint = if shifting {
+                                Some(tr!("Reorder group", "Grubu sırala"))
+                            } else {
+                                None
+                            };
+                            drag::feedback(
+                                ui,
                                 r.rect,
-                                5.,
-                                Stroke::new(2., ui.visuals().hyperlink_color),
-                                StrokeKind::Inside,
+                                if shifting || slot.is_some() {
+                                    Kind::Move
+                                } else {
+                                    Kind::Link
+                                },
+                                group.title(i),
+                                n,
+                                hint,
                             );
                         }
                         if DragAndDrop::has_payload_of_type::<GroupDrag>(ui.ctx()) {
@@ -667,6 +685,7 @@ impl Launcher {
         });
         if let Some(from) = DragAndDrop::payload::<Slot>(ui.ctx())
             && let Some(pos) = pointer
+            && !self.targets.iter().any(|(r, _)| r.contains(pos))
         {
             let n = if self.selected.contains(&from) {
                 self.selected.len()

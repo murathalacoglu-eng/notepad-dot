@@ -715,6 +715,11 @@ impl Workspace {
                     .id_salt(("address", id))
                     .show(ui);
                 let r = output.response;
+                crate::menu::context_menu(&r, |ui| {
+                    if crate::menu::Symbol::Code.row(ui, tr!("Measure site", "Siteyi ölç")) {
+                        crate::remote::api::from_text(ui.ctx(), s.address.clone(), true);
+                    }
+                });
                 if self.focus_address == Some(id) {
                     r.request_focus();
                     output

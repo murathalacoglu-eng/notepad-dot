@@ -773,6 +773,7 @@ impl Page {
                     .max_height(ui.ctx().content_rect().height() * 0.55)
                     .default_pos(ui.ctx().content_rect().center() - egui::vec2(255., 140.))
                     .show(ui.ctx(), |ui| {
+                        crate::dialog::form(ui);
                         current = ui.add_enabled_ui(idle, |ui| d.inline(ui, accounts)).inner;
                         ui.separator();
                         ui.horizontal(|ui| {

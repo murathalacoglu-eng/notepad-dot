@@ -1832,6 +1832,7 @@ impl Center {
                     .stroke(egui::Stroke::new(1., EDGE)),
             )
             .show(ui.ctx(), |ui| {
+                crate::dialog::form(ui);
                 ui.spacing_mut().item_spacing = vec2(8., 8.);
                 ui.horizontal(|ui| {
                     appearance::device_icon(ui, d.category());

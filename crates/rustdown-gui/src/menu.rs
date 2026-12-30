@@ -160,6 +160,9 @@ pub(crate) enum Symbol {
     Folder,
     Add,
     NewFolder,
+    NewFile,
+    #[cfg(windows)]
+    Table,
     Connect,
     Disconnect,
     Edit,
@@ -240,7 +243,55 @@ impl Symbol {
             Self::Open => ('\u{e8e5}', "↗"),
             Self::Folder => ('\u{e838}', "▤"),
             Self::Add => ('\u{e710}', "+"),
-            Self::NewFolder => ('\u{e8f4}', "+"),
+            Self::NewFolder | Self::NewFile => {
+                let p = |x, y| center + egui::vec2(x, y);
+                let stroke = Stroke::new(1.35, color);
+                let points = if matches!(self, Self::NewFolder) {
+                    painter.line_segment([p(-7., -3.), p(6., -3.)], stroke);
+                    vec![
+                        p(0., 5.),
+                        p(-7., 5.),
+                        p(-7., -6.),
+                        p(-2., -6.),
+                        p(0., -4.),
+                        p(6., -4.),
+                        p(6., 0.),
+                    ]
+                } else {
+                    painter.add(egui::Shape::line(
+                        vec![p(1., -7.), p(1., -3.), p(5., -3.)],
+                        stroke,
+                    ));
+                    vec![
+                        p(0., 7.),
+                        p(-6., 7.),
+                        p(-6., -7.),
+                        p(1., -7.),
+                        p(5., -3.),
+                        p(5., 0.),
+                    ]
+                };
+                painter.add(egui::Shape::line(points, stroke));
+                let plus = Stroke::new(1.75, color);
+                painter.line_segment([p(1., 4.), p(8., 4.)], plus);
+                painter.line_segment([p(4.5, 0.5), p(4.5, 7.5)], plus);
+                return;
+            }
+            #[cfg(windows)]
+            Self::Table => {
+                let stroke = Stroke::new(1.25, color);
+                for x in [-6., -2., 2., 6.] {
+                    painter.line_segment(
+                        [center + egui::vec2(x, -6.), center + egui::vec2(x, 6.)],
+                        stroke,
+                    );
+                    painter.line_segment(
+                        [center + egui::vec2(-6., x), center + egui::vec2(6., x)],
+                        stroke,
+                    );
+                }
+                return;
+            }
             Self::Connect => ('\u{e768}', "▶"),
             Self::Disconnect => ('\u{e71a}', "■"),
             Self::Edit => ('\u{e70f}', "✎"),
@@ -673,6 +724,10 @@ impl RustdownApp {
 
     fn file_menu(&mut self, ui: &mut egui::Ui) {
         self.menu_item(ui, tr!("New tab", "Yeni sekme"), AppCommand::NewTab);
+        #[cfg(windows)]
+        if Symbol::Table.row(ui, tr!("New table…", "Yeni tablo…")) {
+            self.new_table_tab();
+        }
         self.menu_item(ui, tr!("Open…", "Aç…"), AppCommand::OpenDialog);
         self.menu_item(ui, tr!("Quick open…", "Hızlı aç…"), AppCommand::QuickOpen);
         self.recent_files_menu(ui);
@@ -2330,6 +2385,11 @@ mod tests {
         popup_style(&mut style);
         let margin = egui::Frame::menu(&style).total_margin();
         let cases = [
+            #[cfg(windows)]
+            (Opener::Title("Dosya"), ["Yeni sekme", "Yeni tablo…"], true),
+            #[cfg(windows)]
+            (Opener::Title("Dosya"), ["Yeni tablo…", "Aç…"], true),
+            #[cfg(not(windows))]
             (Opener::Title("Dosya"), ["Yeni sekme", "Aç…"], true),
             (Opener::Title("Düzenle"), ["Geri al", "Yinele"], true),
             (Opener::Title("Görünüm"), ["Ham", "Bölünmüş"], true),

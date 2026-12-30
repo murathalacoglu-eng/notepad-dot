@@ -128,10 +128,10 @@ impl Files {
             } else if let Some((_, _, paths)) = self.bridge.request.take()
                 && !paths.is_empty()
             {
-                self.open(paths);
+                self.notified = Some(Instant::now());
                 self.notice = tr!(
-                    "No Bridge response. Choose a destination.",
-                    "Bridge yanıt vermedi. Hedef klasörü seçin."
+                    "Bridge did not respond. Use Files to transfer.",
+                    "Bridge yanıt vermedi. Aktarmak için Dosyalar’ı açın."
                 )
                 .into();
             }

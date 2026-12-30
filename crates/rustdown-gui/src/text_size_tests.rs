@@ -853,7 +853,8 @@ fn explorer_context_menus_use_the_menu_rows() {
     let folder = crate::explorer_fs::folder_display_name(&window.folder);
     // The path is a separate row of clickable segments below the title.
     let segments = text_rects(&output, &folder);
-    let title = segments[0];
+    assert_eq!(segments.len(), 1);
+    let title = last(&output, "Klasörler");
     assert!(last(&output, &folder).top() > title.top());
     assert!(last(&output, "notes.md").top() > title.bottom() + 50.);
     for (target, items, check_item) in [

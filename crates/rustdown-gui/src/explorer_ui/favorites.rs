@@ -162,7 +162,7 @@ impl Library {
     pub(super) fn show(&mut self, ctx: &egui::Context) -> Option<bool> {
         let mut save = false;
         let mut cancel = false;
-        let modal = egui::Modal::new(Id::new("folder_favorite_editor")).show(ctx, |ui| {
+        let modal = crate::dialog::modal(Id::new("folder_favorite_editor")).show(ctx, |ui| {
             ui.set_width((ctx.content_rect().width() - 52.).clamp(320., 690.));
             ui.heading(tr!("Manage favorites", "Favorileri yönet"));
             ui.add(

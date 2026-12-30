@@ -179,7 +179,10 @@ impl RustdownApp {
                 .max_height(h)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 1.;
+                    let font = crate::explorer_ui::tree_font(ui);
+                    let height = crate::explorer_ui::row_height(&font);
+                    ui.spacing_mut().interact_size.y = height;
+                    ui.spacing_mut().item_spacing.y = 0.;
                     if groups.is_empty() {
                         ui.weak("Sonuç yok");
                     }
@@ -216,10 +219,13 @@ impl RustdownApp {
                                         ui.add(
                                             egui::Button::selectable(
                                                 state.selected == i,
-                                                (p.name(), egui::Atom::grow()),
+                                                (
+                                                    RichText::new(p.name()).font(font.clone()),
+                                                    egui::Atom::grow(),
+                                                ),
                                             )
                                             .truncate()
-                                            .min_size(vec2(ui.available_width(), 23.)),
+                                            .min_size(vec2(ui.available_width(), height)),
                                         )
                                         .on_hover_text(
                                             format!("{} · {}\n{}", p.repo, p.branch, p.folder),
@@ -232,6 +238,8 @@ impl RustdownApp {
                                     }
                                     if crate::explorer_ui::rename_key(&row) {
                                         action = Some(Action::Rename(i));
+                                    } else if crate::explorer_ui::delete_key(&row) {
+                                        action = Some(Action::Remove(i));
                                     }
                                     menu::context_menu(&row, |ui| more(ui, i, p, &mut action));
                                 })
@@ -641,7 +649,7 @@ impl Center {
                     cancel = true;
                 }
                 save |= if matches!(form, Form::Remove(_)) {
-                    primary(ui, "Listeden kaldır", true, true)
+                    crate::ui_style::fluent::inline_remove(ui, "Listeden kaldır", true)
                 } else {
                     save_button(ui, valid)
                         || valid

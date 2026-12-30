@@ -343,6 +343,7 @@ impl Browser {
             .default_width(280.)
             .open(&mut self.schema.find)
             .show(ui.ctx(), |ui| {
+                crate::dialog::form(ui);
                 let entry = ui.text_edit_singleline(&mut self.schema.term);
                 if std::mem::take(&mut self.schema.focus) {
                     entry.request_focus();

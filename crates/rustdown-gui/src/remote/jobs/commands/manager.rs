@@ -169,18 +169,18 @@ impl Manager {
                         _ => "Kaydedilmeyen değişiklikler silinecek.".into(),
                     },
                 );
-                if ui
-                    .button(match confirm {
-                        Action::Delete => "Evet, sil",
-                        Action::Save => "Değişikliği uygula",
-                        _ => "Kaydetmeden dön",
-                    })
-                    .clicked()
-                {
+                let button = ui.button(match confirm {
+                    Action::Delete => "Evet, sil",
+                    Action::Save => "Değişikliği uygula",
+                    _ => "Kaydetmeden dön",
+                });
+                if crate::dialog::inline_confirm(ui, &button) {
                     action = Some(confirm);
                     self.confirm = None;
                 }
-                if ui.button("Vazgeç").clicked() {
+                if ui.button("Vazgeç").clicked()
+                    || crate::dialog::take_key(ui.ctx(), eframe::egui::Key::Escape)
+                {
                     self.confirm = None;
                 }
             });

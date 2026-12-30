@@ -263,6 +263,7 @@ impl RustdownApp {
             .collapsible(false)
             .open(&mut open)
             .show(ctx, |ui| {
+                crate::dialog::form(ui);
                 ui.set_min_width((ctx.content_rect().width() - 50.).clamp(180., 470.));
                 ui.spacing_mut().item_spacing = egui::vec2(7., 6.);
                 match page {

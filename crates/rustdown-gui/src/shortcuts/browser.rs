@@ -773,7 +773,10 @@ impl RustdownApp {
             .min_size(vec2(300., 245.).min(size))
             .default_pos(at)
             .default_size(size)
-            .show(ctx, |ui| self.shortcuts.body(ui));
+            .show(ctx, |ui| {
+                crate::dialog::form(ui);
+                self.shortcuts.body(ui);
+            });
         if !open || ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.shortcuts.close_window();
         }

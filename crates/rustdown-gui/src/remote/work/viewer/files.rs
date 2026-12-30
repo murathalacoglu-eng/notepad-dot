@@ -54,6 +54,7 @@ enum Job {
 struct Progress {
     sample: std::sync::Mutex<(Instant, u64, f64)>,
     cancel: AtomicBool,
+    waiting_for_file: AtomicBool,
     count: AtomicUsize,
     bytes: AtomicU64,
     total: AtomicU64,
@@ -64,6 +65,7 @@ impl Progress {
         Self {
             sample: std::sync::Mutex::new((Instant::now(), 0, 0.0)),
             cancel: false.into(),
+            waiting_for_file: false.into(),
             count: 0.into(),
             bytes: 0.into(),
             total: total.unwrap_or(0).into(),
@@ -213,6 +215,9 @@ impl Files {
         self.start(dir, Job::List);
     }
     fn start(&mut self, dir: String, job: Job) {
+        self.dispatch(dir, job, false);
+    }
+    fn dispatch(&mut self, dir: String, job: Job, retry: bool) {
         if self.active.is_some() {
             if matches!(
                 job,
@@ -291,7 +296,11 @@ impl Files {
         if let Err(e) = std::thread::Builder::new()
             .name("vnc-files".into())
             .spawn(move || {
-                let result = link.run(&path, &job, &p);
+                let result = if retry {
+                    link.retry(&path, &job, &p)
+                } else {
+                    link.run(&path, &job, &p)
+                };
                 let _ = tx.send((link, result));
             })
         {

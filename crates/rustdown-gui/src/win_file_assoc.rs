@@ -266,6 +266,7 @@ struct Names {
     prog_id: String,
     /// `ProgID` of plain text files, `<id>.txt`.
     text_prog_id: String,
+    table_prog_id: String,
     /// `Software\<id>`.
     app_key: String,
     /// `Software\<id>\Capabilities`.
@@ -280,6 +281,7 @@ impl Names {
         Self {
             prog_id: format!("{id}.md"),
             text_prog_id: format!("{id}.txt"),
+            table_prog_id: format!("{id}.table"),
             capabilities: format!(r"{app_key}\Capabilities"),
             app_key,
             registered_name: id.to_owned(),
@@ -306,6 +308,11 @@ impl Names {
         EXTENSIONS
             .into_iter()
             .map(|ext| (ext, self.prog_id.as_str()))
+            .chain(
+                [".table", ".nptab"]
+                    .into_iter()
+                    .map(|ext| (ext, self.table_prog_id.as_str())),
+            )
             .chain(
                 TEXT_EXTENSIONS
                     .iter()
@@ -345,6 +352,10 @@ fn register_ops(names: &Names, display_name: &str, exe: &str) -> Vec<RegOp> {
     let mut ops = Vec::new();
     for (class, type_name) in [
         (prog_id, tr!("Markdown Document", DOCUMENT_TYPE_NAME)),
+        (
+            format!(r"{CLASSES}\{}", names.table_prog_id),
+            tr!("Notepad. Table", "Notepad. Tablosu"),
+        ),
         (
             names.text_prog_id_key(),
             tr!("Text Document", TEXT_TYPE_NAME),
@@ -476,6 +487,9 @@ fn unregister_ops(names: &Names, exe: &str) -> Vec<RegOp> {
         },
         RegOp::DeleteTree {
             key: names.text_prog_id_key(),
+        },
+        RegOp::DeleteTree {
+            key: format!(r"{CLASSES}\{}", names.table_prog_id),
         },
     ];
     for (ext, prog_id) in names.extensions() {
@@ -823,6 +837,20 @@ mod tests {
             sz(&associations, ".txt", &text_prog_id),
             sz(r"Software\RegisteredApplications", id, &capabilities),
         ];
+        let table = format!("{id}.table");
+        let key = format!(r"Software\Classes\{table}");
+        expected.extend([
+            sz(&key, "", "Notepad. Tablosu"),
+            sz(&format!(r"{key}\DefaultIcon"), "", icon),
+            sz(&format!(r"{key}\shell\open\command"), "", command),
+        ]);
+        for ext in [".table", ".nptab"] {
+            expected.extend([
+                empty(&format!(r"Software\Classes\{ext}\OpenWithProgids"), &table),
+                sz(&format!(r"{app}\SupportedTypes"), ext, ""),
+                sz(&associations, ext, &table),
+            ]);
+        }
         let actual = plan(EXE);
         for &ext in TEXT_EXTENSIONS[1..].iter().chain(CODE_EXTENSIONS) {
             expected.extend([

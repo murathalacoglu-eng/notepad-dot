@@ -10,6 +10,7 @@ pub(super) struct Tools {
     pub(super) refocus: bool,
     pub(super) latch: [bool; 2],
     pub(super) paste_down: bool,
+    pub(super) remote_clipboard: Option<u32>,
     pub(super) area: egui::Vec2,
     pub(super) latched_key: Option<u32>,
     notice: Option<(std::time::Instant, &'static str)>,
@@ -22,10 +23,38 @@ impl Viewer {
         if !enabled {
             self.files.disable();
             self.tools.refocus = false;
+            self.tools.remote_clipboard = None;
         }
     }
 
-    pub(super) fn paste(&mut self, text: Option<String>) {
+    // A desktop key press must never take the user to the file manager.
+    pub(super) fn desktop_paste(&mut self, text: Option<String>) {
+        if !self.accepts_files() {
+            return;
+        }
+        if self.tools.remote_clipboard == Some(crate::win_ffi::clipboard_sequence()) {
+            self.combo(u32::from(b'v'));
+            return;
+        }
+        if let Some((paths, _)) = crate::win_ffi::clipboard_paths() {
+            self.desktop_file_paste(&paths);
+        } else if let Some(text) = text
+            .or_else(crate::win_ffi::clipboard_text)
+            .filter(|s| !s.is_empty() && s.len() <= 1024 * 1024)
+        {
+            self.send_text(text);
+        } else {
+            self.combo(u32::from(b'v'));
+        }
+    }
+    fn desktop_file_paste(&mut self, paths: &[PathBuf]) {
+        if self.files.request_target(paths) {
+            self.bridge_key(0xffd5);
+        } else {
+            self.combo(u32::from(b'v'));
+        }
+    }
+    fn paste_button(&mut self) {
         if !self.accepts_files() {
             return;
         }
@@ -37,9 +66,8 @@ impl Viewer {
             }
             return;
         }
-        if let Some(text) = text
-            .or_else(crate::win_ffi::clipboard_text)
-            .filter(|s| !s.is_empty() && s.len() <= 1024 * 1024)
+        if let Some(text) =
+            crate::win_ffi::clipboard_text().filter(|s| !s.is_empty() && s.len() <= 1024 * 1024)
         {
             self.send_text(text);
         } else if self.files.supported
@@ -92,6 +120,7 @@ impl Viewer {
         self.key(code, false);
     }
     pub(super) fn copy_selection(&mut self) {
+        self.tools.remote_clipboard = Some(crate::win_ffi::clipboard_sequence());
         self.combo(99);
         if self.accepts_files() && self.files.request_copy() {
             self.bridge_key(0xffd4);
@@ -148,8 +177,8 @@ impl Viewer {
             Symbol::Paste,
             if enabled {
                 tr!(
-                    "Paste text or transfer files · Ctrl+V",
-                    "Metni yapıştır veya dosya gönder · Ctrl+V"
+                    "Paste text or transfer files",
+                    "Metni yapıştır veya dosya gönder"
                 )
             } else {
                 off
@@ -158,7 +187,7 @@ impl Viewer {
         )
         .clicked()
         {
-            self.paste(None);
+            self.paste_button();
         }
     }
     fn keyboard_buttons(&mut self, ui: &mut egui::Ui) {
@@ -570,6 +599,21 @@ pub(in crate::remote::work) mod tests {
                 assert!(find_text(&out, "Ctrl+Alt+Del").is_some());
             }
         }
+        Ok(())
+    }
+    #[test]
+    fn desktop_ctrl_v_does_not_open_the_transfer_panel() -> Result<(), String> {
+        let (mut v, mut keys) = fixture(&Harness::new().ctx);
+        v.files.supported = true;
+        v.desktop_file_paste(&[PathBuf::from("example.xls")]);
+        assert!(!v.files.visible);
+        for (code, down) in [(0xffe3, true), (118, true), (118, false), (0xffe3, false)] {
+            let Ok(X11Event::KeyEvent(k)) = keys.try_recv() else {
+                return Err("missing VNC key".into());
+            };
+            assert_eq!((k.keycode, k.down), (code, down));
+        }
+        assert!(keys.is_empty());
         Ok(())
     }
     #[test]

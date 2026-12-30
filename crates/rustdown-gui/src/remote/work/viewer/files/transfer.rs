@@ -21,6 +21,41 @@ pub(super) struct Link {
 }
 const CHUNK: u32 = 128 * 1024;
 const LIMIT: usize = 50_000;
+// TightVNC sends the Windows error as plain text in a failure (25) reply.
+fn remote_lock(message: &str) -> bool {
+    let message = message.trim().trim_end_matches('.');
+    ["Error code 32", "Error code 33"]
+        .iter()
+        .any(|s| message.eq_ignore_ascii_case(s))
+}
+fn size_changed() -> String {
+    tr!(
+        "Remote file size changed. Refresh and retry.",
+        "Uzak dosyanın boyutu değişti. Yenileyip yeniden deneyin."
+    )
+    .into()
+}
+fn read_error(remote: &str, message: String) -> String {
+    if !remote_lock(&message) {
+        return message;
+    }
+    let name = remote.rsplit('/').next().unwrap_or(remote);
+    let hint = tr!(
+        "Remote file in use. Save and close it on the remote computer, then retry.",
+        "Uzak dosya kullanımda. Uzak bilgisayarda dosyayı kaydedip kapatın ve yeniden deneyin."
+    );
+    format!("{hint} · {name} ({message})")
+}
+fn local_error(path: &Path, error: &std::io::Error) -> String {
+    if matches!(error.raw_os_error(), Some(32 | 33)) {
+        let hint = tr!(
+            "Close the file on this computer and retry.",
+            "Bu bilgisayardaki dosyayı kapatıp yeniden deneyin."
+        );
+        return format!("{hint} · {} ({error})", path.display());
+    }
+    error.to_string()
+}
 fn invalid() -> String {
     tr!(
         "Invalid VNC path or response",
@@ -330,6 +365,30 @@ impl Link {
         }
         result.map(|()| Some(target))
     }
+    fn open_read(&mut self, remote: &str, progress: &Progress) -> Result<()> {
+        let mut start = path_msg(12, remote)?;
+        start.extend_from_slice(&0u64.to_be_bytes());
+        // Retry only a rejected open. Never replay a chunk, a write, or an
+        // unanswered command on this unnumbered stream.
+        let mut backoff = [250, 750, 1500].into_iter();
+        loop {
+            progress.check_cancel()?;
+            let Err(e) = self.ask(start.clone(), 13) else {
+                return Ok(());
+            };
+            if self.failed || !remote_lock(&e) {
+                return Err(e);
+            }
+            let Some(delay) = backoff.next() else {
+                return Err(read_error(remote, e));
+            };
+            progress.waiting_for_file.store(true, super::Relaxed);
+            for _ in 0..delay / 50 {
+                progress.check_cancel()?;
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+    }
     fn read_file(
         &mut self,
         remote: &str,
@@ -337,26 +396,28 @@ impl Link {
         progress: &Progress,
         mut consume: impl FnMut(&[u8]) -> Result<()>,
     ) -> Result<()> {
-        let mut start = path_msg(12, remote)?;
-        start.extend_from_slice(&0u64.to_be_bytes());
-        self.ask(start, 13)?;
+        let opened = self.open_read(remote, progress);
+        progress.waiting_for_file.store(false, super::Relaxed);
+        opened?;
         let mut left = size;
         loop {
             progress.check_cancel()?;
             let mut req = packet(14);
             req.push(0);
             req.extend_from_slice(&CHUNK.to_be_bytes());
-            let (code, data) = self.ask(req, 15)?;
+            let (code, data) = self.ask(req, 15).map_err(|e| read_error(remote, e))?;
             if code == 16 {
                 if left != 0 {
-                    return Err(invalid());
+                    return Err(size_changed());
                 }
                 break;
             }
             if data.is_empty() || data.len() > CHUNK as usize {
                 return Err(invalid());
             }
-            left = left.checked_sub(data.len() as u64).ok_or_else(invalid)?;
+            left = left
+                .checked_sub(data.len() as u64)
+                .ok_or_else(size_changed)?;
             consume(&data)?;
         }
         Ok(())
@@ -425,11 +486,50 @@ impl Link {
             if current.len() != old.len() || modified(&current) != modified(&old) {
                 return Err(tr!("Target changed", "Hedef değişti").into());
             }
-            file.persist(&target).map_err(err)?;
+            file.persist(&target)
+                .map_err(|e| local_error(&target, &e.error))?;
         } else {
-            file.persist_noclobber(&target).map_err(err)?;
+            file.persist_noclobber(&target)
+                .map_err(|e| local_error(&target, &e.error))?;
         }
         Ok(Some(target))
+    }
+    // Saving an open spreadsheet can replace it with a different-sized file.
+    // Refresh on explicit retry only, before resolving any overwrite conflict.
+    pub(super) fn retry(&mut self, dir: &str, job: &Job, progress: &Progress) -> Result<Done> {
+        let Job::Download(items, folder) = job else {
+            return self.run(dir, job, progress);
+        };
+        progress.check_cancel()?;
+        let mut files: HashMap<_, _> = self
+            .list(dir)?
+            .into_iter()
+            .map(|entry| (entry.name.clone(), entry))
+            .collect();
+        let current = items
+            .iter()
+            .map(|old| {
+                files
+                    .remove(&old.name)
+                    .filter(|e| e.dir == old.dir)
+                    .ok_or_else(|| {
+                        format!(
+                            "{} · {}",
+                            tr!(
+                                "Remote item changed or missing",
+                                "Uzak öğe değişti veya bulunamadı"
+                            ),
+                            old.name
+                        )
+                    })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let total = current.iter().try_fold(
+            0u64,
+            |n, e| if e.dir { None } else { n.checked_add(e.size) },
+        );
+        progress.total.store(total.unwrap_or(0), super::Relaxed);
+        self.run(dir, &Job::Download(current, folder.clone()), progress)
     }
     pub fn run(&mut self, dir: &str, job: &Job, progress: &Progress) -> Result<Done> {
         progress.check_cancel()?;

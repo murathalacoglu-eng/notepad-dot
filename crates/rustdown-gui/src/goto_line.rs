@@ -77,7 +77,7 @@ impl RustdownApp {
             "goto_line",
             tr!("Go to line", "Satıra git"),
             |ui| {
-                ui.label(tr!("Line number:", "Satır numarası"));
+                crate::dialog::field_label(ui, tr!("Line number", "Satır numarası"));
                 let input_id = egui::Id::new(INPUT_ID);
                 if dialog.focus_input {
                     // Select the prefilled number so typing replaces it.
@@ -88,11 +88,7 @@ impl RustdownApp {
                     )));
                     state.store(ctx, input_id);
                 }
-                let response = ui.add(
-                    egui::TextEdit::singleline(&mut dialog.input)
-                        .id(input_id)
-                        .desired_width(f32::INFINITY),
-                );
+                let response = ui.add(crate::dialog::input(&mut dialog.input).id(input_id));
                 if std::mem::take(&mut dialog.focus_input) {
                     response.request_focus();
                 }

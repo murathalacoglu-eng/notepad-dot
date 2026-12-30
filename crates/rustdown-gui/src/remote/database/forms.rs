@@ -211,7 +211,7 @@ impl Workspace {
                             ui.label(tr!("Group", "Grup"));
                             ui.horizontal(|ui| {
                                 ui.add(
-                                    TextEdit::singleline(&mut p.group)
+                                    crate::dialog::input(&mut p.group)
                                         .desired_width(200.)
                                         .hint_text("A / B"),
                                 );
@@ -238,7 +238,7 @@ impl Workspace {
                                 ui.label("SQLite");
                                 ui.horizontal(|ui| {
                                     ui.add(
-                                        TextEdit::singleline(&mut p.database).desired_width(255.),
+                                        crate::dialog::input(&mut p.database).desired_width(255.),
                                     );
                                     if ui.button("…").clicked() {
                                         let picker = rfd::FileDialog::new();
@@ -272,7 +272,7 @@ impl Workspace {
                             } else {
                                 ui.label(tr!("Server", "Sunucu"));
                                 ui.horizontal(|ui| {
-                                    ui.add(TextEdit::singleline(&mut p.host).desired_width(220.));
+                                    ui.add(crate::dialog::input(&mut p.host).desired_width(220.));
                                     ui.add(egui::DragValue::new(&mut p.port).range(1..=65535));
                                 });
                                 ui.end_row();
@@ -282,11 +282,7 @@ impl Workspace {
                                     p.password.zeroize();
                                 }
                                 ui.label(tr!("Password", "Parola"));
-                                ui.add(
-                                    TextEdit::singleline(&mut p.password)
-                                        .password(true)
-                                        .desired_width(f32::INFINITY),
-                                );
+                                ui.add(crate::dialog::input(&mut p.password).password(true));
                                 ui.end_row();
                                 ui.label("");
                                 ui.check(
@@ -312,7 +308,7 @@ impl Workspace {
                                 ui.horizontal(|ui| {
                                     if p.trusted_server.is_empty() {
                                         ui.add(
-                                            TextEdit::singleline(&mut p.ca)
+                                            crate::dialog::input(&mut p.ca)
                                                 .desired_width(200.)
                                                 .hint_text("PEM / CRT / CER"),
                                         );
@@ -622,10 +618,8 @@ impl Workspace {
                             "Only the local connection is removed.",
                             "Yalnızca yerel bağlantı kaydı kaldırılır."
                         ));
-                        if ui
-                            .button(tr!("Remove from list", "Listeden kaldır"))
-                            .clicked()
-                        {
+                        let remove = ui.button(tr!("Remove from list", "Listeden kaldır"));
+                        if crate::dialog::activate(ui, &remove, true) {
                             book.entries.retain(|p| p.id != *id);
                             book.recent.retain(|s| s != id);
                             book.favorites.remove(id);

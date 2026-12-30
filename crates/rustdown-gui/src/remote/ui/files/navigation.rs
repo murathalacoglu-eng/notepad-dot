@@ -171,9 +171,10 @@ impl Remote {
         target: &mut String,
     ) {
         ui.horizontal(|ui| {
-            let wide = ui.available_width() >= 202. && !readonly;
+            let wide = ui.available_width() >= 218. && !readonly;
+            let controls = ui.available_width() >= 164. && self.views.contains_key(id);
             let gap = if ui.available_width() >= 175. { 3. } else { 0. };
-            let count = if wide { 7. } else { 5. };
+            let count = (if wide { 7. } else { 5. }) + if controls { 2. } else { 0. };
             let w = ((ui.available_width() - gap * (count - 1.)) / count).clamp(20., 32.);
             ui.spacing_mut().item_spacing.x = gap;
             let up = tool_at(
@@ -217,6 +218,42 @@ impl Remote {
             }
             if refresh.clicked() {
                 *command = Some(open(dir, true));
+            }
+            if controls {
+                let running = self.views.get(id).is_some_and(|v| !v.expansion.is_empty());
+                let (symbol, hint) = if running {
+                    (Symbol::Close, tr!("Stop expanding", "Genişletmeyi durdur"))
+                } else {
+                    (Symbol::Expand, tr!("Expand all", "Tümünü genişlet"))
+                };
+                if tool_at(
+                    ui,
+                    Tool::Action(symbol),
+                    true,
+                    w,
+                    hint,
+                    Id::new(("ftp_expand", id)),
+                )
+                .clicked()
+                {
+                    *command = Some(if running {
+                        Command::StopExpansion
+                    } else {
+                        Command::ExpandBranch(dir.into())
+                    });
+                }
+                if tool_at(
+                    ui,
+                    Tool::Action(Symbol::Collapse),
+                    true,
+                    w,
+                    tr!("Collapse all", "Tümünü daralt"),
+                    Id::new(("ftp_collapse", id)),
+                )
+                .clicked()
+                {
+                    *command = Some(Command::Collapse(dir.into()));
+                }
             }
             let saved = self.saved(id, dir);
             let star = tool_at(
@@ -376,9 +413,15 @@ impl Remote {
         }
         if let Some(v) = self.views.get_mut(id) {
             menu::separator(ui);
+            if v.expansion.is_empty() {
+                if Symbol::Expand.row(ui, tr!("Expand all", "Tümünü genişlet")) {
+                    *command = Some(Command::ExpandBranch(dir.into()));
+                }
+            } else if Symbol::Close.row(ui, tr!("Stop expanding", "Genişletmeyi durdur")) {
+                v.stop_expansion();
+            }
             if Symbol::Collapse.row(ui, tr!("Collapse all", "Tümünü daralt")) {
-                v.branches.clear();
-                v.visible.take();
+                v.collapse(dir);
             }
             if menu::plain_row(
                 ui,

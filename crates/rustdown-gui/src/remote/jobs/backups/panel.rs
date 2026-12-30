@@ -154,10 +154,11 @@ impl Center {
                 ));
                 ui.label("Yedek dosyaları ve sunucudaki kopyalar korunur.");
                 ui.horizontal_wrapped(|ui| {
-                    if ui.button("Vazgeç").clicked() {
+                    if ui.button("Vazgeç").clicked()
+                        || crate::dialog::take_key(ui.ctx(), eframe::egui::Key::Escape)
+                    {
                         self.dashboard.delete = None;
-                    }
-                    if primary(ui, "Görevi sil", ready, true) {
+                    } else if crate::ui_style::fluent::inline_remove(ui, "Görevi sil", ready) {
                         let mut p = self.plan.clone();
                         p.batches.remove(i);
                         if self.store(p) {

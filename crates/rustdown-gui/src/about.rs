@@ -197,7 +197,7 @@ impl RustdownApp {
                 );
             },
             &[
-                (tr!("Reset", "Sıfırla"), crate::dialog::Role::Primary),
+                (tr!("Reset", "Sıfırla"), crate::dialog::Role::Explicit),
                 (tr!("Cancel", "İptal"), crate::dialog::Role::Secondary),
             ],
             Some(1),
@@ -300,16 +300,19 @@ mod tests {
         }
 
         fn escape(&mut self, app: &mut RustdownApp) {
-            let _ = self.frame(
-                app,
-                vec![Event::Key {
-                    key: Key::Escape,
-                    physical_key: None,
-                    pressed: true,
-                    repeat: false,
-                    modifiers: Modifiers::NONE,
-                }],
-            );
+            // Repeated key-downs are a held key. Each simulated tap also releases it.
+            for pressed in [true, false] {
+                let _ = self.frame(
+                    app,
+                    vec![Event::Key {
+                        key: Key::Escape,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers: Modifiers::NONE,
+                    }],
+                );
+            }
         }
     }
 

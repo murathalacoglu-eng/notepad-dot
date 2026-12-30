@@ -52,10 +52,14 @@ impl Remote {
                 }
             }
             #[cfg(windows)]
-            if scope == Scope::Ssh {
-                self.ssh.groups.button(ui);
-            } else if scope == Scope::Files {
-                self.ftp_panel.button(ui);
+            if icon_button(
+                ui,
+                Icon::NewFolder,
+                tr!("New shared folder", "Yeni ortak klasör"),
+            )
+            .clicked()
+            {
+                crate::remote::work::directory::new_root(ui, tab);
             }
             #[cfg(windows)]
             if let Scope::Desktop(k) = scope {
@@ -135,7 +139,7 @@ pub(super) fn account_menu(ui: &mut egui::Ui, a: &Account) -> Option<AccountActi
     }
     separator(ui);
     Symbol::Delete
-        .row(ui, tr!("Remove", "Kaldır"))
+        .key(ui, tr!("Remove", "Kaldır"), "Delete", true)
         .then_some(AccountAction::Remove)
 }
 impl Remote {

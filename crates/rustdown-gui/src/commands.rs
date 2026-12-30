@@ -357,6 +357,25 @@ impl RustdownApp {
 
     /// Run one command against the app / active tab.
     pub(crate) fn execute(&mut self, cmd: AppCommand, ctx: &egui::Context) {
+        #[cfg(windows)]
+        if self.tab().sheet.is_some()
+            && (cmd.blocked_in_preview() || matches!(cmd, AppCommand::Tool(_)))
+        {
+            let tab = self.tab_mut();
+            if matches!(cmd, AppCommand::Save | AppCommand::SaveAs) {
+                self.save_table(cmd == AppCommand::SaveAs);
+            } else if let Some(sheet) = &mut tab.sheet {
+                sheet.command(
+                    &cmd,
+                    tab.doc
+                        .path
+                        .as_deref()
+                        .unwrap_or_else(|| std::path::Path::new("")),
+                    ctx,
+                );
+            }
+            return;
+        }
         if let Some(media) = self.tab_mut().media.as_mut() {
             match cmd {
                 AppCommand::ZoomIn => return media.adjust(1.25),

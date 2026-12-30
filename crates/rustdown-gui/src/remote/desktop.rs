@@ -49,6 +49,9 @@ pub(crate) struct Task {
 pub(crate) enum Request {
     Transfer(Task),
     Create(PathBuf, bool),
+    #[cfg(windows)]
+    NewTable(PathBuf, Option<String>),
+    Created(PathBuf, Option<String>),
     Remove(Vec<PathBuf>, bool),
     Properties(PathBuf),
     Navigate(PathBuf),
@@ -388,6 +391,8 @@ pub(crate) struct Desktop {
     redo: Vec<Task>,
     prompt: Option<Request>,
     name: String,
+    name_focus: bool,
+    name_error: String,
     pub places: Places,
     pub notice: Option<(String, std::time::Instant)>,
 }
@@ -439,69 +444,134 @@ impl Desktop {
             return None;
         }
         let mut req = self.prompt.take()?;
-        let mut result = None;
-        let mut cancel = false;
-        let response = egui::Modal::new(egui::Id::new("desktop_prompt")).show(ctx, |ui| {
-            ui.set_width(366.);
-            match &mut req {
-                Request::Transfer(t) => {
-                    ui.heading(tr!("Drop here", "Buraya bırak"));
-                    ui.label(t.dir.display().to_string());
-                    for k in [Kind::Move, Kind::Copy, Kind::Link] {
-                        if ui
-                            .add_sized([ui.available_width(), 32.], egui::Button::new(k.label()))
-                            .clicked()
-                        {
-                            t.kind = k;
-                            result = Some(Request::Transfer(t.clone()));
+        let create = match &req {
+            Request::Create(dir, folder) => Some((dir, *folder, false, None)),
+            #[cfg(windows)]
+            Request::NewTable(dir, group) => Some((dir, false, true, group.clone())),
+            _ => None,
+        };
+        if let Some((dir, folder, table, group)) = create {
+            let title = if table {
+                tr!("New table", "Yeni tablo")
+            } else if folder {
+                tr!("New folder", "Yeni klasör")
+            } else {
+                tr!("New file", "Yeni dosya")
+            };
+            let mut enter = false;
+            let choice = crate::dialog::show(
+                ctx,
+                "desktop_create",
+                title,
+                |ui| {
+                    let target = crate::explorer_fs::display_path(dir);
+                    let destination = group.as_ref().map_or(target, |g| {
+                        let root = tr!("Notes", "Notlar");
+                        if g.is_empty() {
+                            root.to_owned()
+                        } else {
+                            format!("{root} / {g}")
                         }
+                    });
+                    crate::dialog::location(ui, &destination);
+                    crate::dialog::field_label(
+                        ui,
+                        if table {
+                            tr!("Table name", "Tablo adı")
+                        } else if folder {
+                            tr!("Folder name", "Klasör adı")
+                        } else {
+                            tr!("File name", "Dosya adı")
+                        },
+                    );
+                    enter = crate::explorer_ui::name_input(
+                        ui,
+                        &mut self.name,
+                        std::mem::take(&mut self.name_focus),
+                    );
+                    if !self.name_error.is_empty() {
+                        ui.colored_label(ui.visuals().error_fg_color, &self.name_error);
+                    }
+                },
+                &[
+                    (tr!("Create", "Oluştur"), crate::dialog::Role::Primary),
+                    (tr!("Cancel", "İptal"), crate::dialog::Role::Secondary),
+                ],
+                Some(1),
+            );
+            if choice == Some(1) {
+                return None;
+            }
+            if enter || choice == Some(0) {
+                match create_entry(dir, &self.name, folder, table) {
+                    Ok(path) => return Some(Request::Created(path, group)),
+                    Err(msg) => {
+                        self.name_error = msg;
+                        self.name_focus = true;
                     }
                 }
-                Request::Create(dir, folder) => {
-                    ui.heading(if *folder {
-                        tr!("New folder", "Yeni klasör")
-                    } else {
-                        tr!("New file", "Yeni dosya")
-                    });
-                    ui.weak(dir.display().to_string());
-                    let edit = ui.text_edit_singleline(&mut self.name);
-                    edit.request_focus();
-                    let ok = windows_component(&self.name);
-                    if ui
-                        .add_enabled(ok, egui::Button::new(tr!("Create", "Oluştur")))
-                        .clicked()
-                        || ok && ui.input(|i| i.key_pressed(egui::Key::Enter))
-                    {
-                        let path = dir.join(&self.name);
-                        let r = crate::explorer_fs::create_named(&path, *folder);
-                        match r {
-                            Ok(()) => {
-                                result = Some(Request::Navigate(path));
-                            }
-                            Err(e) => {
-                                self.notice = Some((err(e), std::time::Instant::now()));
-                            }
-                        }
-                    }
+            }
+            self.prompt = Some(req);
+            return None;
+        }
+        use crate::dialog::{self, Role};
+        match &mut req {
+            Request::Transfer(t) => {
+                let choice = dialog::show(
+                    ctx,
+                    "desktop_transfer",
+                    tr!("Drop here", "Buraya bırak"),
+                    |ui| {
+                        dialog::location(ui, &crate::explorer_fs::display_path(&t.dir));
+                    },
+                    &[
+                        (Kind::Move.label(), Role::Secondary),
+                        (Kind::Copy.label(), Role::Secondary),
+                        (Kind::Link.label(), Role::Secondary),
+                        (tr!("Cancel", "İptal"), Role::Secondary),
+                    ],
+                    Some(3),
+                );
+                if let Some(i) = choice {
+                    t.kind = *[Kind::Move, Kind::Copy, Kind::Link].get(i)?;
+                    return Some(req);
                 }
-                Request::Remove(paths, permanent) => {
-                    ui.heading(if *permanent {
-                        tr!("Delete permanently?", "Kalıcı olarak silinsin mi?")
-                    } else {
-                        tr!(
-                            "Move to Recycle Bin?",
-                            "Geri Dönüşüm Kutusu’na taşınsın mı?"
-                        )
-                    });
-                    ui.strong(format!("{} {}", paths.len(), tr!("items", "öğe")));
-                    egui::ScrollArea::vertical()
-                        .max_height(140.)
-                        .show(ui, |ui| {
-                            for p in paths.iter() {
-                                ui.label(p.display().to_string());
-                            }
-                        });
-                    if ui.button(tr!("Delete", "Sil")).clicked() {
+            }
+            Request::Remove(paths, permanent) => {
+                let title = if *permanent {
+                    tr!("Delete permanently?", "Kalıcı olarak silinsin mi?")
+                } else {
+                    tr!(
+                        "Move to Recycle Bin?",
+                        "Geri Dönüşüm Kutusu’na taşınsın mı?"
+                    )
+                };
+                let choice = dialog::show(
+                    ctx,
+                    "desktop_remove",
+                    title,
+                    |ui| {
+                        ui.strong(format!("{} {}", paths.len(), tr!("items", "öğe")));
+                        egui::ScrollArea::vertical()
+                            .max_height(140.)
+                            .show(ui, |ui| {
+                                for p in paths.iter() {
+                                    ui.add(
+                                        egui::Label::new(crate::explorer_fs::display_path(p))
+                                            .truncate(),
+                                    )
+                                    .on_hover_text(p.display().to_string());
+                                }
+                            });
+                    },
+                    &[
+                        (tr!("Delete", "Sil"), Role::Destructive),
+                        (tr!("Cancel", "İptal"), Role::Secondary),
+                    ],
+                    Some(1),
+                );
+                if let Some(action) = choice {
+                    if action == 0 {
                         let paths = paths.clone();
                         let permanent = *permanent;
                         self.launch(ctx, None, false, move |p| {
@@ -524,19 +594,77 @@ impl Desktop {
                             }
                             Ok(Report::default())
                         });
-                        cancel = true;
                     }
+                    return None;
                 }
-                _ => cancel = true,
             }
-            ui.separator();
-            cancel |= ui.button(tr!("Cancel", "İptal")).clicked();
-        });
-        if !response.should_close() && !cancel && result.is_none() {
-            self.prompt = Some(req);
+            _ => return None,
         }
-        result
+        self.prompt = Some(req);
+        None
     }
+}
+#[test]
+#[cfg(windows)]
+fn local_creation_checks_names_and_formats() -> Result<()> {
+    let tmp = tempfile::tempdir().map_err(err)?;
+    let dir = tmp.path();
+    let a = create_entry(dir, "Ornek", false, true)?;
+    assert_eq!(a, dir.join("Ornek.table"));
+    assert_eq!(suggestion(dir, "Ornek", ".table", false), "Ornek (2)");
+    assert!(crate::tab::Tab::from_path(a).map_err(err)?.sheet.is_some());
+    assert!(create_entry(dir, "Ornek.table", false, true).is_err());
+    assert!(create_entry(dir, "../test", false, false).is_err());
+    let b = create_entry(dir, "Yeni.txt", false, false)?;
+    assert!(b.is_file());
+    assert!(create_entry(dir, "Yeni.txt", false, false).is_err());
+    Ok(())
+}
+fn suggestion(dir: &Path, stem: &str, ext: &str, show_ext: bool) -> String {
+    let mut name = stem.to_string();
+    for n in 2..=1000 {
+        if !dir.join(format!("{name}{ext}")).exists() {
+            break;
+        }
+        name = format!("{stem} ({n})");
+    }
+    if show_ext {
+        name.push_str(ext);
+    }
+    name
+}
+fn create_entry(dir: &Path, name: &str, folder: bool, table: bool) -> Result<PathBuf> {
+    if !windows_component(name) {
+        return Err(tr!("Invalid file name", "Geçersiz dosya adı").into());
+    }
+    let mut path = dir.join(name);
+    if table
+        && !path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("table"))
+    {
+        path = dir.join(format!("{name}.table"));
+    }
+    if path.try_exists().map_err(err)? {
+        return Err(tr!(
+            "This name is already in use.",
+            "Bu ad zaten kullanılıyor. Başka bir ad girin."
+        )
+        .into());
+    }
+    #[cfg(windows)]
+    if !folder && crate::notes::is_table(&path) {
+        if path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("nptab"))
+        {
+            return Err("Yeni tablolar için .table kullanın.".into());
+        }
+        crate::sheets::create_at(&path)?;
+        return Ok(path);
+    }
+    crate::explorer_fs::create_named(&path, folder).map_err(err)?;
+    Ok(path)
 }
 impl RustdownApp {
     pub(crate) fn manage(&mut self, ctx: &egui::Context, req: Request) {
@@ -546,6 +674,27 @@ impl RustdownApp {
             return;
         }
         match req {
+            Request::Created(path, group) => {
+                if let Some(tree) = &mut self.explorer.tree {
+                    tree.refresh_all();
+                }
+                if path.is_dir() {
+                    self.explorer.nav.request(ctx, path, None);
+                } else {
+                    if crate::notes::contains(&path) {
+                        self.explorer.note_query.clear();
+                        if let Some(g) = group
+                            && let Some(key) = path.file_name().and_then(|n| n.to_str())
+                        {
+                            self.explorer.note_groups.assign(key, &g);
+                            self.save_preferences();
+                        }
+                        self.explorer.notes.refresh();
+                    }
+                    self.open_path(path);
+                    ctx.request_repaint();
+                }
+            }
             Request::Navigate(dir) => self.explorer.nav.request(ctx, dir, None),
             Request::History(back) => self.explorer.nav.history(ctx, back),
             Request::Favorite(path) => {
@@ -614,7 +763,21 @@ impl RustdownApp {
                 );
             }
             _ => {
-                d.name.clear();
+                d.name_focus = true;
+                d.name_error.clear();
+                d.name = match &req {
+                    Request::Create(dir, true) => {
+                        suggestion(dir, tr!("New folder", "Yeni klasör"), "", false)
+                    }
+                    Request::Create(dir, false) => {
+                        suggestion(dir, tr!("New file", "Yeni dosya"), ".txt", true)
+                    }
+                    #[cfg(windows)]
+                    Request::NewTable(dir, _) => {
+                        suggestion(dir, tr!("Table", "Tablo"), ".table", false)
+                    }
+                    _ => String::new(),
+                };
                 d.prompt = Some(req);
             }
         }

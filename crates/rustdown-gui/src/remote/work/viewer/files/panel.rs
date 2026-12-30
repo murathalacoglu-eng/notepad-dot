@@ -37,6 +37,18 @@ impl Files {
             {
                 p.cancel.store(true, Relaxed);
             }
+            if p.waiting_for_file.load(Relaxed) {
+                ui.spinner();
+                ui.add(
+                    egui::Label::new(tr!(
+                        "Remote file in use. Retrying…",
+                        "Uzak dosya kullanımda. Yeniden deneniyor…"
+                    ))
+                    .truncate(),
+                )
+                .on_hover_text(&log.source);
+                return;
+            }
             let total = p.total.load(Relaxed);
             if total > 0 {
                 ui.add(
@@ -247,7 +259,7 @@ impl Files {
             }
         }
         if modal {
-            egui::Modal::new(id.with("dialog")).show(ui.ctx(), |ui| {
+            crate::dialog::modal(id.with("dialog")).show(ui.ctx(), |ui| {
                 ui.set_max_width(490.);
                 if let Some(a) = &self.active
                     && a.progress.conflicts.waiting()
@@ -261,7 +273,8 @@ impl Files {
                         .show(ui, |ui| {
                             ui.label(text);
                         });
-                    if ui.button(tr!("Close", "Kapat")).clicked()
+                    let close = ui.button(tr!("Close", "Kapat"));
+                    if crate::dialog::activate(ui, &close, true)
                         || ui.input(|i| i.key_pressed(Key::Escape))
                     {
                         self.browser.props = None;
@@ -284,7 +297,12 @@ impl Files {
                         {
                             self.browser.edit_done = Some(false);
                         }
-                        if crate::ui_style::fluent::primary(ui, tr!("Delete", "Sil"), true, true) {
+                        if crate::ui_style::fluent::default_primary(
+                            ui,
+                            tr!("Delete", "Sil"),
+                            true,
+                            true,
+                        ) {
                             self.browser.edit_done = Some(true);
                         }
                     });

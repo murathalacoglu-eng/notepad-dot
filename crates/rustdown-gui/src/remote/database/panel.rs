@@ -169,8 +169,6 @@ impl Book {
     }
 }
 #[derive(Clone)]
-struct Drag(String);
-#[derive(Clone)]
 pub struct TableDrag(pub String, pub String);
 enum Action {
     Select,
@@ -983,7 +981,7 @@ fn objects(
         }
         let mut lo = first;
         let mut hi = cursor;
-        let pitch = super::super::work::tree::ROW_HEIGHT + ui.spacing().item_spacing.y;
+        let pitch = super::super::work::tree::height(ui) + ui.spacing().item_spacing.y;
         if !container {
             let group = format!("{key}/{}", kind.sql());
             let closed = tree.expanded.contains(&group);
@@ -1090,6 +1088,22 @@ fn objects(
     }
 }
 impl Remote {
+    pub(in crate::remote) fn db_online_ids(&self) -> Vec<String> {
+        self.db
+            .trees
+            .iter()
+            .filter(|(_, t)| t.connected())
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+    pub(in crate::remote) fn open_db_from_tree(&mut self, ctx: &Context, id: &str) {
+        let book = &mut self.work.book.databases;
+        if let Some(p) = book.get(id).cloned() {
+            self.db
+                .act(ctx, book, &self.accounts, p, Action::Expand(None, true));
+        }
+    }
+
     pub(in crate::remote) fn database_accounts(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             if strong(ui, tr!("New connection", "Yeni bağlantı"), true) {
@@ -1340,7 +1354,7 @@ impl Remote {
         }
         let mut paths = vec![String::new()];
         paths.extend(book.paths());
-        let mut moved = None;
+        crate::remote::work::directory::sort_paths(ui, &mut paths);
         let mut found = false;
         let reserve = if db.selected.is_empty() {
             0.
@@ -1354,7 +1368,8 @@ impl Remote {
             .auto_shrink([false, false])
             .id_salt(("database_tree", !search.is_empty()))
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 1.;
+                ui.spacing_mut().item_spacing.y = 0.;
+                crate::remote::work::directory::scroll_drag(ui);
                 for group in paths {
                     let level = if group.is_empty() {
                         0
@@ -1368,13 +1383,20 @@ impl Remote {
                             continue;
                         }
                         let closed = book.collapsed.contains(&group);
-                        let b = row(
-                            ui,
-                            Node::Folder(closed),
-                            level - 1,
-                            group.rsplit('/').next().unwrap_or(""),
-                            db.group == group && db.selected.is_empty(),
-                        );
+                        let (b, add) = ui
+                            .push_id(&group, |ui| {
+                                crate::remote::work::directory::folder(
+                                    ui,
+                                    &group,
+                                    closed,
+                                    db.group == group && db.selected.is_empty(),
+                                )
+                            })
+                            .inner;
+                        if b.secondary_clicked() || add {
+                            db.group.clone_from(&group);
+                            db.selected.clear();
+                        }
                         if b.clicked() {
                             db.group.clone_from(&group);
                             db.selected.clear();
@@ -1385,31 +1407,9 @@ impl Remote {
                             }
                             db.dirty = true;
                         }
-                        if let Some(a) = b.dnd_release_payload::<Drag>() {
-                            moved = Some((a.0.clone(), group.clone()));
+                        if add {
+                            db.add_menu();
                         }
-                        if crate::remote::rename::key(&b) {
-                            db.dialog = Some(Dialog::Group(group.clone(), group.clone(), true));
-                        }
-                        crate::menu::context_menu(&b, |ui| {
-                            if ui
-                                .button(tr!("＋ New connection", "＋ Yeni bağlantı"))
-                                .clicked()
-                            {
-                                db.group.clone_from(&group);
-                                db.add_menu();
-                                ui.close();
-                            }
-                            if ui.button(tr!("＋ Subgroup", "＋ Alt grup")).clicked() {
-                                db.dialog =
-                                    Some(Dialog::Group(String::new(), format!("{group}/"), false));
-                                ui.close();
-                            }
-                            if ui.button(tr!("Edit group", "Grubu düzenle")).clicked() {
-                                db.dialog = Some(Dialog::Group(group.clone(), group.clone(), true));
-                                ui.close();
-                            }
-                        });
                         if closed && search.is_empty() {
                             continue;
                         }
@@ -1417,7 +1417,9 @@ impl Remote {
                     let mut items = book
                         .entries
                         .iter()
-                        .filter(|p| p.group == group)
+                        .filter(|p| {
+                            p.group == group && crate::remote::work::directory::visible(ui, &p.id)
+                        })
                         .collect::<Vec<_>>();
                     items.sort_by_cached_key(|p| (!p.favorite, folded(&p.name)));
                     for p in items {
@@ -1463,6 +1465,8 @@ impl Remote {
                         ));
                         let mut a = if crate::remote::rename::key(&b) {
                             Some(Action::Rename)
+                        } else if crate::explorer_ui::delete_key(&b) {
+                            Some(Action::Remove)
                         } else if b.double_clicked() {
                             Some(Action::Expand(None, true))
                         } else if b.clicked() {
@@ -1479,7 +1483,9 @@ impl Remote {
                         };
 
                         if b.drag_started() {
-                            b.dnd_set_drag_payload(Drag(p.id.clone()));
+                            crate::remote::work::directory::drag_account(
+                                &b, &p.id, &p.group, false,
+                            );
                         }
                         crate::menu::context_menu(&b, |ui| context(ui, p, None, &mut a));
                         if let Some((_, w)) = &tree.loading {
@@ -1547,12 +1553,6 @@ impl Remote {
             if ui.button(tr!("Clear search", "Aramayı temizle")).clicked() {
                 db.search.clear();
             }
-        }
-        if let Some((id, g)) = moved
-            && let Some(p) = book.entries.iter_mut().find(|p| p.id == id)
-        {
-            p.group = g;
-            db.dirty = true;
         }
         if let Some((p, a)) = intent {
             db.tree_focus = true;

@@ -193,6 +193,7 @@ impl Remote {
             .open(&mut visible)
             .default_size([680., 455.])
             .show(ctx, |ui| {
+                crate::dialog::form(ui);
                 comparison_ui(ui, &mut c, a, &mut op);
             });
         if let Some(action) = op {

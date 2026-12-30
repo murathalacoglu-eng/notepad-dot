@@ -2,7 +2,7 @@
 use super::{Account, Protocol};
 use eframe::egui::{
     self, Align, Button, Color32, Frame, Label, Layout, Margin, Rect, RichText, Sense, Stroke,
-    StrokeKind, TextEdit, Ui, vec2,
+    StrokeKind, Ui, vec2,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -129,7 +129,7 @@ pub(in crate::remote) fn sheet(
         .fill(surface)
         .stroke(Stroke::new(1., edge(dark)))
         .inner_margin(Margin::symmetric(20, 18))
-        .corner_radius(12.)
+        .corner_radius(crate::ui_style::fluent::WINDOW_RADIUS)
         .shadow(egui::epaint::Shadow {
             offset: [0, 6],
             blur: 24,
@@ -138,12 +138,6 @@ pub(in crate::remote) fn sheet(
         });
     let result = crate::dialog::movable(ctx, egui::Id::new(id))
         .frame(frame)
-        .backdrop_color(Color32::from_rgba_unmultiplied(
-            9,
-            18,
-            34,
-            if dark { 145 } else { 85 },
-        ))
         .show(ctx, |ui| {
             ui.set_width(width.min((ctx.content_rect().width() - 70.).max(180.)));
             // Override the area's remembered height so opening a shorter page
@@ -157,15 +151,10 @@ pub(in crate::remote) fn sheet(
             let v = ui.visuals_mut();
             v.extreme_bg_color = shade(dark, [255, 255, 255], [24, 29, 37]);
             let w = &mut v.widgets;
-            for state in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
-                state.corner_radius = 6.into();
-                state.expansion = 0.;
-            }
-            w.inactive.bg_stroke = Stroke::new(1., edge(dark));
             w.inactive.bg_fill = shade(dark, [240, 244, 250], [59, 68, 82]);
             w.inactive.weak_bg_fill = shade(dark, [255, 255, 255], [48, 55, 68]);
             w.hovered.weak_bg_fill = shade(dark, [229, 240, 254], [58, 75, 94]);
-            w.hovered.bg_stroke = Stroke::new(1., ink(dark, Mark::Server));
+
             let mut close = false;
             let mut title_right = ui.max_rect().right() - 44.;
             let header = ui.horizontal(|ui| {
@@ -251,7 +240,7 @@ pub(super) fn emphasis(ui: &Ui, text: &str, size: f32) -> RichText {
     }
 }
 pub(super) fn caption(ui: &mut Ui, label: &str) {
-    ui.label(emphasis(ui, label, 13.));
+    crate::dialog::field_label(ui, label);
 }
 pub(super) fn switch(ui: &mut Ui, value: &mut bool, label: &str) -> bool {
     let text = ui.visuals().text_color();
@@ -298,13 +287,7 @@ pub(super) fn switch(ui: &mut Ui, value: &mut bool, label: &str) -> bool {
     response.changed()
 }
 pub(super) fn input(ui: &mut Ui, value: &mut String, secret: bool, hint: &str) {
-    ui.add(
-        TextEdit::singleline(value)
-            .password(secret)
-            .margin(Margin::symmetric(9, 7))
-            .desired_width(f32::INFINITY)
-            .hint_text(hint),
-    );
+    ui.add(crate::dialog::input(value).password(secret).hint_text(hint));
 }
 pub(super) fn field(ui: &mut Ui, label: &str, value: &mut String, secret: bool, hint: &str) {
     ui.vertical(|ui| {

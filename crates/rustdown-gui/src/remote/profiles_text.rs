@@ -9,6 +9,9 @@ use zeroize::{Zeroize, Zeroizing};
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Document {
+    #[cfg(windows)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    directory: Option<super::work::directory::Directory>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     accounts: Vec<Record>,
     #[cfg(windows)]
@@ -21,6 +24,10 @@ struct Document {
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 struct Record {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ftp_folder: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ssh_folder: Option<String>,
     name: String,
     protocol: String,
     host: String,
@@ -127,6 +134,8 @@ fn document(items: &[Account], include: bool) -> Document {
         })
         .collect::<Vec<_>>();
     Document {
+        #[cfg(windows)]
+        directory: None,
         accounts,
         #[cfg(windows)]
         workspace: None,
@@ -293,6 +302,26 @@ impl Edit {
     ) -> Result<(usize, Zeroizing<String>)> {
         let items = self.saved(&remote.accounts);
         let mut doc = document(items, include);
+        #[cfg(windows)]
+        if let Some(book) = if self.source.is_some() {
+            self.book.as_ref()
+        } else {
+            Some(&remote.work.book)
+        } {
+            if scope == Scope::All && book.directory.current() {
+                doc.directory = Some(book.directory.portable());
+            }
+            for (row, account) in doc.accounts.iter_mut().zip(items) {
+                for (slot, group) in [
+                    (&mut row.ftp_folder, book.ftp_groups.group(&account.id)),
+                    (&mut row.ssh_folder, book.ssh_groups.group(&account.id)),
+                ] {
+                    if !group.is_empty() {
+                        *slot = Some(group.into());
+                    }
+                }
+            }
+        }
         if self.source.is_none() {
             for (row, account) in doc.accounts.iter_mut().zip(items) {
                 row.startup = Some(account.startup);
@@ -463,6 +492,15 @@ impl Remote {
                 .databases
                 .merge(db, &mut details)?;
         }
+        #[cfg(windows)]
+        if let Some(d) = doc.directory
+            && book
+                .get_or_insert_with(|| self.work.book.clone())
+                .directory
+                .merge(d)?
+        {
+            details.push(tr!("Connection folders", "Bağlantı klasörleri").into());
+        }
         let mut links = Vec::new();
         let mut favorites = Vec::new();
         let mut current = HashMap::new();
@@ -485,9 +523,24 @@ impl Remote {
             let old = current.get(row.name.as_str()).copied();
             let paths = std::mem::take(&mut row.favorites);
             let mappings = std::mem::take(&mut row.links);
+            #[cfg(windows)]
+            let folders = [
+                (false, row.ftp_folder.take()),
+                (true, row.ssh_folder.take()),
+            ];
             let account = row
                 .merge(old)
                 .map_err(|e| format!("#{} · {e}", index + 1))?;
+            #[cfg(windows)]
+            for (ssh, folder) in folders {
+                if let Some(g) = folder
+                    && book
+                        .get_or_insert_with(|| self.work.book.clone())
+                        .set_folder(&account.id, ssh, &g)?
+                {
+                    details.push(format!("{} → {g}", account.name));
+                }
+            }
             let places = &self.desktop.places;
             let mut added = Vec::new();
             for path in paths {
@@ -587,6 +640,7 @@ impl Remote {
         }
         #[cfg(windows)]
         if old_book.is_some() {
+            self.work.organizer.forget_moves();
             self.db.invalidate_profiles();
         }
         if !changes.links.is_empty() || !changes.favorites.is_empty() {
@@ -621,6 +675,35 @@ impl Remote {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    #[test]
+    fn shared_directory_text_roundtrip_maps_new_ids() -> Result<()> {
+        let mut source = Remote::default();
+        let mut ftp = Account::new();
+        ftp.name = "Host".into();
+        ftp.host = "test.example".into();
+        ftp.user = "test".into();
+        source.work.book.set_folder(&ftp.id, false, "Site/FTP")?;
+        source.work.book.set_folder(&ftp.id, true, "Site/SSH")?;
+        source.work.book.ssh_groups.folders.insert("Empty".into());
+        source.work.book.sync_directory();
+        source.accounts.push(ftp);
+        let mut edit = Edit::new(&[], false)?;
+        edit.select(&source, Scope::All, true)?;
+        let text = edit.copy_saved(&source)?;
+        let mut target = Remote::default();
+        let changes = target.preview_text(&text)?;
+        assert!(target.commit_text_changes(&changes, &[], |r| {
+            r.work.book.sync_directory();
+            true
+        }));
+        let id = &target.accounts[0].id;
+        assert_eq!(target.work.book.ftp_groups.group(id), "Site/FTP");
+        assert_eq!(target.work.book.ssh_groups.group(id), "Site/SSH");
+        assert!(target.work.book.databases.groups.contains("Empty"));
+        assert_eq!(target.preview_text(&text)?.len(), 0);
+        Ok(())
+    }
     #[cfg(windows)]
     #[test]
     fn one_clipboard_restores_all_protocols_groups_and_paused_links() -> Result<()> {

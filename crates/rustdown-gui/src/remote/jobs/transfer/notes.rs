@@ -36,7 +36,7 @@ pub(super) fn collect(dir: &Path, drafts: bool) -> Result<Vec<Saved>> {
     for entry in fs::read_dir(dir).map_err(err)? {
         let entry = entry.map_err(err)?;
         let file = entry.path();
-        if !drafts && !crate::is_markdown_path(&file) {
+        if !drafts && !crate::notes::supported(&file) {
             continue;
         }
         let m = file.symlink_metadata().map_err(err)?;
@@ -50,7 +50,11 @@ pub(super) fn collect(dir: &Path, drafts: bool) -> Result<Vec<Saved>> {
             .file_name()
             .into_string()
             .map_err(|_| "Not adı okunamadı.")?;
-        let data = STANDARD.encode(read(&file)?);
+        let data = STANDARD.encode(if !drafts && crate::notes::is_table(&file) {
+            crate::sheets::snapshot(&file)?
+        } else {
+            read(&file)?
+        });
         remaining = remaining
             .checked_sub(data.len() as u64)
             .ok_or("Notlar 128 MB yedek sınırını aşıyor.")?;
@@ -73,9 +77,12 @@ pub(super) fn validate(notes: &[Saved], drafts: bool) -> Result<()> {
         {
             return Err("Geçersiz veya yinelenen not adı.".into());
         }
-        STANDARD
+        let bytes = STANDARD
             .decode(&note.data)
             .map_err(|_| "Not içeriği bozuk.")?;
+        if !drafts && crate::notes::is_table(Path::new(&note.name)) {
+            crate::sheets::validate_snapshot(&bytes)?;
+        }
     }
     Ok(())
 }

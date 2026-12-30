@@ -335,6 +335,102 @@ fn file_panel_is_local_and_requires_explicit_send() {
     assert!(!viewer.files.visible && viewer.files.pending.is_empty());
 }
 #[test]
+fn temporary_remote_lock_retries_only_the_open() -> Test {
+    let local = tempfile::tempdir()?;
+    let (tx, mut events) = tokio::sync::mpsc::channel(8);
+    let (reply, rx) = std::sync::mpsc::channel();
+    let mut link = Link {
+        tx,
+        rx,
+        failed: false,
+    };
+    let name = "Yılında Sipariş.xls";
+    let job = Job::Download(vec![item(name)], local.path().into());
+    reply.send((25, b"Error code 32 ".to_vec()))?;
+    reply.send((13, vec![]))?;
+    reply.send((15, vec![42; 55]))?;
+    reply.send((16, vec![]))?;
+    let progress = Progress::new(None);
+    link.run("/C:/Sipariş Listeleri", &job, &progress)?;
+    assert_eq!(fs::read(local.path().join(name))?, vec![42; 55]);
+    assert!(!progress.waiting_for_file.load(super::Relaxed));
+    assert!(!link.failed);
+    for code in [12, 12, 14, 14] {
+        let vnc::X11Event::FileTransfer(msg) = events.try_recv()? else {
+            return Err("wrong event".into());
+        };
+        assert_eq!(msg[3], code);
+    }
+    assert!(events.try_recv().is_err());
+    Ok(())
+}
+
+#[test]
+fn persistent_remote_lock_then_retry_after_save() -> Test {
+    let local = tempfile::tempdir()?;
+    let (tx, _events) = tokio::sync::mpsc::channel(16);
+    let (reply, rx) = std::sync::mpsc::channel();
+    let mut link = Link {
+        tx,
+        rx,
+        failed: false,
+    };
+    let name = "Sipariş.xls";
+    let job = Job::Download(vec![item(name)], local.path().into());
+    for _ in 0..4 {
+        reply.send((25, b"Error code 32".to_vec()))?;
+    }
+    let error = link
+        .run("/C:", &job, &Progress::new(None))
+        .err()
+        .ok_or("missing failure")?;
+    assert!(error.contains(name) && error.contains("32"));
+    assert!(!link.failed);
+    assert!(local.path().read_dir()?.next().is_none());
+    // Excel saved a new, shorter file under the same name.
+    let mut listing = 1u32.to_be_bytes().to_vec();
+    listing.extend(3u64.to_be_bytes());
+    listing.extend(0u64.to_be_bytes());
+    listing.extend([0, 0]);
+    listing.extend((name.len() as u32).to_be_bytes());
+    listing.extend(name.as_bytes());
+    reply.send((3, listing))?;
+    reply.send((13, vec![]))?;
+    reply.send((15, vec![1, 2, 3]))?;
+    reply.send((16, vec![]))?;
+    let progress = Progress::new(Some(55));
+    link.retry("/C:", &job, &progress)?;
+    assert_eq!(progress.total.load(super::Relaxed), 3);
+    assert_eq!(fs::read(local.path().join(name))?, [1, 2, 3]);
+    Ok(())
+}
+
+#[test]
+fn mid_transfer_lock_never_appends_a_second_stream() -> Test {
+    let local = tempfile::tempdir()?;
+    let (tx, mut events) = tokio::sync::mpsc::channel(8);
+    let (reply, rx) = std::sync::mpsc::channel();
+    let mut link = Link {
+        tx,
+        rx,
+        failed: false,
+    };
+    let name = "test.xls";
+    let job = Job::Download(vec![item(name)], local.path().into());
+    reply.send((13, vec![]))?;
+    reply.send((15, vec![1, 2, 3]))?;
+    reply.send((25, b"Error code 33".to_vec()))?;
+    let error = link
+        .run("/C:", &job, &Progress::new(None))
+        .err()
+        .ok_or("missing failure")?;
+    assert!(error.contains(name) && error.contains("33"));
+    assert!(local.path().read_dir()?.next().is_none());
+    assert_eq!(std::iter::from_fn(|| events.try_recv().ok()).count(), 3);
+    Ok(())
+}
+
+#[test]
 fn disconnected_download_discards_partial_file() -> Test {
     let local = tempfile::tempdir()?;
     let (tx, _events) = tokio::sync::mpsc::channel(8);

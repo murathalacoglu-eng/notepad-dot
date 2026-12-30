@@ -44,6 +44,7 @@ impl Book {
             .map(|p| {
                 let mut copy = p.clone();
                 copy.id.clear();
+                copy.cookie_group.clear();
                 copy.certificate = None;
                 if !passwords || !copy.remember {
                     copy.password.zeroize();
@@ -127,6 +128,7 @@ impl Portable {
                 return Err(invalid());
             }
             p.id = vault::unique();
+            p.cookie_group.clear();
             p.certificate = None;
             p.shared &= p.kind == Kind::Browser && !p.group.is_empty();
             let label = format!("{}  /  {}  ·  {}", p.kind.label(), p.group, p.name);
@@ -152,6 +154,9 @@ impl Portable {
                 p.id.clone_from(&old.id);
                 if old.same(&p) {
                     p.certificate.clone_from(&old.certificate);
+                    if old.shared == p.shared {
+                        p.cookie_group.clone_from(&old.cookie_group);
+                    }
                     if p.password.is_empty() && p.remember {
                         p.password.clone_from(&old.password);
                     }

@@ -55,6 +55,18 @@ pub(super) fn controls(v: &mut egui::Visuals) {
 }
 
 pub(crate) fn primary(ui: &mut Ui, text: &str, enabled: bool, danger: bool) -> bool {
+    primary_response(ui, text, enabled, danger).clicked()
+}
+pub(crate) fn default_primary(ui: &mut Ui, text: &str, enabled: bool, danger: bool) -> bool {
+    let response = primary_response(ui, text, enabled, danger);
+    crate::dialog::activate(ui, &response, true)
+}
+#[cfg(windows)]
+pub(crate) fn inline_remove(ui: &mut Ui, text: &str, enabled: bool) -> bool {
+    let response = primary_response(ui, text, enabled, true);
+    crate::dialog::inline_confirm(ui, &response)
+}
+fn primary_response(ui: &mut Ui, text: &str, enabled: bool, danger: bool) -> egui::Response {
     let color = if danger { DANGER } else { BLUE };
     ui.scope(|ui| {
         let w = &mut ui.visuals_mut().widgets;
@@ -71,7 +83,6 @@ pub(crate) fn primary(ui: &mut Ui, text: &str, enabled: bool, danger: bool) -> b
                 .stroke(Stroke::NONE)
                 .corner_radius(CONTROL_RADIUS),
         )
-        .clicked()
     })
     .inner
 }

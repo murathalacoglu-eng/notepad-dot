@@ -1,5 +1,22 @@
 # Notepad. ile uzak bağlantılar
 
+## Ortak klasörler
+
+**FTP/SFTP, SSH, RDP, VNC, Tarayıcı ve DB** aynı klasörleri gösterir. Klasör simgesiyle ana listeye yeni klasör ekleyin. Örneğin RDP'de oluşturduğunuz **Merkez** klasörünü DB'de de seçebilirsiniz. Her sekmede o türe ait hesaplar listelenir. **Tümü** düğmesiyle bağlantıları tek ağaçta görebilirsiniz.
+
+| İşlem | Nasıl yapılır |
+| --- | --- |
+| Alt klasör | Klasöre sağ tıklayın veya Ctrl+Shift+N kullanın. |
+| Ad değiştir | F2 ile yeni adı yazın. Değişiklik tüm sekmelere yansır. |
+| Taşı | Sürükleyip hedef klasöre bırakın veya sağ tık menüsünden hedefi seçin. |
+| Birden fazla hesabı taşı | **Tümü** görünümünde Ctrl veya Shift ile seçip bir klasöre sürükleyin. |
+| Yapıyı çoğalt | Ctrl+C ve Ctrl+V ile boş bir klasör ağacı kopyalayın. Hesaplar çoğaltılmaz. |
+| Klasörü kaldır | Delete ile onay penceresini açın. İçindeki hesaplar ve alt klasörler bir üst düzeye geçer. Adı çakışan alt klasöre sıra numarası eklenir. |
+| Geri al | **⋯ → Klasör işlemini geri al** veya odak klasördeyken Ctrl+Z kullanın. |
+| Görünümü düzenle | Sağ tık menüsünde renk, favori ve sıra seçeneklerini kullanın. **⋯** menüsünden boş klasörleri, sayıları ve sekmeler arasında klasör takibini ayarlayın. |
+
+Bu işlemler kayıtlı bağlantıların düzenini değiştirir. Sunucudaki dosya ve dizinlere işlem yapılmaz. İlk geçişte aynı yoldaki klasörler birleştirilir. Açık ve kapalı dallar her sekme için ayrı tutulur.
+
 ## İlk bağlantı
 
 Sağ kenardaki **RDP**, **VNC** veya **TARAYICI** sekmesini açın. Sekmeyi başka bir kenara taşıdıysanız **Görünüm → Bağlantılar** menüsünden de erişebilirsiniz.
@@ -7,7 +24,7 @@ Sağ kenardaki **RDP**, **VNC** veya **TARAYICI** sekmesini açın. Sekmeyi baş
 | İşlem | Nasıl yapılır |
 | --- | --- |
 | Hızlı RDP | Üst kutuya `kullanıcı@sunucu:3389` yazın, Enter’a basın ve oturum bilgilerini girin. Etki alanı için `ALAN\kullanıcı` biçimini kullanabilirsiniz. |
-| Hızlı VNC | IP adresini girip Enter’a basın. Varsayılan port 5900’dür. Farklı port için `192.0.2.8:5901` yazın. VNC sunucusunun bildirdiği masaüstü adı bağlantıdan sonra sekmede görünür. |
+| Hızlı VNC | Kayıtlı bağlantıya tek tıklayınca üst alana adres ve port gelir. Ok düğmesiyle veya kayda çift tıklayarak bağlanın. Elle adres yazıp Enter’a basarsanız yeni bir hızlı bağlantı açılır. Varsayılan port 5900’dür. Farklı port için `192.0.2.8:5901` yazın. |
 | Web paneli | `https://192.0.2.8:44390` gibi bir adres girin. Protokol yazmazsanız HTTPS kullanılır. |
 | Sık kullanılan bağlantı | **+** düğmesiyle ad, grup, adres ve notları girin. **Favori** seçeneği kaydı listenin üstüne alır. |
 | Açık oturumlar | İki veya daha fazla oturumda üstteki yerleşim düğmeleriyle yan yana, alt alta veya dört bölmede çalışın. **1** tek görünüme döner. |
@@ -95,7 +112,7 @@ Bu düğmeler yalnızca görüntü aktarımını ayarlar. Fare, erişim ve pano 
 ## Pano ve dosyalar
 
 - **KLASÖRLER** panelinde dosyaya tek tıklayarak seçin. Açmak için çift tıklayın veya **Enter** tuşuna basın. Tek tıklamayla önizlemeyi **Görünüm → Tek tıklamayla dosya önizleme** ile açabilirsiniz. Birden fazla öğe seçmek için Ctrl veya Shift tuşunu kullanın. **Ctrl+C** ile kopyalayın, hedef klasöre tıklayıp **Ctrl+V** ile yapıştırın. Ana klasöre yapıştırmak için panelin üstündeki klasör adına tıklayın.
-- RDP'de uzak klasöre tıklayıp **Ctrl+V** kullanın. VNC'de görüntüye tıklayıp **Ctrl+V** ile hedef seçimini açın. Dosya aktarımına başlamadan önce sunucu ve klasörü kontrol edin.
+- RDP'de uzak klasöre tıklayıp **Ctrl+V** kullanın. VNC masaüstünde **Ctrl+V** dosya panelini açmadan yapıştırır. Yerel bir dosyayı göndermek için **Dosyalar** bölümünü açıp uzak klasörde **Ctrl+V** kullanın veya aşağıda anlatılan Bridge özelliğini etkinleştirin. Dosya aktarımına başlamadan önce sunucu ve klasörü kontrol edin.
 
 - RDP için **Panoyu paylaş** seçeneğini açın. Uzak bilgisayarın ilkeleri ve istemci destekliyorsa metin ve dosyaları iki yönde kopyalayabilirsiniz. Yerel sürücüler otomatik paylaşılmaz.
 - **KLASÖRLER** panelinden bir veya daha fazla dosyayı ya da klasörü RDP oturumuna sürükleyin. Bırakınca dosyalar Windows panosuna alınır. Uzak bilgisayarda istediğiniz klasörü açıp **Ctrl+V** ile yapıştırın.
@@ -113,12 +130,20 @@ Bu düğmeler yalnızca görüntü aktarımını ayarlar. Fare, erişim ve pano 
 - **F2** ile adı satırda değiştirin. **Ctrl+Shift+N** yeni klasör oluşturur. **Alt+Enter** seçimin ayrıntılarını gösterir. **Delete** kalıcı silme için onay ister.
 - **Gönder →** soldaki seçimi sağdaki klasöre, **← İndir** sağdaki seçimi soldaki klasöre kopyalar. Klasöre çift tıklayarak girin. Ctrl veya Shift ile birden fazla öğe seçin. Sütun başlığına tıklayarak sıralayın. İki liste arasındaki çizgiyi sürükleyerek genişliklerini ayarlayın. Alan daralırsa **Yerel** ve **Uzak** arasında geçiş yapın.
 - **Windows’a kopyalama** için sağdaki dosyaları seçip **Ctrl+C** yapın. **Hazır** yazınca Windows Gezgini'nde **Ctrl+V** ile yapıştırın veya **Windows’a sürükle** tutamacını kullanın. Geçici dosyalar Notepad. kapanıncaya kadar kullanılabilir. Büyük dosyalarda doğrudan **İndir** düğmesini tercih edin.
-- **Gönderme** için yerel dosyaları VNC ekranına bırakın ya da kopyalayıp **Ctrl+V** yapın. Hedefi seçin ve **Buraya gönder** düğmesine basın. Panodaki görseller PNG dosyası olarak gönderilebilir. İki liste arasında da sürükleyebilirsiniz.
+- **Gönderme** için yerel dosyaları VNC ekranına bırakın veya üst çubuktaki yapıştırma düğmesini kullanın. Hedefi seçin ve **Buraya gönder** düğmesine basın. Panodaki görseller PNG dosyası olarak gönderilebilir. İki liste arasında da sürükleyebilirsiniz.
 - **Çakışmalarda** üzerine yazma, yalnızca yenileri alma, atlama veya iki kopyayı saklama kararınızı tüm dosyalara uygulayabilirsiniz. Klasörler birleştirilir. **Aktarımlar** bölümünde yönü ve hızı izleyin, bekleyenleri çıkarın veya çalışan işi iptal edin. Bir VNC oturumundaki işler sırayla çalışır. Tamamlanan kayıttaki klasör simgesi hedef klasörü açar. Sağ tık menüsündeki **Son hedefe kopyala** ile aynı hedefi yeniden kullanabilirsiniz. İptal, tamamlanmış dosyaları geri almaz. Bağlantı kesilirse uzak dizinde .part veya .bak kalabilir. **Tekrar dene** aktarımı yeniden başlatır.
 - **Bridge ile uzak Windows Gezgini** için `NotepadDotBridge.exe` dosyasını uzak PC’ye kopyalayın ve orada açın. **Bu oturum için etkinleştir** düğmesine basın ve yardımcı pencereyi küçültün. Notepad. içindeki ilgili VNC bağlantısında **⋯ → Gezgin’de dosya kopyalama** seçeneğini açın. Bu izin yalnızca o bağlantı için geçerlidir. Uzak Gezgin'de **Ctrl+C** ile seçtiğiniz dosyalar indirildikten sonra kendi klasörünüzde **Ctrl+V** kullanın. Ters yönde, yerelde kopyaladığınız dosyaları uzak Gezgin'de açık klasöre **Ctrl+V** ile gönderin. Windows sürücü yolları desteklenir. Hedef belirlenemezse panelden seçin.
 - Yardımcı, F23 ve F24 ile dosya yollarını metin panosunda paylaşır. Diğer bağlı izleyiciler de görür. Yalnızca güvenilir oturumda etkinleştirin. Kullanım bitince uzak yardımcıyı kapatın. Yardımcı ağ bağlantısı açmaz ve otomatik başlamaz.
 - **−** ve **+** ile uzaklaştırın veya yakınlaştırın. **1:1** ile gerçek boyuta geçin. Tekrar tıklayarak pencereye sığdırın. **Yenile** sunucudan tüm görüntüyü yeniden ister. **⋯ → Salt okunur** ile uzak bilgisayara fare ve klavye girdisi göndermeden ekranı izleyebilirsiniz. Dar sekmelerde araçlara **VNC** menüsünden erişebilirsiniz. Ayrı penceredeki kalem simgesi bağlantı ayarlarını açar.
 - Bu VNC istemcisi şifrelenmemiş bağlantı kullanır. Güvendiğiniz ağda veya VPN üzerinden kullanın.
+
+### VNC dosyayı indiremiyorsa
+
+**Uzak dosya kullanımda** uyarısı (Windows 32 veya 33) uzak bilgisayardaki bir uygulamanın dosyayı ya da dosyanın bir bölümünü kilitlediğini gösterir. Notepad. dosyayı ilk açışta kilitle karşılaşırsa kısa aralıklarla üç kez daha dener. Bu sırada **İptal** kullanılabilir.
+
+Kilit sürerse uzak bilgisayarda belgeyi kaydedip kapatın. **Dosyalar → Yeniden dene** ile indirmeyi başlatın. Program dosyanın güncel boyutunu yeniden alır. Dosya açık kalacaksa uygulamadaki **Kopyasını kaydet** seçeneğiyle kapalı bir kopya oluşturup o dosyayı indirin.
+
+Uyarı **Bu bilgisayardaki dosyayı kapatın** diyorsa yerel hedef dosyayı kullanan uygulamayı kapatın. Aktarım yarıda kesildiyse eksik dosya mevcut dosyanın üzerine yazılmaz.
 
 ## Tarayıcı
 

@@ -18,7 +18,7 @@ pub(crate) fn begin(ctx: &egui::Context, ms: u16) {
     if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
         DragAndDrop::clear_payload(ctx);
     }
-    if !active(ctx) {
+    if !active(ctx) && !DragAndDrop::has_any_payload(ctx) {
         ctx.data_mut(|d| d.remove::<Dwell>(Id::new("dwell")));
     }
 }
@@ -31,6 +31,9 @@ pub(crate) fn scroll(ui: &Ui) {
     if !active(ui.ctx()) {
         return;
     }
+    scroll_list(ui);
+}
+pub(crate) fn scroll_list(ui: &Ui) {
     let clip = ui.clip_rect();
     if let Some(p) = pointer(ui.ctx()).filter(|p| clip.contains(*p)) {
         let dy = (24. - (p.y - clip.top())).max(0.) - (24. - (clip.bottom() - p.y)).max(0.);
@@ -45,8 +48,11 @@ fn pointer(ctx: &egui::Context) -> Option<egui::Pos2> {
         .or_else(|| ctx.pointer_interact_pos())
 }
 pub(crate) fn dwell(ui: &Ui, rect: Rect, target: &str) -> bool {
+    active(ui.ctx()) && dwell_list(ui, rect, target)
+}
+pub(crate) fn dwell_list(ui: &Ui, rect: Rect, target: &str) -> bool {
     let ctx = ui.ctx();
-    if !active(ctx) || !pointer(ctx).is_some_and(|p| rect.intersect(ui.clip_rect()).contains(p)) {
+    if !pointer(ctx).is_some_and(|p| rect.intersect(ui.clip_rect()).contains(p)) {
         return false;
     }
     let now = ctx.input(|i| i.time);
@@ -70,6 +76,24 @@ pub(crate) fn dwell(ui: &Ui, rect: Rect, target: &str) -> bool {
     })
 }
 pub(crate) fn hint(ui: &Ui, rect: Rect, kind: Kind, target: &str, count: usize) {
+    let hint = match kind {
+        Kind::Move => Some(tr!(
+            "Hold Ctrl to copy",
+            "Kopyalamak için Ctrl tuşunu basılı tutun"
+        )),
+        Kind::Invalid => Some(tr!("Choose another destination", "Başka bir hedef seçin")),
+        _ => None,
+    };
+    feedback(ui, rect, kind, target, count, hint);
+}
+pub(crate) fn feedback(
+    ui: &Ui,
+    rect: Rect,
+    kind: Kind,
+    target: &str,
+    count: usize,
+    hint: Option<&str>,
+) {
     let ctx = ui.ctx();
     let color = match kind {
         Kind::Move => Color32::from_rgb(211, 113, 21),
@@ -84,7 +108,15 @@ pub(crate) fn hint(ui: &Ui, rect: Rect, kind: Kind, target: &str, count: usize) 
         _ => egui::CursorIcon::Copy,
     });
     let r = rect.intersect(ui.clip_rect()).shrink(1.);
-    ui.painter().rect_filled(r, 4., color.gamma_multiply(0.15));
+    if !r.is_positive() {
+        return;
+    }
+    ui.painter().rect_filled(r, 4., color.gamma_multiply(0.18));
+    ui.painter().rect_filled(
+        Rect::from_min_size(r.min, egui::vec2(4., r.height())),
+        2.,
+        color,
+    );
     ui.painter().rect_stroke(
         r,
         4.,
@@ -98,7 +130,11 @@ pub(crate) fn hint(ui: &Ui, rect: Rect, kind: Kind, target: &str, count: usize) 
     if origin.y > ctx.content_rect().bottom() - 90. {
         origin.y = pos.y - 82.;
     }
-    egui::Area::new(Id::new("file_hover").with(rect.top().to_bits()))
+    let width = (ctx.content_rect().width() - 32.).clamp(100., 328.);
+    if origin.x + width + 20. > ctx.content_rect().right() {
+        origin.x = (pos.x - width - 32.).max(ctx.content_rect().left());
+    }
+    egui::Area::new(Id::new("file_hover"))
         .order(egui::Order::Tooltip)
         .interactable(false)
         .fixed_pos(origin)
@@ -106,15 +142,30 @@ pub(crate) fn hint(ui: &Ui, rect: Rect, kind: Kind, target: &str, count: usize) 
             egui::Frame::popup(ui.style())
                 .stroke(egui::Stroke::new(1.5, color))
                 .show(ui, |ui| {
-                    ui.set_max_width(410.);
+                    ui.set_max_width(width);
                     ui.strong(format!("{}  ·  {count}", kind.label()));
                     ui.label(format!("→ {target}"));
-                    if kind == Kind::Move {
-                        ui.small(tr!(
-                            "Hold Ctrl to copy",
-                            "Kopyalamak için Ctrl tuşunu basılı tutun"
-                        ));
+                    if let Some(hint) = hint {
+                        ui.small(hint);
                     }
                 });
         });
+}
+pub(crate) fn root(ui: &mut Ui, height: f32) -> egui::Response {
+    let (rect, r) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), height),
+        egui::Sense::hover(),
+    );
+    let ink = ui.visuals().hyperlink_color;
+    ui.painter().rect_filled(rect, 4., ink.gamma_multiply(0.12));
+    ui.painter()
+        .rect_stroke(rect, 4., (1., ink), egui::StrokeKind::Inside);
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        tr!("↑  Drop at root", "↑  Ana listeye bırak"),
+        egui::TextStyle::Button.resolve(ui.style()),
+        ink,
+    );
+    r
 }

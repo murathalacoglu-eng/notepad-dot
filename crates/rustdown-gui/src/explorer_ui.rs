@@ -210,9 +210,9 @@ fn filter_input(
         && ui.memory(|m| m.has_focus(field) || m.had_focus_last_frame(field))
         && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
     let stroke = if ui.memory(|m| m.has_focus(field)) {
-        ui.visuals().selection.stroke
+        crate::dialog::field_focus(ui.visuals())
     } else {
-        ui.visuals().widgets.noninteractive.bg_stroke
+        ui.visuals().widgets.inactive.bg_stroke
     };
     egui::Frame::new()
         .inner_margin(egui::Margin::symmetric(4, 2))
@@ -405,6 +405,34 @@ pub(crate) fn pin_button(ui: &mut egui::Ui, pinned: bool, out: &mut Vec<Explorer
     }
 }
 
+/// In a right-to-left toolbar the collapse button is at the far right.
+pub(crate) fn tree_controls(ui: &mut egui::Ui, running: bool) -> Option<bool> {
+    let close = icon_button(ui, Icon::CollapseAll, tr!("Collapse all", "Tümünü daralt")).clicked();
+    let open = if running {
+        icon_button(
+            ui,
+            Icon::Close,
+            tr!("Stop expanding", "Genişletmeyi durdur"),
+        )
+        .clicked()
+    } else {
+        icon_button(ui, Icon::ExpandAll, tr!("Expand all", "Tümünü genişlet")).clicked()
+    };
+    if close {
+        Some(false)
+    } else {
+        open.then_some(true)
+    }
+}
+pub(crate) fn branch_controls(ui: &mut egui::Ui) -> Option<bool> {
+    let open = menu::Symbol::Expand.row(ui, tr!("Expand entire branch", "Bu dalı genişlet"));
+    let close = menu::Symbol::Collapse.row(ui, tr!("Collapse entire branch", "Bu dalı daralt"));
+    if close {
+        Some(false)
+    } else {
+        open.then_some(true)
+    }
+}
 fn header(
     ui: &mut egui::Ui,
     tree: &ExplorerTree,
@@ -422,20 +450,46 @@ fn header(
             ui.spacing_mut().item_spacing.x = 2.0;
             ui.add_space(ROW_INSET);
             pin_button(ui, pinned, out);
-            if icon_button(ui, Icon::OpenFolder, tr!("Open folder…", "Klasör aç…")).clicked()
+            if width >= 189.
+                && icon_button(ui, Icon::OpenFolder, tr!("Open folder…", "Klasör aç…")).clicked()
             {
                 out.push(ExplorerCommand::OpenFolderDialog);
             }
+            if width >= 258.
+                && let Some(open) = tree_controls(ui, tree.expanding())
+            {
+                out.push(if !open {
+                    ExplorerCommand::CollapseAll
+                } else if tree.expanding() {
+                    ExplorerCommand::StopExpansion
+                } else {
+                    ExplorerCommand::ExpandBranch(root.to_owned())
+                });
+            }
+            let dir = manager::creation_dir(ui.ctx(), tree);
+            for (icon, tip, folder) in [
+                (Icon::NewFolder, tr!("New folder", "Yeni klasör"), true),
+                (Icon::NewFile, tr!("New file", "Yeni dosya"), false),
+            ] {
+                if icon_button(ui, icon, &format!("{tip} · {}", display_path(&dir))).clicked() {
+                    out.push(ExplorerCommand::Manage(
+                        crate::remote::desktop::Request::Create(dir.clone(), folder),
+                    ));
+                }
+            }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                ui.add_space(ROW_INSET + ROW_LEAD);
-                let name = egui::Label::new(
-                    RichText::new(folder_display_name(root))
-                        .font(font.clone())
-                        .strong(),
-                )
-                .truncate()
-                .sense(Sense::click());
-                let response = ui.add(name).on_hover_text(display_path(root));
+                ui.add_space(ROW_INSET);
+                let response = ui
+                    .add(
+                        egui::Label::new(
+                            RichText::new(tr!("Folders", "Klasörler"))
+                                .font(font.clone())
+                                .strong(),
+                        )
+                        .truncate()
+                        .sense(Sense::click()),
+                    )
+                    .on_hover_text(display_path(root));
                 download_target(ui, response.rect, root, out);
                 manager::root_focus(&response);
                 folder_widget(&response, RefreshTarget::Local(root.to_path_buf()));
@@ -718,6 +772,8 @@ fn folder_menu(
     show_all: bool,
     out: &mut Vec<ExplorerCommand>,
 ) {
+    manager::create_menu(ui, dir, out);
+    menu::separator(ui);
     if let Some(expanded) = expanded {
         let label = if expanded {
             tr!("Collapse", "Daralt")
@@ -732,6 +788,13 @@ fn folder_menu(
         .row(ui, label)
         {
             out.push(ExplorerCommand::ToggleExpanded(dir.to_path_buf()));
+        }
+        if let Some(open) = branch_controls(ui) {
+            out.push(if open {
+                ExplorerCommand::ExpandBranch(dir.to_owned())
+            } else {
+                ExplorerCommand::CollapseBranch(dir.to_owned())
+            });
         }
     }
     if menu::Symbol::Search.row(ui, tr!("Search in folder", "Klasörde ara")) {
@@ -749,6 +812,9 @@ fn folder_menu(
         });
     }
     if is_root {
+        if menu::Symbol::Expand.row(ui, tr!("Expand all", "Tümünü genişlet")) {
+            out.push(ExplorerCommand::ExpandBranch(dir.to_owned()));
+        }
         if menu::Symbol::Collapse.row(ui, tr!("Collapse all", "Tümünü daralt")) {
             out.push(ExplorerCommand::CollapseAll);
         }
@@ -811,20 +877,41 @@ pub(crate) enum Icon {
     Top,
     Up,
     Add,
+    NewNote,
+    NewFolder,
+    NewFile,
     Accounts,
     Down,
     Close,
 }
 
-/// A small frameless icon button (hover background only), Win11 style.
+/// Fixed-size panel action. Only the primary new-note action has a persistent fill.
 pub(crate) fn icon_button(ui: &mut egui::Ui, icon: Icon, tooltip: &str) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(HEADER_BUTTON), Sense::click());
     let visuals = ui.visuals();
     let painter = ui.painter();
-    if response.hovered() {
+    let primary = matches!(icon, Icon::NewNote);
+    if primary {
+        let fill = crate::ui_style::accent_fill(visuals);
+        painter.rect_filled(
+            rect,
+            CORNER,
+            if response.hovered() {
+                fill.gamma_multiply(0.85)
+            } else {
+                fill
+            },
+        );
+    } else if response.hovered() {
         painter.rect_filled(rect, CORNER, visuals.widgets.hovered.weak_bg_fill);
     }
-    let color = if response.hovered() {
+    let color = if primary {
+        if visuals.dark_mode {
+            Color32::BLACK
+        } else {
+            Color32::WHITE
+        }
+    } else if response.hovered() {
         visuals.strong_text_color()
     } else {
         visuals.text_color()
@@ -876,7 +963,9 @@ pub(crate) fn icon_button(ui: &mut egui::Ui, icon: Icon, tooltip: &str) -> egui:
                 painter.line_segment([c + vec2(0.0, -2.5), c + vec2(0.0, 2.5)], stroke);
             }
         }
-        Icon::Add => {
+        Icon::NewFolder => menu::Symbol::NewFolder.draw(painter, c, color),
+        Icon::NewFile => menu::Symbol::NewFile.draw(painter, c, color),
+        Icon::Add | Icon::NewNote => {
             painter.line_segment([c - vec2(6., 0.), c + vec2(6., 0.)], stroke);
             painter.line_segment([c - vec2(0., 6.), c + vec2(0., 6.)], stroke);
         }
@@ -915,7 +1004,10 @@ pub(crate) fn icon_button(ui: &mut egui::Ui, icon: Icon, tooltip: &str) -> egui:
         Icon::Refresh => paint_refresh(painter, c, 5.0, stroke),
         Icon::OpenFolder => paint_open_folder(painter, c, stroke),
     }
-    response.on_hover_text(tooltip)
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tooltip));
+    response
+        .on_hover_text(tooltip)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// An open folder: the back with its tab, and the front flap tilted open.
@@ -1123,6 +1215,16 @@ pub(crate) fn sidebar_tabs(
             #[cfg(windows)]
             Some(SidebarPage::Database) => crate::remote::database::icon(painter, center, accent),
             #[cfg(windows)]
+            Some(SidebarPage::Api) => {
+                painter.text(
+                    center,
+                    egui::Align2::CENTER_CENTER,
+                    "{ }",
+                    egui::FontId::monospace(14.),
+                    accent,
+                );
+            }
+            #[cfg(windows)]
             Some(SidebarPage::Git) => crate::remote::jobs::git_icon(painter, center),
             #[cfg(windows)]
             Some(SidebarPage::Ssh) => {
@@ -1262,25 +1364,45 @@ pub(crate) fn file_list_panel(
         vec2(ui.available_width(), HEADER_BUTTON + 4.0),
         Layout::right_to_left(Align::Center),
         |ui| {
+            if page == SidebarPage::Notes {
+                let count = 4.;
+                ui.spacing_mut().item_spacing.x =
+                    ((ui.available_width() - 70.) / count - HEADER_BUTTON).clamp(1., 6.);
+            }
             ui.add_space(ROW_INSET);
             pin_button(ui, state.pinned, out);
             if page == SidebarPage::Notes {
-                let new_note = ui
-                    .add_sized(
-                        [HEADER_BUTTON, HEADER_BUTTON],
-                        egui::Button::new(RichText::new("+").size(19.).strong().color(
-                            if ui.visuals().dark_mode {
-                                Color32::BLACK
-                            } else {
-                                Color32::WHITE
-                            },
-                        ))
-                        .fill(crate::ui_style::accent_fill(ui.visuals())),
-                    )
-                    .on_hover_text(tr!("New note", "Yeni not"));
-                if new_note.clicked() {
-                    out.push(ExplorerCommand::NewNote);
-                }
+                let add = icon_button(ui, Icon::NewNote, tr!("New", "Yeni"));
+                menu::popup_menu(&add).show(|ui| {
+                    if menu::Symbol::Document.row(ui, tr!("New note", "Yeni not")) {
+                        out.push(ExplorerCommand::NewNote);
+                    }
+                    #[cfg(windows)]
+                    if menu::Symbol::Table.row(ui, tr!("New table", "Yeni tablo")) {
+                        out.push(ExplorerCommand::NewSheet);
+                    }
+                    if !state.note_groups.folders.is_empty() {
+                        menu::separator(ui);
+                        for (symbol, label, expand) in [
+                            (
+                                menu::Symbol::Expand,
+                                tr!("Expand all", "Tümünü genişlet"),
+                                true,
+                            ),
+                            (
+                                menu::Symbol::Collapse,
+                                tr!("Collapse all", "Tümünü daralt"),
+                                false,
+                            ),
+                        ] {
+                            if symbol.row(ui, label) {
+                                state
+                                    .note_panel
+                                    .expand_branch(&state.note_groups, "", expand);
+                            }
+                        }
+                    }
+                });
                 state.note_panel.button(ui);
                 if icon_button(ui, Icon::Refresh, tr!("Refresh", "Yenile")).clicked() {
                     state.notes.refresh();
@@ -1303,7 +1425,18 @@ pub(crate) fn file_list_panel(
     use crate::groups::{Kind, Row as GroupRow};
     let mut rows = Vec::new();
     let search = if notes {
-        name_filter(ui, ui.id().with("note_search"), &mut state.note_query, None);
+        let id = ui.id().with("note_search_height");
+        if crate::groups::Panel::dragging_notes(ui) {
+            let h = ui
+                .data(|d| d.get_temp::<f32>(id))
+                .unwrap_or_else(|| ui.spacing().interact_size.y);
+            state.note_panel.note_root(ui, &state.note_groups, h);
+        } else {
+            let y = ui.cursor().top();
+            name_filter(ui, ui.id().with("note_search"), &mut state.note_query, None);
+            let h = ui.cursor().top() - y - ui.spacing().item_spacing.y;
+            ui.data_mut(|d| d.insert_temp(id, h));
+        }
         let query = crate::notes::fold(state.note_query.trim());
         rows = state.note_groups.rows(
             &query,
@@ -1372,10 +1505,10 @@ pub(crate) fn file_list_panel(
         line,
         height: 2.0_f32.mul_add(FILE_LIST_PADDING, line + sub),
     };
-    ui.spacing_mut().item_spacing.y = if notes { 1. } else { 0. };
+    ui.spacing_mut().item_spacing.y = 0.;
     #[cfg(windows)]
     let height = if notes {
-        crate::remote::work::tree::ROW_HEIGHT
+        crate::remote::work::tree::height(ui)
     } else {
         layout.height
     };
@@ -1385,6 +1518,9 @@ pub(crate) fn file_list_panel(
         .id_salt(("file_list", SidebarTab::Page(page).key()))
         .auto_shrink([false, false])
         .show_rows(ui, height, len + usize::from(recent), |ui, range| {
+            if notes && crate::groups::Panel::dragging_notes(ui) {
+                crate::remote::drag::scroll_list(ui);
+            }
             for index in range {
                 let (entry, indent) = match rows.get(index) {
                     Some(GroupRow::Folder(g, closed)) => {
@@ -1395,6 +1531,10 @@ pub(crate) fn file_list_panel(
                             .0
                         {
                             out.push(ExplorerCommand::NewNote);
+                        }
+                        #[cfg(windows)]
+                        if std::mem::take(&mut state.note_panel.new_table) {
+                            out.push(ExplorerCommand::NewSheet);
                         }
                         ui.add_space((height - (ui.cursor().top() - top)).max(0.));
                         continue;
@@ -1458,7 +1598,11 @@ fn note_row(
             use crate::remote::work::tree::{self, Node};
             tree::row(
                 ui,
-                Node::Entry(crate::groups::Kind::Notes, false),
+                if crate::notes::is_table(path) {
+                    Node::Table
+                } else {
+                    Node::Entry(crate::groups::Kind::Notes, false)
+                },
                 depth,
                 &title,
                 selected,
@@ -1650,7 +1794,19 @@ pub(crate) fn paint_row(
         );
     }
     x += CHEVRON_WIDTH;
-    if let Some(icon) = icon {
+    #[cfg(windows)]
+    let table = matches!(row.kind, RowKind::File { .. }) && crate::notes::is_table(&row.path);
+    #[cfg(not(windows))]
+    let table = false;
+    if table {
+        #[cfg(windows)]
+        menu::Symbol::Table.draw(
+            painter,
+            Pos2::new(x + 8., center_y),
+            Color32::from_rgb(22, 157, 141),
+        );
+        x += ICON_WIDTH;
+    } else if let Some(icon) = icon {
         let target = Rect::from_center_size(Pos2::new(x + 8.0, center_y), vec2(16.0, 16.0));
         painter.image(
             icon,
@@ -1759,9 +1915,22 @@ pub(crate) fn rename_key(row: &egui::Response) -> bool {
         })
 }
 
+pub(crate) fn delete_key(row: &egui::Response) -> bool {
+    row.has_focus()
+        && !egui::Popup::is_any_open(&row.ctx)
+        && row.ctx.memory(|m| {
+            m.top_modal_layer()
+                .is_none_or(|layer| layer == row.layer_id)
+        })
+        && crate::dialog::take_key(&row.ctx, egui::Key::Delete)
+}
+
 pub(crate) fn file_key(response: &egui::Response) -> Option<FileAction> {
     if !track_row_focus(response) {
         return None;
+    }
+    if delete_key(response) {
+        return Some(FileAction::Delete);
     }
     response.ctx.input_mut(|i| {
         if !i.modifiers.is_none() {
@@ -1769,8 +1938,6 @@ pub(crate) fn file_key(response: &egui::Response) -> Option<FileAction> {
         }
         if i.consume_key(egui::Modifiers::NONE, egui::Key::F2) {
             Some(FileAction::Rename)
-        } else if i.consume_key(egui::Modifiers::NONE, egui::Key::Delete) {
-            Some(FileAction::Delete)
         } else {
             None
         }
@@ -1815,9 +1982,12 @@ pub(crate) fn label_input(ui: &mut egui::Ui, name: &mut String, focus: bool) -> 
 }
 
 fn rename_input(ui: &mut egui::Ui, name: &mut String, focus: bool, file: bool) -> bool {
-    let mut output = egui::TextEdit::singleline(name)
-        .desired_width(f32::INFINITY)
-        .show(ui);
+    let mut output = ui
+        .scope(|ui| {
+            crate::dialog::form(ui);
+            crate::dialog::input(name).show(ui)
+        })
+        .inner;
     if focus {
         output.response.request_focus();
         let end = name
@@ -1841,6 +2011,48 @@ fn rename_input(ui: &mut egui::Ui, name: &mut String, focus: bool, file: bool) -
 #[cfg(test)]
 mod sidebar_layout_tests {
     use super::sidebar_limit;
+    #[cfg(windows)]
+    #[test]
+    fn notes_header_buttons_share_size_and_center() {
+        use super::{HEADER_BUTTON, Icon, icon_button};
+        use eframe::egui;
+        let ctx = crate::test_harness::Harness::new().ctx;
+        for (width, dark, scale) in [(210., false, 1.), (350., true, 1.5)] {
+            ctx.set_pixels_per_point(scale);
+            ctx.set_visuals(if dark {
+                egui::Visuals::dark()
+            } else {
+                egui::Visuals::light()
+            });
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(crate::test_harness::SCREEN),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(width, HEADER_BUTTON + 4.),
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                let buttons = [
+                                    Icon::Pin(true),
+                                    Icon::NewNote,
+                                    Icon::NewFolder,
+                                    Icon::Refresh,
+                                ]
+                                .map(|icon| icon_button(ui, icon, "").rect);
+                                for rect in buttons {
+                                    assert_eq!(rect.size(), egui::Vec2::splat(HEADER_BUTTON));
+                                    assert!((rect.center().y - buttons[0].center().y).abs() < 0.01);
+                                }
+                            },
+                        );
+                    });
+                },
+            );
+        }
+    }
     #[test]
     fn short_titles_leave_room_for_the_browser_and_ftp() {
         let mut natural = [103., 66., 67., 67., 104., 64.];

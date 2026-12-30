@@ -577,6 +577,7 @@ impl RustdownApp {
             .collapsible(false)
             .resizable(false)
             .show(ctx, |ui| {
+                crate::dialog::form(ui);
                 ui.set_max_width(415.);
                 let info=tr!(
                     "Only words rejected by both dictionaries are underlined.",
@@ -702,6 +703,27 @@ impl RustdownApp {
         let mut chosen = None;
         menu::context_menu(response, |ui| {
             use menu::Symbol;
+            #[cfg(windows)]
+            {
+                let selection = self.editor_selection(ctx);
+                if !selection.is_empty() && selection.len() <= 65536 {
+                    let input: String = self
+                        .tab()
+                        .doc
+                        .text
+                        .chars()
+                        .skip(selection.start)
+                        .take(selection.len())
+                        .collect();
+                    if ["http://", "https://", "curl ", "curl.exe "]
+                        .iter()
+                        .any(|s| input.trim().starts_with(s))
+                        && Symbol::Code.row(ui, tr!("Open in API", "API’de aç"))
+                    {
+                        crate::remote::api::from_text(ctx, input, false);
+                    }
+                }
+            }
             if let Some(target) = &target {
                 if target.repeated {
                     if menu::plain_row(

@@ -1,6 +1,7 @@
 //! Remote desktops and web panels. Profiles live in the local DPAPI store.
 //! A document tab only holds a display label, never a credential or a URL.
 mod backup;
+pub(crate) mod directory;
 mod display;
 mod drop_files;
 mod manager;
@@ -186,6 +187,8 @@ pub(crate) struct Profile {
     favorite: bool,
     open: OpenWith,
     pub certificate: Option<Certificate>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    cookie_group: String,
     shared: bool,
 }
 
@@ -396,8 +399,15 @@ impl Profile {
     }
     pub(crate) fn browser_key(&self) -> String {
         use sha2::{Digest as _, Sha256};
-        let key = if self.shared && !self.group.is_empty() {
-            format!("group:{}", self.group)
+        let key = if self.shared && (!self.group.is_empty() || !self.cookie_group.is_empty()) {
+            format!(
+                "group:{}",
+                if self.cookie_group.is_empty() {
+                    &self.group
+                } else {
+                    &self.cookie_group
+                }
+            )
         } else {
             format!("site:{}:{}", self.id, self.host)
         };
@@ -439,6 +449,8 @@ pub(super) struct Book {
     vnc_defaults: Option<vnc_options::Options>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     sites: Vec<sites::Login>,
+    pub(super) directory: directory::Directory,
+    pub(super) api: super::api::Library,
     pub(super) databases: super::database::Book,
     pub(super) ssh_groups: crate::groups::Groups,
     pub(super) ftp_groups: crate::groups::Groups,
@@ -512,39 +524,41 @@ impl Book {
             self.items.push(p);
         }
     }
-    fn move_group(&mut self, k: Kind, old: &str, new: &str) -> bool {
-        if old.is_empty() || new.is_empty() || within(new, old) {
+    fn move_group(&mut self, _k: Kind, old: &str, new: &str) -> bool {
+        self.sync_directory();
+        let mut next = self.directory.clone();
+        if old.is_empty() || next.change(old, Some(new)).is_err() {
             return false;
         }
-        let rename = |path: &mut String| {
-            if within(path, old) {
-                path.replace_range(..old.len(), new);
-            }
-        };
-        for p in self.items.iter_mut().filter(|p| p.kind == k) {
-            rename(&mut p.group);
-        }
-        for set in [&mut self.folders, &mut self.collapsed] {
-            *set = std::mem::take(set)
-                .into_iter()
-                .map(|(kind, mut g)| {
-                    if kind == k {
-                        rename(&mut g);
-                    }
-                    (kind, g)
-                })
-                .collect();
-        }
+        self.apply_directory(next);
         true
     }
 }
 #[derive(Default)]
 struct Panel {
     quick: String,
+    quick_profile: Option<String>,
     search: String,
     selected: String,
     group: String,
     history: bool,
+}
+impl Panel {
+    fn select_profile(&mut self, profile: &Profile, saved: bool) {
+        self.selected.clone_from(&profile.id);
+        self.group.clone_from(&profile.group);
+        self.quick_profile = None;
+        if profile.kind == Kind::Vnc && saved {
+            self.quick = profile.address();
+            self.quick_profile = Some(profile.id.clone());
+        }
+    }
+    fn explicit_vnc<'a>(&self, items: &'a [Profile]) -> Option<&'a Profile> {
+        let id = self.quick_profile.as_ref()?;
+        items.iter().find(|p| {
+            p.kind == Kind::Vnc && p.id == *id && p.id == self.selected && p.address() == self.quick
+        })
+    }
 }
 enum Dialog {
     VncOptions(vnc_options::Options),
@@ -556,13 +570,14 @@ enum Dialog {
     },
     Remove(Profile, bool),
     Folder(Kind, String, String, bool),
-    RemoveFolder(Kind, String),
+
     Import(Vec<Profile>, usize),
     Close,
 }
 #[derive(Default)]
 #[allow(clippy::struct_excessive_bools)]
 pub(crate) struct Workspace {
+    pub(super) organizer: directory::Organizer,
     site_editor: Option<sites::Editor>,
     pub(super) book: Book,
     panels: [Panel; 3],
@@ -594,6 +609,9 @@ pub(crate) struct Workspace {
     expand: Option<u64>,
 }
 impl Workspace {
+    pub(super) const fn mark_api_dirty(&mut self) {
+        self.dirty = true;
+    }
     pub(crate) fn rename_tab(&mut self, id: u64) {
         if let Some(session) = self.sessions.get(&id) {
             let p = &session.profile;
@@ -605,6 +623,30 @@ impl Workspace {
         self.sessions
             .get(&id)
             .map(|s| (s.profile.kind, s.profile.name.as_str()))
+    }
+    pub(super) fn sheet_profiles(&self) -> Vec<(String, String)> {
+        self.book
+            .items
+            .iter()
+            .map(|p| {
+                (
+                    format!("w:{}", p.id),
+                    format!("{} · {}", p.kind.label(), p.name),
+                )
+            })
+            .collect()
+    }
+    pub(super) fn sheet_credentials(&self, ui: &mut egui::Ui, id: &str) {
+        if let Some(p) = self.book.items.iter().find(|p| p.id == id) {
+            p.copy_fields().menu(ui);
+        }
+    }
+    pub(super) fn sheet_open(&mut self, id: &str) -> bool {
+        let Some(p) = self.book.items.iter().find(|p| p.id == id).cloned() else {
+            return false;
+        };
+        self.open(p);
+        true
     }
     pub(crate) fn reopen(&mut self, id: &str) -> bool {
         if let Some(mut p) = self
@@ -679,6 +721,22 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn vnc_selection_fills_address_and_preserves_exact_identity() -> Result<()> {
+        let mut panel = super::Panel::default();
+        let a = Profile::quick(Kind::Vnc, "example.invalid:5912")?;
+        let b = Profile::quick(Kind::Vnc, "example.invalid:5912")?;
+        let saved = [a, b];
+        panel.select_profile(&saved[1], true);
+        assert_eq!(panel.quick, "example.invalid:5912");
+        assert_eq!(
+            panel.explicit_vnc(&saved).map(|p| &p.id),
+            Some(&saved[1].id)
+        );
+        panel.quick.push('3');
+        assert!(panel.explicit_vnc(&saved).is_none());
+        Ok(())
+    }
     #[test]
     fn vnc_defaults_cover_quick_saved_and_history_without_changing_rdp() -> Result<()> {
         let settings = vnc_options::Options {

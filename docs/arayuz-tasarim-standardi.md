@@ -23,6 +23,12 @@ Yoğun veri hücreleri, editör içindeki işaretler ve Windows'un kendi menüle
 
 Notlar, SSH ve FTP/SFTP için `groups::Panel` kullanın. Satırlar RDP, VNC, Tarayıcı ve DB ile aynı `remote::work::tree` çizimini, 20 pt yüksekliği, 1 pt satır aralığını ve dallanma çizgilerini kullanır. Kapalı klasörde sağa, açık klasörde aşağı bakan ok gösterin. Ağacın başına ek bir kök satırı koymayın. Başlıktaki düğme ana klasör, klasörün sağ tık menüsü alt klasör oluşturur. Ana listeye taşıma komutunu sağ tık menüsünde sunun. Arama sırasında eşleşen dalları geçici olarak açın. Klasör kaldırma onayında kayıtların ana listeye döneceğini belirtin.
 
+Notlar başlığında tüm eylemler aynı `icon_button` bileşenini kullanır. Düğmeler 24 × 24 pt boyutundadır. Simgeler düğmenin ortasına çizilir. Vurgu renkli artı düğmesinde Yeni not ve Yeni tablo seçeneklerini göster. Panel daraldığında simgeler aynı boyutta kalır ve aralarındaki boşluk azalır. Not ve tablo satırları aynı derinlikte aynı dal, simge merkezi ve metin başlangıcını kullanır.
+
+Yeni klasör ve Yeni alt klasör için `Symbol::NewFolder`, Yeni dosya için `Symbol::NewFile`, tablo için `Symbol::Table` kullan. Klasör aç işlemini açık klasör simgesiyle göster. Klasörler panelinin başlığı sabit kalır. Gezinme yolu alttaki satırda gösterilir. Yerel klasörlerin sağ tık menüsünün ilk grubunda sırasıyla Yeni dosya, Yeni klasör ve Yeni tablo yer alır.
+
+Ortak iletişim kutusunda form genişliğini görünür alana uyarla. Kısa işlemleri 28 pt yüksekliğinde, sağa hizalı düğmelerle sun. Silme işlemlerinde varsayılan klavye odağını İptal üzerinde tut. Açıkça seçim gerektiren komutlara otomatik onay verme.
+
 ## Örnek uygulama ve doğrulama
 
 Git projesi için `remote/jobs/projects/panel.rs` içindeki `more` işlevi kenar çubuğunda, proje başlığında ve üç nokta düğmesinde aynı menüyü kurar. Yeni komutları tek yerde tanımlayın.
@@ -65,6 +71,16 @@ Arama başlığı sabit olan menülerde `ui.set_max_height` çağrısını ilk s
 4. Veritabanında uzun bir nesne adı, Türkçe metin, NULL, sayısal alan ve çok satırlı bir tanım deneyin. Gösterim için yapılan biçimlendirme özgün SQL'i değiştirmemeli.
 5. Testlerde örnek veriler kullanın. Ekran görüntülerini paylaşmadan önce kişisel dosya adlarını ve bağlantı bilgilerini kontrol edin.
 
+## Diyaloglar ve form alanları
+
+Yeni bir diyalog eklerken aşağıdaki kuralları uygulayın. Örnek olarak Notlar → Yeni klasör penceresini açın.
+
+- Standart onay ve ad girişleri için `dialog::show` veya `dialog::show_wide` kullanın. Bağlantı ve veritabanı formlarında `remote::ui::dialog::sheet` düzenini koruyun. Özel yerleşimler için `dialog::modal` veya `dialog::movable` kullanın. Bağımsız `egui::Window` penceresinin içeriğine `crate::dialog::form(ui)` ile başlayın. Stili yalnızca pencere içinde değiştirin.
+- Başlık işlemi anlatsın. Hedef klasörü `dialog::location` ile ayrı bir satırda gösterin. Uzun yolları kısaltın ve üzerine gelince tamamını gösterin. Alanın üstüne `dialog::field_label` ile kalıcı bir ad yazın. İpucunu örnek değer için kullanın.
+- Tek satırlı bağımsız alanlarda `dialog::input` kullanın. En az 32 pt yükseklik, yatay 9 pt ve dikey 6 pt iç boşluk bırakın. Boş alanın dört kenarı da görünsün. Normalde 1 pt nötr çizgi, üzerine gelince 1,25 pt vurgu, odakta 1,75 pt belirgin vurgu kullanın. Odak değişirken alanın boyutu sabit kalsın.
+- Standart pencerede 16 pt kenar boşluğu ve alanlar arasında 8 pt aralık bırakın. Eylem satırını ince bir çizgiyle gövdeden ayırın. Düğmeleri eşit boyutta ve sağda hizalayın. Dar pencerede alt alta sıralayın. Hata metnini ilgili alana yakın gösterin ve kullanıcının yazdıklarını koruyun.
+- Açık, koyu, Paper ve Neon temalarında %100, %125, %150 ve %200 ölçeklerde boş, odaklı ve dolu alanları kontrol edin. Tab, Enter, Escape ve kapatma düğmesini deneyin. Ortak stili değiştirirken `folder_input_is_outlined_with_and_without_focus` testini çalıştırın. Windows'un yönettiği dosya seçicileri sistem görünümünü korur.
+
 ## Metin girişi
 
 Formlarda yapıştırılan parçanın dışındaki boşluklar ortak `ui_style::paste` katmanında temizlenir. Elle girilen metne ve iç boşluklara dokunmayın. Kod, komut ve ham veri editörlerinde boşluklar anlamlıdır. Bu alanların yanıtını her karede `ui_style::paste::literal` ile işaretleyin. Belge üzerinde sağ tıklamak mevcut seçimi korumalıdır.
@@ -74,3 +90,17 @@ Formlarda yapıştırılan parçanın dışındaki boşluklar ortak `ui_style::p
 VNC dosyalarında etkin paneli ince vurgu kenarlığıyla gösterin. Diğer taraftaki seçimi açık tonla koruyun. Yönlü ana düğmenin boyutu seçimle değişmesin. Adres, tam yol düzenleme ve filtreleme aynı satırı kullansın. Dosya adı solda, boyut sağda ve tarih yerel saatte görünsün. Sütun başlıkları içerikle aynı ölçüleri kullansın. Dar alanda önce tür, sonra tarih gizlensin. Daha dar alanda tek liste ve yerel / uzak geçişi kullanın.
 
 Gezinme, sıralama, seçim ve filtreleme ağ isteği gerektirmediğinde mevcut listeyi kullanın. Liste yenilenince hâlâ var olan seçimleri isimle geri yükleyin. Kullanıcı açmadıkça bildirim için ek satır oluşturmayın. Kopyalama, yeniden adlandırma, silme ve yenileme kısayollarını etkin görünümün komutlarından okuyun. Dosya aktarım panelinde değiştirilen kısayol ana editörün veya masaüstü oturumunun tuşlarını değiştirmemeli.
+
+## Yan sekmelerin liste ölçüleri
+
+Klasörler görünümündeki `explorer_ui::tree_font(ui)` ve `explorer_ui::row_height(&font)` değerlerini kullanın. Tek satırlı listelere ek dikey boşluk vermeyin. Geçmiş ve Taslaklar gibi yol gösteren satırlarda ana yazı boyutunu koruyun, konumu ikinci satırda soluk renkle gösterin. Bağlantı klasörlerini `remote::work::directory::folder` ile çizin. Sağ tık, seçim, renk, sayaç ve sürükleme işlemlerini her protokol için ayrı ayrı yazmayın.
+
+## Klavyeyle onay ve iptal
+
+Yeni ekranlar için [klavye kullanım standardını](klavye-kullanimi-promptu.md) izleyin. Ortak pencerelerde `dialog::show` veya `show_wide` kullanın. Birincil işlem varsa Enter onu, yalnızca silme ve iptal seçenekleri varsa silmeyi seçer. Komut çalıştırma ve ayarları sıfırlama gibi işlemleri `Role::Explicit` olarak işaretleyin. Açık bir seçim olmadan bu işlemlere odak vermeyin.
+
+Özel onay pencerelerinin ana düğmesi için `dialog::activate` veya `ui_style::fluent::default_primary`, sayfa içindeki onay kartları için `dialog::inline_confirm` kullanın. Aynı ekranda tek bir varsayılan işlem olsun. Seçim ve düzenleme alanlarına öncelik verin. Listelerde silme kısayolunu `explorer_ui::delete_key` ile odaklanmış satıra bağlayın. Kısayol mevcut onay akışını açmalı ve menüyle aynı doğrulamalardan geçmelidir.
+
+## Ağaç görünümü ve bırakma hedefi
+
+[Klasör ağacı standardını](klasor-agaci-promptu.md) izleyin. Ağaç düğmeleri için `explorer_ui::tree_controls`, dal menüleri için `explorer_ui::branch_controls` kullanın. Bırakma hedefini `remote::drag::feedback` ile işaretleyin. Hedef, öğe sayısı ve işlem birlikte gösterilmeli. Listeleri yeniden düzenlemeden, geçerli hedef üzerinde bekleyince alt dalları açın. Hesap grupları ve uzak dosya ağaçları ayrı kapsamda kalmalı.

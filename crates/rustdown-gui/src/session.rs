@@ -189,6 +189,10 @@ fn restore_tab(entry: SessionTab, unsaved: Option<String>) -> Option<Tab> {
         return None;
     }
     let mut tab = Tab::from_path(path).ok()?;
+    #[cfg(windows)]
+    if tab.sheet.is_some() {
+        return Some(tab);
+    }
     if let Some(enc) = crate::encoding::Encoding::named(&entry.source_codec)
         && tab.reader.is_none()
         && tab.encoding != enc

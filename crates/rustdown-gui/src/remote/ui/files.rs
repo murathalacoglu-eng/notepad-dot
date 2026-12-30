@@ -31,6 +31,37 @@ fn remote_parts(dir: &str) -> (Vec<String>, Vec<String>) {
 }
 
 impl View {
+    // Only schedule the next directory once the previous listing is back.
+    fn next_expansion(&mut self) -> Option<String> {
+        for _ in 0..64 {
+            let path = self.expansion.pop_front()?;
+            let rows = if path == self.dir {
+                &self.rows
+            } else if let Some(rows) = self.branches.get(&path) {
+                rows
+            } else if self.contains_directory(&path) && crate::remote::valid_path(&path) {
+                self.expanding_path = Some(path.clone());
+                self.expansion.push_front(path.clone());
+                return Some(path);
+            } else {
+                continue;
+            };
+            if path.matches('/').count() >= self.dir.matches('/').count() + 32 {
+                continue;
+            }
+            self.expansion.extend(
+                rows.iter()
+                    .filter(|e| {
+                        e.dir
+                            && !matches!(e.name.as_str(), "." | ".." | "")
+                            && !e.name.contains('/')
+                            && (self.hidden || !e.name.starts_with('.'))
+                    })
+                    .map(|e| join(&path, &e.name)),
+            );
+        }
+        None
+    }
     fn marked(&self, path: &str) -> bool {
         self.selected == path || self.marked.contains(path)
     }
@@ -303,6 +334,8 @@ enum Command {
     Name(String, String, NameMode),
     Clipboard(RemoteClipboard),
     Collapse(String),
+    ExpandBranch(String),
+    StopExpansion,
 }
 fn open(path: &str, dir: bool) -> Command {
     Command::Request(
@@ -505,6 +538,13 @@ fn row_menu(
         }));
     }
     if e.dir {
+        if let Some(open) = explorer_ui::branch_controls(ui) {
+            *command = Some(if open {
+                Command::ExpandBranch(path.into())
+            } else {
+                Command::Collapse(path.into())
+            });
+        }
         if menu::Symbol::Download.row(ui, tr!("Download", "İndir"))
             && let Some(folder) = rfd::FileDialog::new()
                 .set_title(tr!("Choose destination folder", "Hedef klasörü seçin"))
@@ -618,7 +658,8 @@ impl Remote {
             );
         }
         let query = crate::notes::fold(self.ftp_filter.trim());
-        let rows = groups.rows(
+        let rows = groups.connection_rows(
+            ui,
             &query,
             labels.iter().enumerate().map(|(index, (id, name))| {
                 let matches = query.is_empty()
@@ -648,7 +689,8 @@ impl Remote {
             .max_height(height)
             .auto_shrink([false, true])
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 1.;
+                crate::remote::work::directory::scroll_drag(ui);
+                ui.spacing_mut().item_spacing.y = 0.;
                 if rows.is_empty() {
                     let (symbol, hint) = if query.is_empty() {
                         (
@@ -724,6 +766,13 @@ impl Remote {
                     #[cfg(windows)]
                     self.ftp_panel
                         .item(&response, &self.work.book.ftp_groups, Kind::Ftp, &id);
+                    if crate::explorer_ui::delete_key(&response) {
+                        self.account_action(
+                            &id,
+                            super::accounts::AccountAction::Remove,
+                            super::Scope::Files,
+                        );
+                    }
                     if crate::remote::rename::key(&response) {
                         self.rename_account = Some(crate::remote::rename::Prompt::new(&id, &name));
                     }
@@ -801,7 +850,10 @@ impl Remote {
                 .id(egui::Id::new("remote_peer"))
                 .open(&mut visible)
                 .default_size([310., 490.])
-                .show(ui.ctx(), |ui| self.file_pane(ui, peer));
+                .show(ui.ctx(), |ui| {
+                    crate::dialog::form(ui);
+                    self.file_pane(ui, peer);
+                });
             if !visible {
                 self.peer = None;
             }
@@ -1206,7 +1258,31 @@ impl Remote {
                 ui.visuals().text_color(),
             );
         }
+        if command.is_none()
+            && !busy
+            && self.failure_notice.is_none()
+            && self.queue.len() < 1000
+            && let Some(view) = self.views.get_mut(&id)
+        {
+            if let Some(next) = view.next_expansion() {
+                command = Some(Command::Request(next, Action::Expand));
+            } else if !view.expansion.is_empty() {
+                ui.ctx().request_repaint();
+            }
+        }
         match command {
+            Some(Command::ExpandBranch(path)) => {
+                if let Some(v) = self.views.get_mut(&id) {
+                    v.stop_expansion();
+                    v.expansion.push_back(path);
+                    ui.ctx().request_repaint();
+                }
+            }
+            Some(Command::StopExpansion) => {
+                if let Some(v) = self.views.get_mut(&id) {
+                    v.stop_expansion();
+                }
+            }
             Some(Command::Shell(path)) => {
                 #[cfg(windows)]
                 self.ssh.open(&id, Some(path), true);
@@ -1325,6 +1401,26 @@ mod toolbar_tests {
             dir,
             size: 0,
         }
+    }
+
+    #[test]
+    fn expand_nested_remote_branch_and_ignore_cancelled_result() {
+        let mut view = View {
+            dir: "/".into(),
+            rows: vec![
+                entry("a", true),
+                entry(".hidden", true),
+                entry("file", false),
+            ],
+            ..Default::default()
+        };
+        view.expansion.push_back("/".into());
+        assert_eq!(view.next_expansion().as_deref(), Some("/a"));
+        view.expanded("/a", vec![entry("b", true)]);
+        assert_eq!(view.next_expansion().as_deref(), Some("/a/b"));
+        view.collapse("/");
+        view.expanded("/a/b", vec![]);
+        assert!(view.branches.is_empty() && view.next_expansion().is_none());
     }
 
     #[test]

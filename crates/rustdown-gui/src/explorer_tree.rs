@@ -8,7 +8,7 @@
 //! debounced.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     path::{Component, Path, PathBuf},
     sync::mpsc,
     time::{Duration, Instant},
@@ -117,6 +117,7 @@ pub(crate) struct ExplorerTree {
     listing_rx: mpsc::Receiver<ListingResult>,
     /// Expanded folders.  Kept when a parent collapses, as in VS Code.
     expanded: HashSet<PathBuf>,
+    expansion: VecDeque<PathBuf>,
     /// Lets background threads wake the UI; known after the first frame.
     repaint: Option<egui::Context>,
 
@@ -160,6 +161,7 @@ impl ExplorerTree {
             listing_tx,
             listing_rx,
             expanded: HashSet::new(),
+            expansion: VecDeque::new(),
             repaint: None,
             watch: None,
             watch_started: false,
@@ -205,7 +207,7 @@ impl ExplorerTree {
 
     #[must_use]
     pub(crate) fn is_loading(&self) -> bool {
-        !self.requests.is_empty()
+        !self.requests.is_empty() || self.expanding()
     }
 
     #[cfg(test)]
@@ -227,6 +229,7 @@ impl ExplorerTree {
         let next = (view.hidden, view.order);
         if self.options != next {
             self.options = next;
+            self.expansion.clear();
             self.requests.clear();
             self.listings.clear();
             self.rows_valid = false;
@@ -316,6 +319,7 @@ impl ExplorerTree {
             };
             self.accept_listing(result);
         }
+        self.advance_expansion();
         self.drain_watch(now);
         if self.flush_at.is_some_and(|at| now >= at) {
             self.flush_changes();
@@ -521,6 +525,7 @@ impl ExplorerTree {
     }
 
     pub(crate) fn toggle_expanded(&mut self, dir: &Path) {
+        self.expansion.clear();
         self.selected = Some(dir.to_path_buf());
         self.scroll_target = None;
         if !self.expanded.remove(dir) {
@@ -545,7 +550,70 @@ impl ExplorerTree {
         paths
     }
 
+    pub(crate) fn expanding(&self) -> bool {
+        !self.expansion.is_empty()
+    }
+    pub(crate) fn stop_expansion(&mut self) {
+        self.expansion.clear();
+    }
+    pub(crate) fn expand_branch(&mut self, dir: &Path) {
+        if !dir.starts_with(&self.root) {
+            return;
+        }
+        self.stop_expansion();
+        self.expansion.push_back(dir.to_owned());
+        self.advance_expansion();
+    }
+    fn advance_expansion(&mut self) {
+        if !self.expanding() {
+            return;
+        }
+        // Reuse normal background listing batches and limit work per frame.
+        let mut missing = Vec::new();
+        let mut budget = 32_usize.saturating_sub(self.requests.len());
+        for _ in 0..self.expansion.len().min(64) {
+            let Some(dir) = self.expansion.pop_front() else {
+                break;
+            };
+            if self.requests.contains_key(&dir) {
+                self.expansion.push_back(dir);
+                continue;
+            }
+            if !self.listings.contains_key(&dir) && budget == 0 {
+                self.expansion.push_front(dir);
+                break;
+            }
+            self.expand(&dir);
+            match self.listings.get(&dir) {
+                Some(Ok(list)) => {
+                    if dir.components().count() < self.root.components().count() + 128 {
+                        self.expansion
+                            .extend(list.iter().filter(|e| e.descend).map(|e| e.path.clone()));
+                    }
+                }
+                Some(Err(_)) => {}
+                None => {
+                    self.expansion.push_back(dir.clone());
+                    missing.push(dir);
+                    budget -= 1;
+                }
+            }
+        }
+        self.request(missing);
+        if self.expanding()
+            && self.requests.is_empty()
+            && let Some(ctx) = &self.repaint
+        {
+            ctx.request_repaint();
+        }
+    }
+    pub(crate) fn collapse_branch(&mut self, dir: &Path) {
+        self.stop_expansion();
+        self.expanded.retain(|p| !p.starts_with(dir));
+        self.rows_valid = false;
+    }
     pub(crate) fn collapse_all(&mut self) {
+        self.stop_expansion();
         self.expanded.clear();
         self.rows_valid = false;
     }
@@ -690,7 +758,7 @@ impl ExplorerTree {
                     rows.push(Row {
                         depth,
                         kind: RowKind::File {
-                            markdown: crate::is_markdown_path(file),
+                            markdown: crate::notes::supported(file),
                         },
                         name: name.to_string_lossy().into_owned(),
                         path: file.to_path_buf(),
@@ -813,6 +881,27 @@ mod tests {
         let _ = fs::write(dir.join("docs").join("guide2.md"), "g");
         let _ = fs::write(dir.join("docs").join("deep").join("x.md"), "x");
         dir
+    }
+
+    #[test]
+    fn recursive_tree_commands_keep_siblings_and_respect_cancel() -> std::io::Result<()> {
+        let dir = sample_tree("batch-expand");
+        let mut tree = ExplorerTree::new(dir.clone());
+        tree.expand_branch(&dir);
+        wait_idle(&mut tree, true);
+        let docs = dir.join("docs");
+        let deep = docs.join("deep");
+        assert!(tree.is_expanded(&deep) && tree.is_expanded(&dir.join("empty")));
+        tree.collapse_branch(&docs);
+        assert!(!tree.is_expanded(&deep) && tree.is_expanded(&dir.join("empty")));
+        tree.expand_branch(&docs);
+        tree.collapse_all();
+        wait_idle(&mut tree, true);
+        assert!(tree.expanded.is_empty() && !tree.expanding());
+        tree.expand_branch(&docs);
+        wait_idle(&mut tree, true);
+        assert!(tree.is_expanded(&deep) && !tree.is_expanded(&dir.join("empty")));
+        fs::remove_dir_all(dir)
     }
 
     #[test]

@@ -327,8 +327,10 @@ impl Remote {
         egui::ScrollArea::vertical()
             .id_salt("ssh_accounts")
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 1.;
-                let rows = groups.rows(
+                crate::remote::work::directory::scroll_drag(ui);
+                ui.spacing_mut().item_spacing.y = 0.;
+                let rows = groups.connection_rows(
+                    ui,
                     &filter,
                     self.accounts
                         .iter()
@@ -391,6 +393,10 @@ impl Remote {
                         })
                         .inner;
                     w.groups.item(&r, groups, Kind::Ssh, &a.id);
+                    if crate::explorer_ui::delete_key(&r) {
+                        account_action =
+                            Some((a.id.clone(), super::super::accounts::AccountAction::Remove));
+                    }
                     if crate::remote::rename::key(&r) {
                         account_action =
                             Some((a.id.clone(), super::super::accounts::AccountAction::Rename));

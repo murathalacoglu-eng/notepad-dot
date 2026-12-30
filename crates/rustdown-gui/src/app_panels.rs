@@ -437,6 +437,10 @@ impl RustdownApp {
     }
 
     pub(crate) fn show_content_panels(&mut self, ctx: &egui::Context) {
+        #[cfg(windows)]
+        if self.sheet_panel(ctx) {
+            return;
+        }
         let paper = if self.tab().text_editor() && !self.coding() {
             self.paper
         } else {

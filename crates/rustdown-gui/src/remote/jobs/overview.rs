@@ -657,7 +657,11 @@ impl Center {
                 if ui.button("Vazgeç").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
                     self.editor.deleting = None;
                 }
-                if primary(ui, "Evet, listeyi sil", self.worker.is_none(), true) {
+                if crate::ui_style::fluent::inline_remove(
+                    ui,
+                    "Evet, listeyi sil",
+                    self.worker.is_none(),
+                ) {
                     let mut plan = self.plan.clone();
                     plan.remove_sheet(index);
                     if index <= self.plan.extra.len() && !self.store(plan) {

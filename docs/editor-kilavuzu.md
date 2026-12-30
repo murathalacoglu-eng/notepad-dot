@@ -1,5 +1,51 @@
 # Notepad. · Editör kılavuzu
 
+## API ve Site Ölçüm
+
+Sağdaki **API** sekmesini aç. Gizliyse **Görünüm → Yan panel sekmeleri → API** yolunu kullan. Adresi yazıp **Gönder** veya **Ctrl+Enter** ile tek istek gönder. Editörde seçtiğin adresi veya cURL komutunu sağ tıkla **API’de aç** komutuyla aktarabilirsin. İçe aktarma sırasında komut çalıştırılmaz.
+
+- **POST** için **Gövde → JSON** seç. Örneğin `{"şehir":"İzmir"}` yaz. **Testler** bölümüne beklediğin HTTP durumunu ve istersen `/sonuç/id` gibi bir JSON Pointer yolu ekle. **Ağaç** görünümünde bir alanın sağ tık menüsüyle de test ekleyebilirsin.
+- **Değişkenler** altında Yerel, Test ve Canlı için farklı `baseUrl` değerleri tanımla. Adreste `{{baseUrl}}/api/urunler` kullan. Canlı ortamda veri değiştiren istek için onay gerekir. Yönlendirmeleri yanıt koduyla birlikte görebilirsin.
+- Kaydetmek için **Ctrl+S** kullan. Adres ve gövde kayda dahil olur. Gizli bilgileri değişken olarak yaz. **Kimlik** bölümünde kasada saklamayı seçmediğin parolalar, değişken değerleri ve özel başlık değerleri oturumda kalır. Yedekten dönünce yerel dosyaları yeniden seç.
+- Yanıtın ilk 1 MiB'ı önizlenir. Büyük veya ikili bir yanıtı kaydedeceksen göndermeden önce **⋯ → Sonraki yanıtı dosyaya yaz** seçeneğini kullan. İptal işlemi sunucuya ulaşmış bir değişikliği geri alamaz.
+
+### Site ölçümü nasıl yapılır?
+
+1. **Site Ölçüm → Yerel demo → Başlat** ile başla. Demo bilgisayarında çalışır. Yavaş demo gecikmeyi, Demo 503 sunucu hatasını gösterir.
+2. Kendi siten veya test etmek istediğin adres için **Sitem** seç ve adresi yaz.
+3. GET sayısına tıklayıp aynı anda göndermek istediğin eşzamanlı istek sayısını yaz (canlı adreste 1–1.000, yerel demoda 1–5.000; varsayılan 3) ve **Başlat** düğmesine bas. Tüm istekler aynı anda paralel olarak gönderilir ve tamamlandıkça canlı listelenir. Yönlendirmeler izlenmez; yanıt başına 15 saniye ve en fazla 2 MiB okuma sınırı uygulanır.
+4. **İstekler** bölümünde her yanıtın süresini ve durum kodunu, **Karşılaştır** bölümünde aynı senaryonun önceki sonucuna göre farkını incele. P95 değeri 800 ms ise ölçülen sürelerin %95'i en çok 800 ms sürmüştür. Yalnız HTTP istekleri ölçülür; gerçek tarayıcıların indirdiği ek dosyalar ve betikler kapsam dışıdır.
+
+**Durdur** veya **Esc** ölçümü durdurur. İstek ayrıntılarını oturumu kapatmadan HTML veya CSV olarak al. **Özeti sakla** ile özetin program yedeğine girmesini sağlayabilirsin.
+
+### Sonucu nasıl okumalıyım?
+
+| Ekrandaki sonuç | Ne anlama gelir? |
+| --- | --- |
+| Üç HTTP 200 | Üç istek de başarılı yanıt aldı. Daha uzun gözlem için istek sayısını artırabilirsin. |
+| P95 800 ms | Yanıtların %95'i en çok 800 ms içinde tamamlandı. Yavaşlayan istekleri **İstekler** listesinde süreye göre sıralayarak görebilirsin. |
+| HTTP 429 | Sunucu istekleri sınırladı. Ölçüm durur. Yeniden denemeden önce sunucunun bekleme süresine uy. |
+
+Karşılaştırma için aynı adresi ve istek sayısını koru.
+
+## Notlar içinde tablo
+
+Notlar panelinde klasörü seçip **+ → Yeni tablo** komutunu kullan. Adı gir ve **Oluştur** düğmesine bas. Uzantıyı program ekler. Aynı menüde **Yeni not** seçeneği de var. Tablo açıldığında **Ad**, **Değer** ve **Açıklama** sütunları hazırdır. Boş bir hücreye tıklayıp doğrudan yazabilirsin.
+
+**Dosya → Yeni tablo** ile adsız bir tabloda çalışmaya başla. İlk kayıtta Ctrl+S ile konum seç. **Klasörler** panelinde bir klasöre sağ tıklayıp **Yeni tablo** ile dosyayı doğrudan o dizinde oluşturabilirsin. Üstteki artı işaretli sayfa yeni dosya, artı işaretli klasör yeni klasör oluşturur. Alt satırdaki yol parçalarına tıklayarak üst dizinlere gidebilirsin.
+
+- **Arama** için Ctrl+F ile **Ara ve filtrele…** alanına geç. **Tüm sütunlar** listesinden istersen tek bir sütun seç. Sayaç eşleşen ve toplam satır sayılarını gösterir. **Temizle** arama, sütun filtresi ve sıralamayı sıfırlar.
+- Yalnızca tanımlı sütunlar görünür. **+ Sütun** ile sağa bir sütun ekleyebilirsin. Daha geniş bir alan yapıştırdığında gereken sütunlar otomatik eklenir. Son sütunda Tab bir sonraki satırın başına, ilk sütunda Shift+Tab önceki satırın sonuna geçer.
+- **+ Satır** tablonun sonuna ekler. Araya eklemek, taşımak veya silmek için başlığa ya da satır numarasına sağ tıkla. Ctrl+Z son işlemi geri alır, Ctrl+Y yineler.
+- **Sütun ayarları** ile başlığı, türü ve genişliği düzenle. Sütunun sağ kenarını sürükleyerek genişliğini değiştirebilir, kenara çift tıklayarak içeriğe sığdırabilirsin. Sıralamak için sütun başlığına tıkla.
+- **Düzenlemek** için F2 veya çift tıklamayı kullan. Enter aşağı, Tab sağa, Shift ile ikisi de ters yönde ilerler. Esc değişiklikten vazgeçer. Hücreden çıkınca geçerli değişiklikler kaydolur.
+- **Çoklu seçim** için sürükle veya Shift ile seç. Ctrl+C ve Ctrl+V ile birden fazla hücre kopyalayıp yapıştır. Örneğin C2'ye `=A2*B2` yaz ve sağ alt köşeyi aşağı çek. C3'te `=A3*B3` oluşur. `=TOPLA(C2:C10)`, `=ORTALAMA(C2:C10)`, `MIN`, `MAX` ve `SAY` kullanılabilir. Eşittir işaretiyle başlayan düz metin için başa tek tırnak ekle.
+- **Renk** menüsünden seçili hücreleri renklendir. **Dışa aktar** görünür satırları yeni bir XLSX, CSV veya TSV dosyasına yazar. Filtre varken tüm satırları da seçebilirsin. Çıktı şifresizdir. Formüllerin sonuçları aktarılır. Bağlantı ve kasa sütunları ile hücre biçimleri dışarıda kalır.
+- Yeni tablolar `.table` uzantısını kullanır. İlk kayıttan sonra düzenlemeler otomatik kaydedilir. Sınırlar 100.000 satır, 128 sütun ve 64 MiB’dir. **Farklı kaydet** bağımsız bir tablo oluşturur. Yeni bir dosya adı seç.
+- Eski `.nptab` dosyasını açabilirsin. **.table olarak kaydet** ile yeni kopyayı oluştur. Eski dosya değişmez ve içindeki açık metin yerinde kalır. Kopyayı kaydetmeden önce yapılan düzenlemeler bellektedir.
+- Parolasız tablolar Not Defteri’nde düz metin olarak okunmaz. Dosyanın içinde açma anahtarı da bulunduğu için bu seçenek gizlilik sağlamaz. İstersen kaydedilmiş tabloda **••• → Parola ekle** ile en az sekiz karakterli bir parola belirle. **Kilitle** ile ekranı kapatabilir, mevcut parolayı girerek **Parolayı kaldır** komutunu kullanabilirsin. Parola unutulursa kurtarılamaz. Parolaları saklamak için uygulamanın kasasını kullan.
+- **••• → Önceki sürümü ayrı kaydet** son düzenlemeden önceki durumu yeni bir dosyaya çıkarır. En fazla bir önceki düzenleme tutulur. Büyük değişikliklerde ve parola değiştiğinde bu kayıt bulunmayabilir. Notlar içindeki tablolar şifreli profil yedeğine girer. Dışarıdaki tablo dosyalarını ayrıca yedekle.
+
 ## İki dakikada dene
 
 1. Windows Gezgini’nden bir veya birkaç metin dosyasını sekme alanına bırak. Kodun üzerine bırakırsan dosyanın tam yolu eklenir. Açık dosyayı tekrar bıraktığında mevcut sekmeye geçilir. Klasörü bıraktığında sol panelde açılır. Bağlı FTP paneli dosya yüklemek içindir.

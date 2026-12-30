@@ -175,6 +175,13 @@ impl Paths {
         }
         let mut incoming = Self::protected(&self.pending())?;
         let previous = self.snapshot(None, None)?;
+        if incoming.book.api.entries.is_empty()
+            && incoming.book.api.history.is_empty()
+            && incoming.book.api.reports.is_empty()
+        {
+            incoming.book.api.clone_from(&previous.book.api);
+            incoming.book.sync_directory();
+        }
         // Older profiles have paths but no labels, groups or view options.
         // Keep target metadata for matching paths and any target-only favorites.
         let doc = toml::from_str::<toml::Value>(&incoming.settings).map_err(err)?;
@@ -312,13 +319,14 @@ impl Bundle {
     }
     pub fn summary(&self) -> String {
         let (profiles, web) = self.book.backup_counts();
+        let api_count = self.book.api.entries.len();
         let sites = self.book.site_count();
         let extra = self.portable.as_ref().map_or_else(
             || "Eski yedek · sekme, taslak ve CMD geçmişi yok".to_owned(),
             portable::Portable::summary,
         );
         format!(
-            "{} FTP/SSH · {profiles} RDP/VNC/Tarayıcı · {web} tarayıcı parolası · {sites} site girişi · {} DB kaydı/grubu · {} görev · {} not · Klasör favorileri ve görünüm · Ağ envanteri {}\n{extra}",
+            "{} FTP/SSH · {profiles} RDP/VNC/Tarayıcı · {web} tarayıcı parolası · {sites} site girişi · {api_count} API · {} DB kaydı/grubu · {} görev · {} not · Klasör favorileri ve görünüm · Ağ envanteri {}\n{extra}",
             self.accounts.len(),
             self.book.databases.count(),
             self.plan.items.len()
@@ -464,6 +472,7 @@ mod tests {
         let workspace:Book=serde_json::from_value(serde_json::json!({
             "ssh_groups":{"folders":["Ofis","Ofis/Test"],"closed":["Ofis"],"members":{(account.id.clone()):"Ofis/Test"}},
             "ftp_groups":{"folders":["FTP","FTP/Siteler"],"closed":["FTP"],"members":{(account.id.clone()):"FTP/Siteler"}},
+            "api":{"entries":[{"id":"abcdef0123456789abcdef0123456789","url":"{{baseUrl}}/test","name":"Ölçüm","group":"Ofis/Test","secret":"fixture-http","auth":2,"vars":[[{"name":"baseUrl","value":"https://example.invalid"}],[],[]],"checks":[{"kind":0,"value":"200"}],"plan":{"max_users":3}}],"history":["GET · 200"],"closed":["Ofis"],"reports":[{"target":"Demo","stamp":1,"profile":"test","steps":[],"reason":"OK"}]},
             "vnc_defaults":{"jpeg":3,"compression":7,"disable_clipboard":true,"scale":150},
             "sites":[{"site":"https://portal.invalid:8843","user":"demo","password":"test-site-only"}],
             "items":[
@@ -553,6 +562,10 @@ mod tests {
         let src = a.root.join("Notes");
         let dst = b.root.join("Notes");
         fs::create_dir_all(&src).map_err(err)?;
+        let table = fs::read(crate::sheets::backup_fixture(&src)?).map_err(err)?;
+        let current = src.join("Ornek.table");
+        crate::sheets::create_at(&current)?;
+        let modern = fs::read(current).map_err(err)?;
         fs::create_dir_all(&dst).map_err(err)?;
         fs::write(src.join("Özel.md"), "gizli içerik").map_err(err)?;
         fs::write(src.join("Tasarı.md"), "").map_err(err)?;
@@ -607,7 +620,7 @@ mod tests {
         ] {
             assert!(!String::from_utf8_lossy(&data).contains(secret));
         }
-        assert!(incoming.summary().contains("2 not"));
+        assert!(incoming.summary().contains("4 not"));
         let mut old = serde_json::to_value(&incoming).map_err(err)?;
         for (field, value) in [
             (
@@ -637,7 +650,15 @@ mod tests {
                 .notes
                 .is_empty()
         );
-        for name in ["../bad.md", "C:bad.md", r"..\bad.md", "evil.cmd", "NUL.md"] {
+        for name in [
+            "../bad.md",
+            "C:bad.md",
+            r"..\bad.md",
+            "evil.cmd",
+            "NUL.md",
+            "bad.nptab",
+            "bad.table",
+        ] {
             old["notes"] = serde_json::json!([{"name":name,"data":"","modified":null}]);
             assert!(super::decode(&serde_json::to_vec(&old).map_err(err)?).is_err());
         }
@@ -660,7 +681,21 @@ mod tests {
             toml::from_str(&fs::read_to_string(&c.settings).map_err(err)?).map_err(err)?;
         assert_eq!(restored.explorer.places, prefs.explorer.places);
         assert_eq!(restored.explorer.note_groups, prefs.explorer.note_groups);
+        assert_eq!(
+            fs::read(c.root.join("Notes/Ornek.table")).map_err(err)?,
+            modern
+        );
+        assert_eq!(
+            fs::read(c.root.join("Notes/Takip.nptab")).map_err(err)?,
+            table
+        );
         let (accounts, book) = vault::load_store(&c.vault)?;
+        assert_eq!(book.api.entries[0].secret, "fixture-http");
+        assert_eq!(book.api.entries[0].name, "Ölçüm");
+        assert_eq!(book.api.entries[0].group, "Ofis/Test");
+        assert_eq!(book.api.history, ["GET · 200"]);
+        assert!(book.api.closed.contains("Ofis"));
+        assert_eq!(book.api.reports.len(), 1);
         assert_eq!(book.ssh_groups.group(&accounts[0].id), "Ofis/Test");
         assert_eq!(book.ftp_groups.group(&accounts[0].id), "FTP/Siteler");
         assert_eq!(
@@ -679,6 +714,10 @@ mod tests {
         legacy.stage_to(&c, false, false)?;
         c.launch()?;
         assert_eq!(vault::load_store(&c.vault)?.1.site_count(), 1);
+        assert_eq!(
+            fs::read(c.root.join("Notes/Takip.nptab")).map_err(err)?,
+            table
+        );
         let upgraded: UserPreferences =
             toml::from_str(&fs::read_to_string(&c.settings).map_err(err)?).map_err(err)?;
         assert_eq!(
@@ -752,7 +791,11 @@ mod tests {
         );
         assert_eq!(fs::read(dst.join("Tasarı.md")).map_err(err)?.len(), 0);
         super::notes::merge(&dst, &incoming.notes)?;
-        assert_eq!(fs::read_dir(&dst).map_err(err)?.count(), 3);
+        assert_eq!(fs::read_dir(&dst).map_err(err)?.count(), 5);
+        assert_eq!(fs::read(dst.join("Ornek.table")).map_err(err)?, modern);
+        let restored = dst.join("Takip.nptab");
+        assert_eq!(table, fs::read(&restored).map_err(err)?);
+        crate::sheets::Sheet::open(&restored).map_err(err)?;
         let restored = serde_json::to_value(vault::load_store(&b.vault)?.1).map_err(err)?;
         assert_eq!(restored["items"][0]["taskbar"], true);
         assert_eq!(restored["items"][1]["taskbar"], false);
@@ -821,6 +864,7 @@ mod tests {
         assert!(vault::load_store(&b.vault)?.0.is_empty());
         assert_eq!(vault::load_store(&b.vault)?.1.site_count(), 0);
         assert!(!b.db().exists());
+        assert_eq!(fs::read(dst.join("Takip.nptab")).map_err(err)?, table);
         Ok(())
     }
 }

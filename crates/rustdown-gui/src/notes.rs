@@ -21,11 +21,21 @@ pub(crate) fn directory() -> io::Result<PathBuf> {
         .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))
 }
 
+pub(crate) fn is_table(path: &Path) -> bool {
+    cfg!(windows)
+        && path.extension().is_some_and(|ext| {
+            ext.eq_ignore_ascii_case("nptab") || ext.eq_ignore_ascii_case("table")
+        })
+}
+pub(crate) fn supported(path: &Path) -> bool {
+    crate::is_markdown_path(path) || is_table(path)
+}
+
 pub(crate) fn contains(path: &Path) -> bool {
     let Some(parent) = path.parent() else {
         return false;
     };
-    crate::is_markdown_path(path)
+    supported(path)
         && parent
             .file_name()
             .is_some_and(|s| s.eq_ignore_ascii_case("Notes"))
@@ -56,7 +66,7 @@ fn only_the_real_notes_directory_is_excluded_from_history() -> io::Result<()> {
 }
 
 pub(crate) fn valid_name(name: &str) -> bool {
-    crate::is_markdown_path(Path::new(name))
+    supported(Path::new(name))
         && crate::tab::valid_document_name(name)
         && !name.starts_with('.')
         && name.encode_utf16().count() <= 255
@@ -134,7 +144,7 @@ pub(crate) fn scan(dir: &Path, previous: &[Entry]) -> io::Result<Vec<Entry>> {
     let cache: std::collections::HashMap<_, _> = previous.iter().map(|e| (&e.path, e)).collect();
     let mut list = Vec::new();
     for (std::cmp::Reverse(modified), path) in crate::explorer::list_modified(dir)? {
-        if !crate::is_markdown_path(&path) {
+        if !supported(&path) {
             continue;
         }
         if modified.is_some()
@@ -144,7 +154,11 @@ pub(crate) fn scan(dir: &Path, previous: &[Entry]) -> io::Result<Vec<Entry>> {
             list.push(old.clone());
             continue;
         }
-        let preview = preview(&path).unwrap_or_default();
+        let preview = if is_table(&path) {
+            tr!("Table", "Tablo").into()
+        } else {
+            preview(&path).unwrap_or_default()
+        };
         let search = fold(&format!(
             "{}\n{preview}",
             path.file_stem().unwrap_or_default().to_string_lossy()

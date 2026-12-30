@@ -172,6 +172,7 @@ impl RustdownApp {
             .collapsible(false)
             .resizable(false)
             .show(ctx, |ui| {
+                crate::dialog::form(ui);
                 let prefs = &mut self.code.settings.formatting;
                 ui.horizontal(|ui| {
                     ui.selectable_value(

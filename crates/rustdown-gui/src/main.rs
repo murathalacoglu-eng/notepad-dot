@@ -105,6 +105,8 @@ mod scroll_math;
 mod search;
 mod session;
 #[cfg(windows)]
+mod sheets;
+#[cfg(windows)]
 mod shell_icons;
 mod shortcuts;
 mod spell;
@@ -325,8 +327,12 @@ fn main() -> eframe::Result {
 
 #[must_use]
 fn open_files_dialog() -> rfd::FileDialog {
-    // A single *.* filter also handles Explorer restoring a prior selection.
-    rfd::FileDialog::new().add_filter(tr!("All files", "Tüm dosyalar"), &["*"])
+    rfd::FileDialog::new()
+        .add_filter(tr!("All files", "Tüm dosyalar"), &["*"])
+        .add_filter(
+            tr!("Notepad. Tables", "Notepad. Tabloları"),
+            &["table", "nptab"],
+        )
 }
 
 fn markdown_file_dialog() -> rfd::FileDialog {
@@ -801,7 +807,8 @@ impl eframe::App for RustdownApp {
         self.tick_spelling(ctx);
         self.poll_pdf_export(ctx);
         #[cfg(windows)]
-        let work_keys = self.quick_access_shortcut(ctx)
+        let work_keys = self.api_keys(ctx)
+            || self.quick_access_shortcut(ctx)
             || self.network_input(ctx)
             || self.jobs.input(ctx, self.tab().id)
             || self.database_keys(ctx)
@@ -853,6 +860,8 @@ impl eframe::App for RustdownApp {
         self.network_frame(ctx);
         #[cfg(windows)]
         self.jobs_frame(ctx);
+        #[cfg(windows)]
+        self.api_frame(ctx);
         if self.tab().connection.is_none() {
             self.show_content_panels(ctx);
         }

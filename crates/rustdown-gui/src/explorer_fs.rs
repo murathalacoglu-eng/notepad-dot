@@ -28,6 +28,8 @@ pub(crate) struct Entry {
     /// Full path: the listed directory joined with the entry's file name.
     pub(crate) path: PathBuf,
     pub(crate) is_dir: bool,
+    /// Recursive expansion must never follow a symlink or directory junction.
+    pub(crate) descend: bool,
     /// `.md` / `.markdown` file (always `false` for folders).
     pub(crate) is_markdown: bool,
 }
@@ -150,11 +152,20 @@ pub(crate) fn list_with(
             continue;
         }
         let path = item.path();
-        let is_dir = match item.file_type() {
-            // Follow symlinks / junctions so linked folders can be expanded.
-            Ok(kind) if kind.is_symlink() => path.is_dir(),
-            Ok(kind) => kind.is_dir(),
-            Err(_) => continue,
+        let Ok(kind) = item.file_type() else {
+            continue;
+        };
+        let is_dir = if kind.is_symlink() {
+            path.is_dir()
+        } else {
+            kind.is_dir()
+        };
+        let descend = is_dir && !kind.is_symlink();
+        #[cfg(windows)]
+        let descend = descend && {
+            use std::os::windows::fs::MetadataExt as _;
+            item.metadata()
+                .is_ok_and(|m| m.file_attributes() & 0x400 == 0)
         };
         if !hidden
             && ((is_dir && is_heavy_dir_name(&name))
@@ -162,11 +173,12 @@ pub(crate) fn list_with(
         {
             continue;
         }
-        let is_markdown = !is_dir && is_markdown_path(&path);
+        let is_markdown = !is_dir && (is_markdown_path(&path) || crate::notes::is_table(&path));
         entries.push(Entry {
             name: name.into_owned(),
             path,
             is_dir,
+            descend,
             is_markdown,
         });
     }
@@ -408,6 +420,7 @@ mod tests {
             name: name.to_owned(),
             path: PathBuf::from(name),
             is_dir,
+            descend: is_dir,
             is_markdown: !is_dir,
         };
         let mut entries = vec![

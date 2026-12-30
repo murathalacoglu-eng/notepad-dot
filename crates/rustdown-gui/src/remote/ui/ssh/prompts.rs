@@ -191,7 +191,12 @@ impl RustdownApp {
                 }
             }
             actions(ui, |ui| {
-                accept = primary(
+                let action = if matches!(prompt, Prompt::Trust(..) | Prompt::Paste(..)) {
+                    primary
+                } else {
+                    crate::ui_style::fluent::default_primary
+                };
+                accept = action(
                     ui,
                     button,
                     valid,

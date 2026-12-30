@@ -22,7 +22,7 @@ fn render(ctx: &Context, tree: &mut Tree, filter: &str, offset: f32) -> f32 {
             egui::ScrollArea::vertical()
                 .vertical_scroll_offset(offset)
                 .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 1.;
+                    ui.spacing_mut().item_spacing.y = 0.;
                     let start = ui.next_widget_position().y;
                     objects(ui, &Profile::default(), tree, "", 1, filter, &mut None);
                     height = ui.next_widget_position().y - start;
@@ -36,11 +36,14 @@ fn render(ctx: &Context, tree: &mut Tree, filter: &str, offset: f32) -> f32 {
 fn scrolling_and_filtering_keep_the_full_tree_height() {
     let ctx = Context::default();
     let mut tree = tables(1000);
-    for offset in [0., 6400., 20500.] {
-        assert!((render(&ctx, &mut tree, "", offset) - 21021.).abs() < 1.);
+    let row = crate::explorer_ui::row_height(&egui::TextStyle::Body.resolve(&ctx.style()));
+    let full = 1001. * row;
+    for offset in [0., 320. * row, 976. * row] {
+        assert!((render(&ctx, &mut tree, "", offset) - full).abs() < 1.);
     }
-    assert!((render(&ctx, &mut tree, "table_999", 0.) - 42.).abs() < 1.);
-    assert!((render(&ctx, &mut tree, "", 0.) - 21021.).abs() < 1.);
+    let filtered = 2. * row;
+    assert!((render(&ctx, &mut tree, "table_999", 0.) - filtered).abs() < 1.);
+    assert!((render(&ctx, &mut tree, "", 0.) - full).abs() < 1.);
 }
 
 #[test]

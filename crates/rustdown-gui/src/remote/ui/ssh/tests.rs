@@ -25,6 +25,7 @@ fn ssh_folder_drag_search_and_collapse_leave_live_session_alone()
     let (slot, _rx) = fake_slot(1);
     app.remote.ssh.tabs.push(slot);
     app.remote.work.book.ssh_groups = toml::from_str("folders = ['Ofis']")?;
+    app.remote.work.book.sync_directory();
     let frame = h.settle(&mut app);
     let origin = find_text(&frame, "SSH Fixture")
         .ok_or("missing profile")?
@@ -32,11 +33,7 @@ fn ssh_folder_drag_search_and_collapse_leave_live_session_alone()
     let folder = find_text(&frame, "Ofis").ok_or("missing folder")?.center();
     h.drag(&mut app, origin, folder - origin);
     let r = &mut app.remote;
-    r.work.book.ssh_groups = r
-        .ssh
-        .groups
-        .finish(&h.ctx, &r.work.book.ssh_groups, Kind::Ssh)
-        .ok_or("drop")?;
+    r.directory_actions(&h.ctx);
     assert_eq!(r.work.book.ssh_groups.group("account-1"), "Ofis");
     let frame = h.settle(&mut app);
     h.click(

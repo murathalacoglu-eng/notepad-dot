@@ -1,14 +1,6 @@
 use super::*;
 use crate::ui_style::controls::Controls as _;
-use egui::{Color32, RichText, TextEdit, Ui};
-#[derive(Clone)]
-enum Drag {
-    Item(String),
-    Folder(Kind, String),
-}
-fn group_name(g: &str) -> &str {
-    g.rsplit('/').next().unwrap_or(g)
-}
+use egui::{RichText, TextEdit, Ui};
 fn sub(g: &str, name: &str) -> String {
     clean_group(&format!("{g}/{name}"))
 }
@@ -18,13 +10,8 @@ pub(super) fn field(
     value: &mut String,
     password: bool,
 ) -> egui::Response {
-    ui.weak(label);
-    ui.add(
-        TextEdit::singleline(value)
-            .password(password)
-            .desired_width(f32::INFINITY)
-            .margin(egui::vec2(7., 4.)),
-    )
+    crate::dialog::field_label(ui, label);
+    ui.add(crate::dialog::input(value).password(password))
 }
 fn browsers(ui: &mut Ui, selected: &mut OpenWith) {
     crate::ui_style::controls::Choice::from_id_salt("open with")
@@ -73,11 +60,11 @@ impl RustdownApp {
                 tr!("Show in sidebar", "Yan panelde göster")
             ))
             .clicked();
-        if ui.button(tr!("New connection", "Yeni bağlantı")).clicked() {
+        if crate::menu::Symbol::Add.row(ui, tr!("New connection", "Yeni bağlantı")) {
             work.new_profile(k);
             ui.close();
         }
-        if ui.button(tr!("New folder", "Yeni klasör")).clicked() {
+        if crate::menu::Symbol::NewFolder.row(ui, tr!("New folder", "Yeni klasör")) {
             work.new_folder(k);
             ui.close();
         }
@@ -111,7 +98,7 @@ impl RustdownApp {
             .book
             .items
             .iter()
-            .filter(|p| p.kind == k && p.favorite)
+            .filter(|p| p.kind == k && p.favorite && super::directory::visible(ui, &p.id))
             .cloned()
             .collect();
         if !fav.is_empty() {
@@ -145,15 +132,6 @@ impl Workspace {
         ));
     }
     pub(in crate::remote) fn group_actions(&mut self, ui: &mut Ui, k: Kind) {
-        let folder = crate::explorer_ui::icon_button(
-            ui,
-            crate::explorer_ui::Icon::OpenFolder,
-            tr!("New folder", "Yeni klasör"),
-        );
-        self.drop_at(k, "", &folder);
-        if folder.clicked() {
-            self.dialog = Some(Dialog::Folder(k, String::new(), String::new(), false));
-        }
         if ui
             .small_button("◷")
             .on_hover_text(tr!("History", "Geçmiş"))
@@ -182,6 +160,9 @@ impl Workspace {
                     )
                     .margin(egui::vec2(6., 6.)),
             );
+            if field.changed() {
+                self.panels[i].quick_profile = None;
+            }
             if self.focus_quick && k == Kind::Browser {
                 field.request_focus();
                 self.focus_quick = false;
@@ -201,14 +182,16 @@ impl Workspace {
         });
         if connect {
             let text = self.panels[i].quick.clone();
-            if let Err(e) = self.connect(k, &text) {
+            if let Some(saved) = self.panels[i].explicit_vnc(&self.book.items).cloned() {
+                self.open(saved);
+            } else if let Err(e) = self.connect(k, &text) {
                 self.error = e;
             } else {
                 self.panels[i].quick.clear();
             }
         }
         let needle = self.panels[i].quick.trim().to_lowercase();
-        if !needle.is_empty() {
+        if !needle.is_empty() && self.panels[i].quick_profile.is_none() {
             let matches: Vec<_> = self
                 .book
                 .recent
@@ -256,7 +239,8 @@ impl Workspace {
             .max_height(height)
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 1.;
+                ui.spacing_mut().item_spacing.y = 0.;
+                super::directory::scroll_drag(ui);
                 // Index once per panel. Drawing a large imported tree must not scan
                 // all saved profiles again for every visible row.
                 let by_id: HashMap<_, _> = self
@@ -270,7 +254,7 @@ impl Workspace {
                     .book
                     .items
                     .iter()
-                    .filter(|p| p.kind == k && p.favorite)
+                    .filter(|p| p.kind == k && p.favorite && super::directory::visible(ui, &p.id))
                     .map(|p| p.id.clone())
                     .collect();
                 if !fav.is_empty() && query.is_empty() {
@@ -290,7 +274,12 @@ impl Workspace {
                         prefixes(&mut folders, g);
                     }
                 }
-                for p in self.book.items.iter().filter(|p| p.kind == k) {
+                for p in self
+                    .book
+                    .items
+                    .iter()
+                    .filter(|p| p.kind == k && super::directory::visible(ui, &p.id))
+                {
                     if !query.is_empty()
                         && ![&p.name, &p.group, &p.host, &p.notes, &p.user]
                             .iter()
@@ -324,7 +313,9 @@ impl Workspace {
                     self.row(ui, &id, 0, false, &by_id);
                 }
                 let mut hidden = BTreeSet::new();
-                for g in folders {
+                let mut paths = folders.into_iter().collect();
+                super::directory::sort_paths(ui, &mut paths);
+                for g in paths {
                     if g.rsplit_once('/')
                         .is_some_and(|(parent, _)| hidden.contains(parent))
                     {
@@ -334,19 +325,17 @@ impl Workspace {
                     let level = g.matches('/').count();
                     let key = (k, g.clone());
                     let closed = query.is_empty() && self.book.collapsed.contains(&key);
-                    let r = ui
+                    let (r, add) = ui
                         .push_id((&g, i), |ui| {
-                            tree::row(
+                            super::directory::folder(
                                 ui,
-                                tree::Node::Folder(closed),
-                                level,
-                                group_name(&g),
+                                &g,
+                                closed,
                                 self.panels[i].group == g && self.panels[i].selected.is_empty(),
                             )
                         })
-                        .inner
-                        .on_hover_text(&g);
-                    if r.clicked() || r.secondary_clicked() {
+                        .inner;
+                    if r.clicked() || r.secondary_clicked() || add {
                         self.panels[i].group.clone_from(&g);
                         self.panels[i].selected.clear();
                         if r.clicked() && query.is_empty() {
@@ -356,40 +345,9 @@ impl Workspace {
                             self.dirty = true;
                         }
                     }
-                    if r.drag_started() {
-                        r.dnd_set_drag_payload(Drag::Folder(k, g.clone()));
+                    if add {
+                        self.new_profile(k);
                     }
-                    self.drop_at(k, &g, &r);
-                    if crate::remote::rename::key(&r) {
-                        self.dialog =
-                            Some(Dialog::Folder(k, g.clone(), group_name(&g).into(), true));
-                    }
-                    crate::menu::context_menu(&r, |ui| {
-                        use crate::menu::{Symbol, separator};
-                        if Symbol::Add.row(ui, tr!("New connection", "Yeni bağlantı")) {
-                            self.panels[i].group.clone_from(&g);
-                            self.new_profile(k);
-                        }
-                        if Symbol::NewFolder.row(ui, tr!("New folder", "Yeni klasör")) {
-                            self.panels[i].group.clone_from(&g);
-                            self.new_folder(k);
-                        }
-                        separator(ui);
-                        if crate::remote::rename::menu(ui) {
-                            self.dialog =
-                                Some(Dialog::Folder(k, g.clone(), group_name(&g).into(), true));
-                        }
-                        separator(ui);
-                        if g.contains('/')
-                            && Symbol::Move.row(ui, tr!("Move to root", "Ana listeye taşı"))
-                        {
-                            self.dirty |= self.book.move_group(k, &g, group_name(&g));
-                            self.panels[i].group = group_name(&g).into();
-                        }
-                        if Symbol::Delete.row(ui, tr!("Delete", "Sil")) {
-                            self.dialog = Some(Dialog::RemoveFolder(k, g.clone()));
-                        }
-                    });
                     if closed {
                         hidden.insert(g);
                         continue;
@@ -413,7 +371,7 @@ impl Workspace {
                     .collect();
                 if !recent.is_empty() {
                     let label = tr!("History", "Geçmiş");
-                    let open = !self.panels[i].history || !query.is_empty();
+                    let open = self.panels[i].history;
                     if tree::row(
                         ui,
                         tree::Node::History(!open),
@@ -423,7 +381,7 @@ impl Workspace {
                     )
                     .clicked()
                     {
-                        self.panels[i].history = open;
+                        self.panels[i].history = !open;
                     }
                     if open {
                         ui.push_id("history", |ui| {
@@ -472,36 +430,6 @@ impl Workspace {
             }
         }
     }
-    fn drop_at(&mut self, k: Kind, g: &str, r: &egui::Response) {
-        if r.dnd_hover_payload::<Drag>().is_some() {
-            r.ctx.layer_painter(r.layer_id).rect_stroke(
-                r.rect,
-                4.,
-                egui::Stroke::new(1.5, Color32::from_rgb(0, 132, 229)),
-                egui::StrokeKind::Inside,
-            );
-        }
-        if let Some(payload) = r.dnd_release_payload::<Drag>() {
-            match &*payload {
-                Drag::Item(id) => {
-                    if let Some(mut p) = self.book.find(id).filter(|p| p.kind == k).cloned() {
-                        if r.ctx.input(|v| v.modifiers.ctrl) {
-                            p.id = vault::unique();
-                        }
-                        if p.group != g {
-                            p.shared = false;
-                        }
-                        p.group = g.into();
-                        self.save(p);
-                    }
-                }
-                Drag::Folder(kind, old) if *kind == k => {
-                    self.dirty |= self.book.move_group(k, old, &sub(g, group_name(old)));
-                }
-                Drag::Folder(..) => {}
-            }
-        }
-    }
     fn row(
         &mut self,
         ui: &mut Ui,
@@ -537,12 +465,11 @@ impl Workspace {
             .inner
             .on_hover_text(p.address());
         if r.drag_started() {
-            r.dnd_set_drag_payload(Drag::Item(id.to_owned()));
+            super::directory::drag_account(&r, id, &p.group, !by_id.contains_key(id));
         }
         let hit = r.clicked() || r.secondary_clicked();
         if hit {
-            self.panels[i].selected = id.into();
-            self.panels[i].group.clone_from(&p.group);
+            self.panels[i].select_profile(p, !recent);
         }
         if crate::remote::rename::key(&r) {
             self.rename = Some(crate::remote::rename::Prompt::new(id, &p.name));
@@ -557,7 +484,7 @@ impl Workspace {
         {
             self.open(p.clone());
         }
-        if r.has_focus() && ui.input(|v| v.key_pressed(egui::Key::Delete)) {
+        if crate::explorer_ui::delete_key(&r) {
             self.dialog = Some(Dialog::Remove(p.clone(), recent));
         }
         crate::menu::context_menu(&r, |ui| {
@@ -669,7 +596,10 @@ impl Workspace {
                 .into());
             }
         }
-        if p.group.is_empty() {
+        if original.is_some_and(|old| old.group != p.group) || !p.shared {
+            p.cookie_group.clear();
+        }
+        if p.group.is_empty() && p.cookie_group.is_empty() {
             p.shared = false;
         }
         Ok(())
@@ -696,14 +626,20 @@ impl Workspace {
         }
         let mut quit = false;
         if !self.error.is_empty() {
-            egui::Modal::new("workspace-error".into()).show(ctx, |ui| {
-                ui.set_max_width(440.);
-                ui.heading(tr!("Connection", "Bağlantı"));
-                ui.label(&self.error);
-                if ui.button(tr!("Close", "Kapat")).clicked() {
-                    self.error.clear();
-                }
-            });
+            if crate::dialog::show(
+                ctx,
+                "workspace-error",
+                tr!("Connection", "Bağlantı"),
+                |ui| {
+                    ui.label(&self.error);
+                },
+                &[(tr!("Close", "Kapat"), crate::dialog::Role::Primary)],
+                Some(0),
+            )
+            .is_some()
+            {
+                self.error.clear();
+            }
             return false;
         }
         if !matches!(self.dialog, Some(Dialog::Edit(_))) {
@@ -717,7 +653,7 @@ impl Workspace {
         let title = match &d {
             Dialog::VncOptions(_) => vnc_title(),
             Dialog::Edit(p) | Dialog::Login { profile: p, .. } => p.kind.label(),
-            Dialog::Folder(..) | Dialog::RemoveFolder(..) => tr!("Group", "Grup"),
+            Dialog::Folder(..) => tr!("Group", "Grup"),
             Dialog::Import(..) => tr!("Import", "İçe aktar"),
             _ => tr!("Connections", "Bağlantılar"),
         };
@@ -768,12 +704,11 @@ impl Workspace {
                                     name.request_focus();
                                 }
                                 let ui = &mut c[1];
-                                ui.weak(tr!("Group", "Grup"));
+                                crate::dialog::field_label(ui, tr!("Group", "Grup"));
                                 ui.horizontal(|ui| {
                                     ui.add(
-                                        TextEdit::singleline(&mut p.group)
-                                            .desired_width((ui.available_width() - 50.).max(60.))
-                                            .margin(egui::vec2(7., 4.)),
+                                        crate::dialog::input(&mut p.group)
+                                            .desired_width((ui.available_width() - 50.).max(60.)),
                                     );
                                     ui.menu_button("▾", |ui| {
                                         let mut groups = BTreeSet::new();
@@ -1045,13 +980,8 @@ impl Workspace {
                         } else {
                             field(ui, tr!("Username", "Kullanıcı adı"), &mut p.user, false);
                         }
-                        ui.weak(tr!("Password", "Parola"));
-                        let password = ui.add(
-                            TextEdit::singleline(&mut p.password)
-                                .password(true)
-                                .desired_width(f32::INFINITY)
-                                .margin(egui::vec2(7., 4.)),
-                        );
+                        crate::dialog::field_label(ui, tr!("Password", "Parola"));
+                        let password = ui.add(crate::dialog::input(&mut p.password).password(true));
                         if std::mem::take(focus) {
                             password.request_focus();
                         }
@@ -1090,6 +1020,7 @@ impl Workspace {
                         }
                     }
                     Dialog::Folder(k, old, value, first) => {
+                        crate::dialog::field_label(ui, tr!("Folder name", "Klasör adı"));
                         let enter =
                             crate::explorer_ui::label_input(ui, value, std::mem::take(first));
                         if old.is_empty() {
@@ -1116,34 +1047,16 @@ impl Workspace {
                     Dialog::Remove(p, history) => {
                         ui.heading(&p.name);
                         ui.label(p.address());
-                        if primary(ui, tr!("Delete", "Sil")) {
+                        if crate::ui_style::fluent::default_primary(
+                            ui,
+                            tr!("Delete", "Sil"),
+                            true,
+                            true,
+                        ) {
                             if !*history {
                                 self.book.items.retain(|a| a.id != p.id);
                             }
                             self.book.recent.retain(|a| a.id != p.id);
-                            self.dirty = true;
-                            keep = false;
-                        }
-                    }
-                    Dialog::RemoveFolder(k, group) => {
-                        ui.heading(group.as_str());
-                        ui.label(tr!(
-                            "Keep accounts and move them to the root",
-                            "Hesapları koru ve ana listeye taşı"
-                        ));
-                        if primary(ui, tr!("Delete", "Sil")) {
-                            self.book
-                                .folders
-                                .retain(|(kind, g)| *kind != *k || !within(g, group));
-                            self.book
-                                .collapsed
-                                .retain(|(kind, g)| *kind != *k || !within(g, group));
-                            for item in &mut self.book.items {
-                                if item.kind == *k && within(&item.group, group) {
-                                    item.group.clear();
-                                    item.shared = false;
-                                }
-                            }
                             self.dirty = true;
                             keep = false;
                         }
@@ -1170,7 +1083,12 @@ impl Workspace {
                             "Disconnect all active sessions and exit?",
                             "Tüm açık oturumların bağlantısını kesip çıkılsın mı?"
                         ));
-                        if primary(ui, tr!("Disconnect", "Bağlantıyı kes")) {
+                        if crate::ui_style::fluent::default_primary(
+                            ui,
+                            tr!("Disconnect", "Bağlantıyı kes"),
+                            true,
+                            true,
+                        ) {
                             self.exit_ok = true;
                             quit = true;
                             keep = false;

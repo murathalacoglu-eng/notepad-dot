@@ -94,6 +94,8 @@ pub(crate) struct Tab {
     pub(crate) remote: Option<crate::remote::Origin>,
     pub(crate) reader: Option<crate::large_file::Reader>,
     pub(crate) media: Option<crate::remote::preview::Viewer>,
+    #[cfg(windows)]
+    pub(crate) sheet: Option<Box<crate::sheets::Sheet>>,
     pub(crate) encoding: crate::encoding::Encoding,
     pub(crate) original_encoding: Option<crate::encoding::Encoding>,
     /// How this document is shown.  While the tab is active the app's
@@ -151,6 +153,8 @@ impl Default for Tab {
             remote: None,
             reader: None,
             media: None,
+            #[cfg(windows)]
+            sheet: None,
             encoding: crate::encoding::Encoding::Utf8,
             original_encoding: None,
             mode: crate::Mode::default(),
@@ -181,12 +185,22 @@ pub(crate) fn canonical_path(path: &Path) -> PathBuf {
 
 impl Tab {
     pub(crate) const fn text_editor(&self) -> bool {
+        #[cfg(windows)]
+        if self.sheet.is_some() {
+            return false;
+        }
         self.connection.is_none() && self.reader.is_none() && self.media.is_none()
     }
     /// Open `path` into a new tab.  A missing file becomes an empty document
     /// bound to that path (saved on first Save).
     pub(crate) fn from_path(path: PathBuf) -> io::Result<Self> {
         let mut tab = Self::default();
+        #[cfg(windows)]
+        if crate::notes::is_table(&path) {
+            tab.sheet = Some(crate::sheets::Sheet::open(&path)?);
+            tab.doc.path = Some(path);
+            return Ok(tab);
+        }
         match read_for_editor(&path, 0) {
             Ok((text, disk_rev, encoding)) => {
                 tab.load_document(path, text, Some(disk_rev));
@@ -224,6 +238,10 @@ impl Tab {
                 o.label
             ));
         }
+        #[cfg(windows)]
+        if self.sheet.is_some() && self.doc.path.is_none() {
+            return Cow::Borrowed(tr!("Untitled table", "Adsız tablo"));
+        }
         self.doc.title()
     }
 
@@ -241,6 +259,10 @@ impl Tab {
     /// tab instead of adding a new one (as Notepad does).
     #[must_use]
     pub(crate) fn is_untouched(&self) -> bool {
+        #[cfg(windows)]
+        if self.sheet.is_some() {
+            return false;
+        }
         self.connection.is_none()
             && self.doc.path.is_none()
             && !self.doc.dirty
@@ -295,6 +317,13 @@ impl Tab {
     }
 
     pub(crate) fn tick_auto_save(&mut self, ctx: &egui::Context, enabled: bool) {
+        // Sheets persist committed cells themselves. The text timer must never
+        // finish an in-progress edit or launch Save As for a legacy table.
+        #[cfg(windows)]
+        if self.sheet.is_some() {
+            self.auto_save_due_at = None;
+            return;
+        }
         if self.remote.is_some() || !self.doc.dirty || self.doc.path.is_none() {
             self.auto_save_due_at = None;
             return;
@@ -462,6 +491,13 @@ impl Tab {
     }
 
     pub(crate) fn flush_draft(&mut self) {
+        #[cfg(windows)]
+        if let Some(sheet) = &mut self.sheet {
+            self.doc.dirty = !sheet
+                .finish(self.doc.path.as_deref().unwrap_or_else(|| Path::new("")))
+                || sheet.dirty();
+            return;
+        }
         if self.doc.dirty
             && (self.is_draft() || self.is_note())
             && !self.disk.awaits_answer()
@@ -494,6 +530,15 @@ impl Tab {
     /// Returns `false` when the dialog was cancelled, the write failed, or a
     /// question about the changed file must be answered first.
     pub(crate) fn save_doc(&mut self, save_as: bool) -> bool {
+        #[cfg(windows)]
+        if let Some(sheet) = &mut self.sheet {
+            let saved = sheet.save(&mut self.doc.path, save_as);
+            self.doc.dirty = sheet.dirty();
+            if saved {
+                self.temporary = false;
+            }
+            return saved;
+        }
         if !self.text_editor() || (!save_as && self.remote.is_some()) {
             return false;
         }

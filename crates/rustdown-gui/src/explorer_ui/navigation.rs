@@ -526,7 +526,11 @@ impl Navigator {
         super::folder_widget(&r, super::RefreshTarget::Local(root.to_owned()));
         manager::root_focus(&r);
         super::download_target(ui, r.rect, root, out);
-        menu::context_menu(&r, |ui| path_copy(ui, root));
+        menu::context_menu(&r, |ui| {
+            manager::create_menu(ui, root, out);
+            menu::separator(ui);
+            path_copy(ui, root);
+        });
         if let Some(i) = click {
             if paths[i] != root {
                 go(out, paths[i]);
@@ -738,7 +742,7 @@ impl Navigator {
                 Cmd::OpenFolderDialog,
             ),
             (
-                Symbol::Add,
+                Symbol::NewFile,
                 tr!("New file", "Yeni dosya"),
                 Cmd::Manage(Op::Create(root.to_owned(), false)),
             ),
@@ -769,6 +773,9 @@ impl Navigator {
         }
         path_copy(ui, root);
         menu::separator(ui);
+        if Symbol::Expand.row(ui, tr!("Expand all", "Tümünü genişlet")) {
+            out.push(Cmd::ExpandBranch(root.to_owned()));
+        }
         if Symbol::Collapse.row(ui, tr!("Collapse all", "Tümünü daralt")) {
             out.push(Cmd::CollapseAll);
         }

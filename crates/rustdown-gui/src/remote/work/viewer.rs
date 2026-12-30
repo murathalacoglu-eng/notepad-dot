@@ -491,7 +491,7 @@ impl Viewer {
         let was_down = std::mem::replace(&mut self.tools.paste_down, down);
         let pasting = (paste.is_some() || down) && !was_down;
         if pasting && self.accepts_files() {
-            self.paste(paste);
+            self.desktop_paste(paste);
         }
         ui.input(|i| {
             let m = i.modifiers;
@@ -510,7 +510,10 @@ impl Viewer {
                     } if m.ctrl && !m.alt && !m.shift && !i.events.contains(&egui::Event::Copy) => {
                         self.copy_selection();
                     }
-                    egui::Event::Cut => self.combo(120),
+                    egui::Event::Cut => {
+                        self.tools.remote_clipboard = Some(crate::win_ffi::clipboard_sequence());
+                        self.combo(120);
+                    }
                     egui::Event::Text(s) if !ctrl && !alt && (!m.ctrl || m.alt) => {
                         let saved = self.mods;
                         self.modifiers([false; 3]);

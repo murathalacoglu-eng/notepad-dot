@@ -57,6 +57,7 @@ impl Prompt {
             "rename_connection",
             tr!("Rename", "Yeniden adlandır"),
             |ui| {
+                dialog::field_label(ui, tr!("New name", "Yeni ad"));
                 enter = crate::explorer_ui::label_input(
                     ui,
                     &mut edit.name,

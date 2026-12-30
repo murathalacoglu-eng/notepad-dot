@@ -763,7 +763,7 @@ impl RustdownApp {
                     });
             },
             &[
-                (tr!("Run", "Çalıştır"), Role::Primary),
+                (tr!("Run", "Çalıştır"), Role::Explicit),
                 (tr!("Cancel", "İptal"), Role::Secondary),
             ],
             Some(1),

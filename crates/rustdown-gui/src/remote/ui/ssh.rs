@@ -72,14 +72,21 @@ pub(crate) struct Workspace {
     focus: bool,
     large: bool,
     search: String,
-    pub(super) groups: crate::groups::Panel,
+    pub(in crate::remote) groups: crate::groups::Panel,
     pub(super) draft_group: Option<(String, String)>,
-    selected: Option<String>,
+    pub(in crate::remote) selected: Option<String>,
     pending: Option<Open>,
     prompt: Option<Prompt>,
 }
 
 impl Workspace {
+    pub(in crate::remote) fn online_ids(&self) -> Vec<String> {
+        self.tabs
+            .iter()
+            .filter(|s| s.ready())
+            .map(|s| s.account.clone())
+            .collect()
+    }
     pub(super) fn update_titles(&mut self, a: &Account) {
         for slot in self.tabs.iter_mut().filter(|slot| slot.account == a.id) {
             slot.title = Slot::title_for(a);

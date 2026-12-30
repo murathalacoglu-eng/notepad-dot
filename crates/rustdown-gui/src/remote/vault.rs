@@ -138,6 +138,18 @@ struct Extra {
 pub(super) fn save_store(path: &Path, items: &[Account], book: &super::work::Book) -> Result<()> {
     let raw = store_contents(items, book)?;
     let encrypted = crate::win_ffi::protect_profile(raw.as_bytes(), true).map_err(super::err)?;
+    // Keep the exact encrypted legacy vault before the first directory-aware write.
+    if book.directory.current() && path.try_exists().map_err(super::err)? {
+        let backup = path.with_extension("pre-groups.npvault");
+        if !backup.try_exists().map_err(super::err)? {
+            let prior = contents(path)?;
+            let dir = path.parent().ok_or_else(error)?;
+            let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(super::err)?;
+            temp.write_all(&prior).map_err(super::err)?;
+            temp.as_file().sync_all().map_err(super::err)?;
+            temp.persist_noclobber(&backup).map_err(super::err)?;
+        }
+    }
     write(path, &encrypted)
 }
 #[cfg(windows)]
@@ -146,6 +158,9 @@ pub(super) fn store_contents(
     book: &super::work::Book,
 ) -> Result<Zeroizing<String>> {
     let mut raw = serialize(items, None)?;
+    if !book.api.valid() {
+        return Err(error());
+    }
     let more = Zeroizing::new(
         toml::to_string(&Extra {
             workspace: book.stored(),
@@ -173,6 +188,9 @@ pub(super) fn load_store(path: &Path) -> Result<(Vec<Account>, super::work::Book
         Zeroizing::new(crate::win_ffi::protect_profile(&data, false).map_err(|_| error())?);
     let extra: Extra =
         toml::from_str(std::str::from_utf8(&decoded).map_err(|_| error())?).map_err(|_| error())?;
+    if !extra.workspace.api.valid() {
+        return Err(error());
+    }
     Ok((parse(&decoded, false)?, extra.workspace))
 }
 #[cfg(not(windows))]

@@ -571,6 +571,37 @@ pub(crate) fn keys(
     };
     Some(op.map_or(Cmd::Handled, Cmd::Manage))
 }
+pub(super) fn creation_dir(ctx: &Context, tree: &ExplorerTree) -> PathBuf {
+    let Some(path) = with(ctx, |s| s.focus.clone().filter(|p| s.paths.contains(p))) else {
+        return tree.root().to_owned();
+    };
+    tree.rows()
+        .iter()
+        .find(|r| r.path == path)
+        .and_then(|r| {
+            if matches!(r.kind, RowKind::Folder { .. }) {
+                Some(r.path.clone())
+            } else {
+                r.path.parent().map(Path::to_owned)
+            }
+        })
+        .unwrap_or_else(|| tree.root().to_owned())
+}
+pub(super) fn create_menu(ui: &mut Ui, dir: &Path, out: &mut Vec<Cmd>) {
+    use crate::menu::Symbol;
+    for (icon, label, folder) in [
+        (Symbol::NewFile, tr!("New file", "Yeni dosya"), false),
+        (Symbol::NewFolder, tr!("New folder", "Yeni klasör"), true),
+    ] {
+        if icon.row(ui, label) {
+            out.push(Cmd::Manage(Op::Create(dir.to_owned(), folder)));
+        }
+    }
+    #[cfg(windows)]
+    if Symbol::Table.row(ui, tr!("New table", "Yeni tablo")) {
+        out.push(Cmd::Manage(Op::NewTable(dir.to_owned(), None)));
+    }
+}
 pub(super) fn menu(ui: &mut Ui, p: &Path, dir: &Path, is_folder: bool, out: &mut Vec<Cmd>) {
     use crate::menu::{Symbol, separator};
     let list = paths(ui.ctx(), p);
@@ -614,23 +645,6 @@ pub(super) fn menu(ui: &mut Ui, p: &Path, dir: &Path, is_folder: bool, out: &mut
             dir: parent.to_owned(),
             kind: Kind::Copy,
         })));
-    }
-    if is_folder {
-        separator(ui);
-        for (label, folder) in [
-            (tr!("New file", "Yeni dosya"), false),
-            (tr!("New folder", "Yeni klasör"), true),
-        ] {
-            if (if folder {
-                Symbol::NewFolder
-            } else {
-                Symbol::Add
-            })
-            .row(ui, label)
-            {
-                out.push(Cmd::Manage(Op::Create(dir.to_owned(), folder)));
-            }
-        }
     }
     if list.len() > 1
         && Symbol::Delete.row(

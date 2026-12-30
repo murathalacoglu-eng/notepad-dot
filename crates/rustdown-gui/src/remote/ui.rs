@@ -238,7 +238,7 @@ impl Remote {
 
     pub(crate) fn dialog_open(&self) -> bool {
         #[cfg(windows)]
-        if self.ssh.modal() {
+        if self.ssh.modal() || self.work.organizer.modal() {
             return true;
         }
         self.desktop.modal()
@@ -652,7 +652,12 @@ impl Remote {
                 card(ui, |ui| identity(ui, account));
             }
             actions(ui, |ui| {
-                if primary(ui, tr!("Confirm removal", "Kaldırmayı onayla"), true, true) {
+                if crate::ui_style::fluent::default_primary(
+                    ui,
+                    tr!("Confirm removal", "Kaldırmayı onayla"),
+                    true,
+                    true,
+                ) {
                     if self.busy(&id) || open.contains(&id) {
                         self.message = tr!(
                             "Close files and transfers first",
@@ -1236,6 +1241,13 @@ impl RustdownApp {
         self.transfer_panel(ctx);
     }
     pub(crate) fn remote_dialogs(&mut self, ctx: &egui::Context) {
+        #[cfg(windows)]
+        if let Some(tab) = self.remote.work.organizer.reveal.take() {
+            match tab {
+                crate::explorer::SidebarTab::Ftp => self.show_remote_sidebar(),
+                crate::explorer::SidebarTab::Page(page) => self.show_sidebar_page(page),
+            }
+        }
         if self.remote.desktop.modal() {
             if let Some(req) = self.remote.desktop.dialog(ctx) {
                 self.manage(ctx, req);
@@ -1244,6 +1256,10 @@ impl RustdownApp {
         }
         let r = &mut self.remote;
         if r.conflict_dialog(ctx) {
+            return;
+        }
+        #[cfg(windows)]
+        if r.directory_actions(ctx) {
             return;
         }
         #[cfg(windows)]
@@ -1374,8 +1390,15 @@ impl RustdownApp {
             let mut submit = false;
             let closed = sheet(ctx, "ftp_name", title, Mark::File, 442., |ui| {
                 card(ui, |ui| {
-                    detail(ui, &path);
-                    caption(ui, tr!("Name", "Ad"));
+                    crate::dialog::location(ui, &path);
+                    caption(
+                        ui,
+                        match mode {
+                            NameMode::Folder => tr!("Folder name", "Klasör adı"),
+                            NameMode::Rename => tr!("New name", "Yeni ad"),
+                            NameMode::File | NameMode::Create => tr!("File name", "Dosya adı"),
+                        },
+                    );
                     submit = crate::explorer_ui::name_input(
                         ui,
                         &mut r.new_name,
@@ -1384,10 +1407,10 @@ impl RustdownApp {
                 });
                 actions(ui, |ui| {
                     let valid = safe_name(&r.new_name);
-                    let label = if matches!(mode, NameMode::Create | NameMode::File) {
-                        tr!("Save", "Kaydet")
-                    } else {
-                        title
+                    let label = match mode {
+                        NameMode::Folder => tr!("Create", "Oluştur"),
+                        NameMode::Rename => title,
+                        NameMode::File | NameMode::Create => tr!("Save", "Kaydet"),
                     };
                     if primary(ui, label, valid, false) || (submit && valid) {
                         match mode {
@@ -1642,7 +1665,7 @@ impl RustdownApp {
                     );
                 }
                 actions(ui, |ui| {
-                    if primary(
+                    if crate::ui_style::fluent::default_primary(
                         ui,
                         label,
                         !blocked

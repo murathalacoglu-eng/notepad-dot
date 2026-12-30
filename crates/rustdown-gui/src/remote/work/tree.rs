@@ -52,7 +52,9 @@ pub(super) fn label(p: &Profile) -> String {
     }
 }
 
-pub(crate) const ROW_HEIGHT: f32 = 20.;
+pub(crate) fn height(ui: &Ui) -> f32 {
+    crate::explorer_ui::row_height(&crate::explorer_ui::tree_font(ui))
+}
 
 pub(crate) fn row(ui: &mut Ui, node: Node, depth: usize, label: &str, selected: bool) -> Response {
     row_detail(ui, node, depth, label, selected, None)
@@ -66,7 +68,7 @@ pub(crate) fn row_detail(
     detail: Option<&str>,
 ) -> Response {
     let width = ui.available_width().max(36.);
-    let (rect, response) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::click_and_drag());
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height(ui)), Sense::click_and_drag());
     if !ui.is_rect_visible(rect) {
         return response;
     }
@@ -85,7 +87,7 @@ pub(crate) fn row_detail(
         );
         if selected {
             paint.rect_filled(
-                Rect::from_min_size(rect.min + vec2(0., 3.), vec2(2., 14.)),
+                Rect::from_min_size(rect.min + vec2(0., 3.), vec2(2., height(ui) - 6.)),
                 2.,
                 accent,
             );
@@ -107,7 +109,7 @@ pub(crate) fn row_detail(
         paint.vline(line, rect.y_range(), guide);
     }
     if level > 0 {
-        let end = if matches!(node, Node::Host(..) | Node::Entry(..)) {
+        let end = if matches!(node, Node::Host(..) | Node::Entry(..) | Node::Table) {
             x + 9.
         } else {
             x - 5.
@@ -115,6 +117,7 @@ pub(crate) fn row_detail(
         let start = column(level - 1).round_to_pixel_center(scale);
         paint.hline(start..=end, y.round_to_pixel_center(scale), guide);
     }
+    let leaf_center = pos2(if depth > 0 { x + 16. } else { x + 1. }, y);
     let mut offset = 12.;
     match node {
         Node::Folder(closed) | Node::History(closed) => {
@@ -133,14 +136,14 @@ pub(crate) fn row_detail(
                 paint.line_segment([center, center + vec2(3., 1.)], outline);
             } else {
                 paint.rect_filled(
-                    Rect::from_min_size(center - vec2(7., 6.), vec2(7., 5.)),
+                    Rect::from_min_size(center - vec2(8., 7.), vec2(7., 5.)),
                     1.,
                     Color32::from_rgb(219, 146, 30),
                 );
                 paint.rect_filled(
-                    Rect::from_center_size(center + vec2(0., 1.), vec2(13., 9.)),
+                    Rect::from_center_size(center + vec2(0., 1.), vec2(15., 10.)),
                     2.,
-                    Color32::from_rgb(239, 181, 61),
+                    super::directory::folder_color(ui).unwrap_or(Color32::from_rgb(239, 181, 61)),
                 );
             }
             offset = 27.;
@@ -175,10 +178,10 @@ pub(crate) fn row_detail(
             offset = 28.;
         }
         Node::Host(_, running) | Node::Entry(_, running) => {
-            let center = pos2(if depth > 0 { x + 16. } else { x + 1. }, y);
+            let center = leaf_center;
             offset = center.x - x + 11.;
             match node {
-                Node::Host(k, _) => k.paint_scaled(&paint, center, dark, 0.82),
+                Node::Host(k, _) => k.paint_scaled(&paint, center, dark, 1.0),
                 Node::Entry(crate::groups::Kind::Notes, _) => {
                     crate::explorer_ui::paint_note(&paint, center, accent);
                 }
@@ -213,23 +216,8 @@ pub(crate) fn row_detail(
             offset = 28.;
         }
         Node::Table => {
-            let ink = Color32::from_rgb(22, 157, 141);
-            let pen = Stroke::new(1., ink);
-            let center = pos2(x + 4., y);
-            paint.rect_stroke(
-                Rect::from_center_size(center, vec2(14., 12.)),
-                1.,
-                pen,
-                StrokeKind::Inside,
-            );
-            paint.rect_filled(
-                Rect::from_center_size(center - vec2(0., 4.), vec2(14., 3.)),
-                1.,
-                ink,
-            );
-            paint.vline(center.x - 2., y - 3. ..=y + 5., pen);
-            paint.hline(center.x - 6. ..=center.x + 6., y + 1.5, pen);
-            offset = 16.;
+            crate::menu::Symbol::Table.draw(&paint, leaf_center, Color32::from_rgb(22, 157, 141));
+            offset = leaf_center.x - x + 11.;
         }
         Node::Root => {
             paint.text(
@@ -247,7 +235,7 @@ pub(crate) fn row_detail(
             rect.right_center() - vec2(4., 0.),
             egui::Align2::RIGHT_CENTER,
             value,
-            FontId::proportional(11.5),
+            FontId::proportional(12.5),
             ui.visuals().weak_text_color(),
         );
         let mut clip = rect;
@@ -258,7 +246,7 @@ pub(crate) fn row_detail(
     };
     let text = paint.layout_no_wrap(
         label.into(),
-        FontId::proportional(12.8),
+        crate::explorer_ui::tree_font(ui),
         ui.visuals().text_color(),
     );
     paint.galley(
@@ -282,9 +270,19 @@ mod tests {
                     ui.spacing_mut().item_spacing.y = 0.;
                     let group = row(ui, Node::Folder(false), 0, "A group", false);
                     let child = row(ui, Node::Host(kind, true), 1, "A server", true);
-                    assert!((child.rect.top() - group.rect.top() - 20.).abs() < 0.1);
-                    assert!((child.rect.height() - 20.).abs() < 0.1);
+                    assert!((child.rect.top() - group.rect.top() - height(ui)).abs() < 0.1);
+                    assert!((child.rect.height() - height(ui)).abs() < 0.1);
                     row(ui, Node::Folder(false), 1, "A folder", false);
+                    for depth in 0..=3 {
+                        row(ui, Node::Table, depth, &format!("Table {depth}"), false);
+                        row(
+                            ui,
+                            Node::Entry(crate::groups::Kind::Notes, false),
+                            depth,
+                            &format!("Note {depth}"),
+                            false,
+                        );
+                    }
                     row(ui, Node::Host(kind, false), 2, "A website", false);
                 });
             });
@@ -292,7 +290,25 @@ mod tests {
                 &item.shape, egui::Shape::LineSegment {stroke, ..} if stroke.width.mul_add(ctx.pixels_per_point(), -1.).abs() < 0.01
             )).count();
             assert!(guides >= 7);
-            let find = |label| crate::test_harness::find_text(&output, label).ok_or("text missing");
+            let find =
+                |label: &str| crate::test_harness::find_text(&output, label).ok_or("text missing");
+            // Compare layout origins, independent of the first glyph's side bearing.
+            let origin = |label: &str| {
+                output
+                    .shapes
+                    .iter()
+                    .find_map(|item| match &item.shape {
+                        egui::Shape::Text(t) if t.galley.text() == label => Some(t.pos.x),
+                        _ => None,
+                    })
+                    .ok_or("row origin")
+            };
+            for depth in 0..=3 {
+                assert!(
+                    (origin(&format!("Table {depth}"))? - origin(&format!("Note {depth}"))?).abs()
+                        < 0.1
+                );
+            }
             let group = find("A group")?;
             let server = find("A server")?;
             assert!((server.left() - group.left() - 10.).abs() < 1.);

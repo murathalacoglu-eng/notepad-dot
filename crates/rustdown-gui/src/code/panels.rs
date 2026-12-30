@@ -504,6 +504,7 @@ impl RustdownApp {
             .default_width(540.)
             .collapsible(false)
             .show(ctx, |ui| {
+                crate::dialog::form(ui);
                 let available = ui.ctx().content_rect().height() * 0.6;
                 ui.set_max_height(available);
                 match tool {
