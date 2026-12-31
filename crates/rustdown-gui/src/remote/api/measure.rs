@@ -247,12 +247,7 @@ pub(super) fn profile(p: &Plan, addr: &str, mode: usize) -> String {
     ));
     format!("GET × {} · {digest:x}", p.count)
 }
-pub(super) async fn run(
-    p: Plan,
-    addr: String,
-    mode: usize,
-    tx: Sender<Sample>,
-) -> Result<Summary> {
+pub(super) async fn run(p: Plan, addr: String, mode: usize, tx: Sender<Sample>) -> Result<Summary> {
     let limit = Plan::limit(mode);
     if p.count == 0 || p.count > limit {
         return Err(format!(

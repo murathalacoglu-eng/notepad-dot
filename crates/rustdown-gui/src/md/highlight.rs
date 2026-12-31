@@ -409,7 +409,8 @@ fn language(info: &str) -> Option<&'static Lang> {
     Some(match name.as_str() {
         "rust" | "rs" => &RUST,
         "python" | "py" | "python3" => &PYTHON,
-        "javascript" | "js" | "jsx" | "mjs" | "cjs" | "typescript" | "ts" | "tsx" => &JAVASCRIPT,
+        "gs" | "appsscript" | "google-apps-script" | "javascript" | "js" | "jsx" | "mjs"
+        | "cjs" | "typescript" | "ts" | "tsx" => &JAVASCRIPT,
         "json" | "jsonc" | "json5" => &JSON,
         "c" | "h" | "cpp" | "c++" | "cc" | "cxx" | "hpp" | "cs" | "csharp" | "c#" | "java"
         | "go" | "golang" | "kotlin" | "kt" | "swift" | "dart" => &C_LIKE,
@@ -592,6 +593,14 @@ mod tests {
             .into_iter()
             .find(|(text, _)| text.contains(needle))
             .map(|(_, color)| color)
+    }
+
+    #[test]
+    fn apps_script_fences_use_javascript_colours() {
+        let code = "function onOpen() { SpreadsheetApp.getUi(); }";
+        for info in ["gs", "appsscript", "google-apps-script"] {
+            assert_eq!(tokens(code, info, false), tokens(code, "js", false));
+        }
     }
 
     #[test]

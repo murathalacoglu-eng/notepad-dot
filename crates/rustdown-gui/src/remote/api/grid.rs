@@ -1,6 +1,8 @@
 //! Visual Studio / DataGridView-inspired crisp panels, tabs, badges, and bordered tables.
 use crate::ui_style::fluent;
-use egui::{Align, Color32, CornerRadius, Frame, Layout, Margin, Rect, RichText, Sense, Stroke, Ui};
+use egui::{
+    Align, Color32, CornerRadius, Frame, Layout, Margin, Rect, RichText, Sense, Stroke, Ui,
+};
 
 pub(super) struct Palette {
     pub surface: Color32,
@@ -96,7 +98,11 @@ pub(super) fn tab_strip(ui: &mut Ui, index: &mut usize, items: &[&str]) {
                                 .fill(fill)
                                 .stroke(Stroke::new(
                                     1.,
-                                    if active { p.border } else { Color32::TRANSPARENT },
+                                    if active {
+                                        p.border
+                                    } else {
+                                        Color32::TRANSPARENT
+                                    },
                                 ))
                                 .corner_radius(CornerRadius {
                                     nw: 3,
@@ -121,11 +127,8 @@ pub(super) fn tab_strip(ui: &mut Ui, index: &mut usize, items: &[&str]) {
                 })
                 .response;
             let bottom = row.rect.bottom();
-            ui.painter().hline(
-                ui.max_rect().x_range(),
-                bottom,
-                Stroke::new(1., p.border),
-            );
+            ui.painter()
+                .hline(ui.max_rect().x_range(), bottom, Stroke::new(1., p.border));
         });
 }
 
@@ -145,7 +148,11 @@ pub(super) fn badge(ui: &mut Ui, text: &str, color: Color32) {
 /// Compact square action button (e.g. row delete `×`).
 pub(super) fn square_button(ui: &mut Ui, label: &str, hover: &str, danger: bool) -> bool {
     let p = Palette::from_ui(ui);
-    let color = if danger { p.err } else { ui.visuals().text_color() };
+    let color = if danger {
+        p.err
+    } else {
+        ui.visuals().text_color()
+    };
     ui.add(
         egui::Button::new(RichText::new(label).color(color))
             .min_size(egui::vec2(24., 22.))
@@ -162,20 +169,33 @@ pub(super) struct Col {
     pub right: bool,
 }
 
-/// Draw a bordered DataGridView header row and return resolved column X ranges.
+/// Draw a bordered `DataGridView` header row and return resolved column X ranges.
 pub(super) fn header_row(ui: &mut Ui, cols: &[Col]) -> Vec<(f32, f32)> {
     let p = Palette::from_ui(ui);
     let total = ui.available_width().max(200.);
-    let fixed: f32 = cols.iter().take(cols.len().saturating_sub(1)).map(|c| c.width).sum();
+    let fixed: f32 = cols
+        .iter()
+        .take(cols.len().saturating_sub(1))
+        .map(|c| c.width)
+        .sum();
     let last_w = (total - fixed).max(cols.last().map_or(80., |c| c.width));
     let (rect, _) = ui.allocate_exact_size(egui::vec2(total, 26.), Sense::hover());
-    let painter = ui.painter();
+    let painter = ui.painter().clone();
     painter.rect_filled(rect, 0., p.header);
-    painter.rect_stroke(rect, 0., Stroke::new(1., p.border), egui::StrokeKind::Inside);
+    painter.rect_stroke(
+        rect,
+        0.,
+        Stroke::new(1., p.border),
+        egui::StrokeKind::Inside,
+    );
     let mut ranges = Vec::with_capacity(cols.len());
     let mut x = rect.left();
     for (i, col) in cols.iter().enumerate() {
-        let w = if i + 1 == cols.len() { last_w } else { col.width };
+        let w = if i + 1 == cols.len() {
+            last_w
+        } else {
+            col.width
+        };
         let cell = Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(w, rect.height()));
         if i > 0 {
             painter.vline(x, rect.y_range(), Stroke::new(1., p.border));
@@ -186,16 +206,19 @@ pub(super) fn header_row(ui: &mut Ui, cols: &[Col]) -> Vec<(f32, f32)> {
         } else {
             Layout::left_to_right(Align::Center)
         };
-        ui.scope_builder(egui::UiBuilder::new().max_rect(inner).layout(layout), |ui| {
-            ui.add(egui::Label::new(RichText::new(col.title).small().strong()).truncate());
-        });
+        ui.scope_builder(
+            egui::UiBuilder::new().max_rect(inner).layout(layout),
+            |ui| {
+                ui.add(egui::Label::new(RichText::new(col.title).small().strong()).truncate());
+            },
+        );
         ranges.push((x, x + w));
         x += w;
     }
     ranges
 }
 
-/// Draw one bordered DataGridView data row with alternating fill, hover highlight,
+/// Draw one bordered `DataGridView` data row with alternating fill, hover highlight,
 /// vertical cell dividers, and click response.
 pub(super) fn data_row(
     ui: &mut Ui,
@@ -206,13 +229,11 @@ pub(super) fn data_row(
 ) -> egui::Response {
     let p = Palette::from_ui(ui);
     let left = ranges.first().map_or(0., |r| r.0);
-    let right = ranges.last().map_or(ui.available_width(), |r| r.1);
-    let (rect, resp) = ui.allocate_exact_size(
-        egui::vec2((right - left).max(100.), height),
-        Sense::click(),
-    );
+    let right = ranges.last().map_or_else(|| ui.available_width(), |r| r.1);
+    let (rect, resp) =
+        ui.allocate_exact_size(egui::vec2((right - left).max(100.), height), Sense::click());
     let fill = fluent::row_fill(ui.visuals(), false, resp.hovered(), odd);
-    let painter = ui.painter();
+    let painter = ui.painter().clone();
     painter.rect_filled(rect, 0., fill);
     // Crisp DataGridView outer left/right/bottom border.
     painter.hline(rect.x_range(), rect.bottom(), Stroke::new(1., p.grid));

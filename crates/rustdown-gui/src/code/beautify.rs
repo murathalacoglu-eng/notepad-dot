@@ -47,7 +47,7 @@ fn invalid() -> String {
 
 fn parser(lang: &str) -> Option<&'static str> {
     Some(match lang {
-        "JavaScript" => "babel",
+        "JavaScript" | "Google Apps Script" => "babel",
         "TypeScript" | "TSX" => "typescript",
         "JSONC" => "jsonc",
         "SQL" => "sql",
@@ -204,7 +204,14 @@ impl Work {
         if self.parser == "native"
             || matches!(
                 self.lang,
-                "PHP" | "HTML" | "XML" | "JavaScript" | "TypeScript" | "TSX" | "CSS"
+                "PHP"
+                    | "HTML"
+                    | "XML"
+                    | "JavaScript"
+                    | "Google Apps Script"
+                    | "TypeScript"
+                    | "TSX"
+                    | "CSS"
             )
         {
             if self.parser != "native" && (save || self.selection.iter().all(|(r, _)| r.is_empty()))

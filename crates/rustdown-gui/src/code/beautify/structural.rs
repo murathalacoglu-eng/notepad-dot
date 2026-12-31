@@ -408,7 +408,7 @@ pub(super) fn flat(lang: &str, text: &str, style: Style) -> Option<String> {
     }
     let source = match lang {
         "PHP" => text.trim().strip_prefix("<?php")?.trim(),
-        "JavaScript" | "TypeScript" if style.prettier.semi => text.trim(),
+        "JavaScript" | "Google Apps Script" | "TypeScript" if style.prettier.semi => text.trim(),
         _ => return None,
     };
     if source.is_empty()

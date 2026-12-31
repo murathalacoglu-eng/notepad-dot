@@ -107,6 +107,10 @@ fn real_formats_are_stable() {
             "<?php if($aktif){ ?><div><script>const fiyat=100;</script><style>.menu{color:red}</style></div><?php } ?>",
         ),
         ("JavaScript", "function sum(a,b){return a+b;}"),
+        (
+            "Google Apps Script",
+            "function onOpen(){SpreadsheetApp.getUi();}",
+        ),
         ("SQL", "select id,name from users where name='Ä  İ'"),
         ("CSS", ".menu{color:red}"),
         ("HTML", "<html><body><div><p>text</p></div></body></html>"),

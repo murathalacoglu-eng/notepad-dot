@@ -26,10 +26,28 @@
 | F8 / Shift+F8 | Sonraki / önceki soruna geç. |
 | Ctrl+F2 / Ctrl+Shift+L | Tüm metin eşleşmelerini birlikte düzenle. Kapsam ayrımı yapmaz. |
 | Ctrl+Alt+B | İmlecin bulunduğu bloğu katla veya aç. Soldaki ok aynı işi yapar. |
-| ± | Kaydedilmiş sürümle farkları göster. Kenar çizgisinden tek bir değişikliği geri al. |
-| Alt çubuktaki dil adı | Bu sekmenin dilini seç, uzantı için hatırla veya otomatik algılamaya dön. |
+| ± | Kaydedilmiş sürümle farkları göster. Bir değişikliği geri almak için yanındaki ↶ simgesini kullan. Yeni satırlar bu listede görünür, editör kenarında işaretlenmez. |
+| Alt çubuktaki dil adı | Belgeye özel dil seç, aynı uzantıdaki dosyalar için varsayılanı belirle veya otomatik algılamaya dön. |
 
 Alt çubuktaki dil menüsünden otomatik önerileri, satır numaralarını ve üst konum çubuğunu yönetebilirsin.
+
+### Dosya türü ve dil seçimi
+
+Notlar'da **+** ile oluşturulan not uzantısız başlar. **F2** ile tam adını yaz. Örneğin `TatilUygula.gs` Google Apps Script, `sayfa.html` HTML, `Toplantı.md` Markdown olarak açılır. Uzantıyı silersen uygulama kendiliğinden `.md` eklemez. Eski `TatilUygula.gs.md` gibi kod notları diskteki gerçek adlarıyla görünür. Editör bu notları renklendirirken içteki tanınan kod uzantısını kullanır. Bu kural Notlar klasörü dışındaki Markdown dosyalarını etkilemez.
+
+Klasörler ve FTP/SFTP'de uzun dosya adları kısaltılırken uzantı görünür tutulur. Uzantılar gizliyse görünüm seçeneklerinden **Dosya uzantıları** kutusunu işaretle.
+
+Dosya açıldığında editör uzantıyı tanır. Örneğin `.html` ve `.htm` HTML olarak, `.md` Markdown olarak açılır. Yeni, isimsiz bir belgede `<!doctype html>` veya `<html>` ile başlayan içerik de HTML olarak tanınır.
+
+- **Belgeye özel seçim** için alt çubukta dil adına tıkla ve dili seç. Örneğin yalnızca `şablon.txt` için HTML seçebilirsin. Aynı dosyayı yeniden açtığında seçim hatırlanır. İsimsiz sekmeler de oturumla veya Ctrl+Shift+T ile geri geldiğinde dilini korur.
+- **Otomatik algıla** seçeneği o dosyaya özel tercihi kaldırır. Varsa uzantı için belirlediğin varsayılan kullanılır.
+- **Hatırla** geçerli dili aynı uzantıya sahip diğer dosyalar için de varsayılan yapar. **Sıfırla** bu uzantı ayarını kaldırır.
+
+### Google Apps Script
+
+`.gs` dosyaları otomatik renklendirilir. Boş bir sekmeye `SpreadsheetApp.getActiveSheet()` gibi tanınan bir servis çağrısı yapıştırırsan editör dili algılayabilir. Gerekirse alt çubuktan **Google Apps Script** seç. Elle seçtiğin dil yapıştırma sırasında korunur.
+
+`SpreadsheetApp.` veya `GmailApp.` yazıp önerilerden birini **Tab** ile tamamlayabilirsin. Öneriler sık kullanılan servis çağrılarını kapsar. Kodu biçimlendirmek için **Alt+F6** kullan. Markdown içinde kod bloğunun dilini `gs` olarak belirt.
 
 ## Dil destek tablosu
 

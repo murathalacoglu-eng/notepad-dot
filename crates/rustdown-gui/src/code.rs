@@ -34,6 +34,7 @@ type Span = std::ops::Range<usize>;
 pub(crate) struct Settings {
     pub(crate) formatting: beautify::Preferences,
     pub associations: BTreeMap<String, String>,
+    pub(crate) file_languages: BTreeMap<String, String>,
     pub hide_numbers: bool,
     pub disable_auto: bool,
     pub hide_path: bool,
@@ -42,7 +43,8 @@ pub(crate) struct Settings {
 #[derive(Default)]
 pub(crate) struct Local {
     pub(crate) chunks: crate::editor::Chunks,
-    lang: Option<&'static str>,
+    pub(crate) lang: Option<&'static str>,
+    legacy_note_key: Option<String>,
     pub(crate) report: Option<Arc<Report>>,
     fields: Vec<Span>,
     field: usize,
@@ -78,7 +80,83 @@ pub(crate) fn known_code_file(path: &Path) -> bool {
         "Text" | "Markdown"
     )
 }
+pub(crate) fn registered_language(choice: &str) -> Option<&'static str> {
+    language::LANGS
+        .iter()
+        .find(|(name, _)| *name == choice)
+        .map(|&(name, _)| name)
+}
+
 impl Tab {
+    // Lookups run during drawing. Never resolve links or touch the disk here.
+    fn language_file_key(&self) -> Option<String> {
+        if let Some(o) = &self.remote {
+            return Some(format!("remote:{}:{}", o.account, o.path));
+        }
+        self.doc.path.as_deref().map(Self::local_language_key)
+    }
+
+    fn local_language_key(path: &Path) -> String {
+        let mut name = crate::explorer_fs::display_path(path);
+        if cfg!(windows) {
+            name = name.replace('/', "\\").to_lowercase();
+        }
+        name
+    }
+
+    // Older Notes appended ".md" even when the user typed a code suffix.
+    // Keep the actual path for saving, backups and display.
+    pub(crate) fn refresh_note_key(&mut self) {
+        self.code.legacy_note_key = self
+            .doc
+            .path
+            .as_deref()
+            .filter(|path| crate::is_markdown_path(path))
+            .and_then(Path::file_stem)
+            .map(Path::new)
+            .filter(|stem| stem.extension().is_some())
+            .map(language::key)
+            .filter(|key| language::by_key(key).is_some() && self.is_note());
+    }
+
+    pub(crate) fn renamed_document(&mut self, old: &Path, settings: &mut Settings) {
+        let Some(new) = self.doc.path.as_deref() else {
+            return;
+        };
+        let old_key = Self::local_language_key(old);
+        let new_key = Self::local_language_key(new);
+        let previous = settings.file_languages.remove(&old_key);
+        if language::key(old) == language::key(new) {
+            if let Some(choice) = previous {
+                settings.file_languages.insert(new_key, choice);
+            }
+        } else {
+            settings.file_languages.remove(&new_key);
+            self.code.lang = None;
+        }
+        self.refresh_note_key();
+        self.code.report = None;
+        self.code.chunks = crate::editor::Chunks::default();
+        self.local.folds.clear();
+        self.doc.clear_editor_caches();
+    }
+
+    pub(crate) fn selected_extension(&self) -> Option<&'static str> {
+        let lang = self.code.lang?;
+        let (_, keys) = language::LANGS.iter().find(|(name, _)| *name == lang)?;
+        keys.split_ascii_whitespace().next()
+    }
+
+    pub(crate) fn adopt_file_extension(&mut self) {
+        self.refresh_note_key();
+        if self.code.lang.is_some() && language::by_key(&self.key()).is_some() {
+            self.code.lang = None;
+            self.code.report = None;
+            self.doc.clear_editor_caches();
+            self.local.folds.clear();
+        }
+    }
+
     pub(crate) fn code_path(&self) -> Option<&Path> {
         self.remote
             .as_ref()
@@ -86,20 +164,36 @@ impl Tab {
             .or(self.doc.path.as_deref())
     }
     pub(crate) fn key(&self) -> String {
+        if self.remote.is_none()
+            && let Some(key) = &self.code.legacy_note_key
+        {
+            return key.clone();
+        }
         self.code_path().map(language::key).unwrap_or_default()
     }
     pub(crate) fn syntax(&self, prefs: &Settings) -> &'static str {
         if let Some(lang) = self.code.lang {
             return lang;
         }
-        let key = self.key();
-        if let Some(choice) = prefs.associations.get(&key)
-            && let Some((lang, _)) = language::LANGS.iter().find(|(name, _)| *name == choice)
+        if self.code_path().is_none() {
+            return if language::html_document(&self.doc.text) {
+                "HTML"
+            } else {
+                "Markdown"
+            };
+        }
+        if !prefs.file_languages.is_empty()
+            && let Some(id) = self.language_file_key()
+            && let Some(choice) = prefs.file_languages.get(&id)
+            && let Some(lang) = registered_language(choice)
         {
             return lang;
         }
-        if self.code_path().is_none() {
-            return "Markdown";
+        let key = self.key();
+        if let Some(choice) = prefs.associations.get(&key)
+            && let Some(lang) = registered_language(choice)
+        {
+            return lang;
         }
         language::detect(&key, &self.doc.text)
     }
@@ -212,6 +306,41 @@ impl RustdownApp {
             }
         });
     }
+    pub(crate) fn detect_pasted_script(&mut self, text: &str) {
+        let tab = self.tab();
+        if tab.code.lang.is_none()
+            && tab.code_path().is_none()
+            && tab.doc.text.is_empty()
+            && self.language() == "Markdown"
+            && language::apps_script_paste(text)
+        {
+            self.choose_language(Some("Google Apps Script"));
+        }
+    }
+    pub(crate) fn remember_tab_language(&mut self, index: usize) {
+        let tab = &self.tabs[index];
+        if let Some(lang) = tab.code.lang
+            && let Some(id) = tab.language_file_key()
+        {
+            self.code
+                .settings
+                .file_languages
+                .insert(id, lang.to_owned());
+        }
+    }
+
+    fn select_document_language(&mut self, lang: Option<&'static str>) {
+        self.choose_language(lang);
+        if self.tab().code_path().is_some() {
+            if lang.is_some() {
+                self.remember_tab_language(self.active);
+            } else if let Some(id) = self.tab().language_file_key() {
+                self.code.settings.file_languages.remove(&id);
+            }
+            self.save_preferences();
+        }
+    }
+
     fn choose_language(&mut self, lang: Option<&'static str>) {
         let tab = self.tab_mut();
         tab.local.folds.clear();

@@ -10,6 +10,7 @@ impl Remote {
         let book = &mut self.work.book;
         let keep = |p: &String| p == g || !within(g, p);
         match i {
+            super::GIT => {}
             FTP => {
                 g.clone_into(&mut self.ftp_panel.selected);
                 book.ftp_groups.closed.retain(keep);
@@ -378,6 +379,22 @@ impl Remote {
         self.work.organizer.prompt = Some((i, action, value, focus));
         true
     }
+}
+#[test]
+fn folders_created_in_git_are_shared_with_ftp_and_ssh() -> Result<()> {
+    let mut r = Remote::default();
+    r.work.book.sync_directory();
+    r.edit_directory(super::GIT, Action::New(String::new()), "Firma")?;
+    r.edit_directory(super::GIT, Action::New("Firma".into()), "Web")?;
+    let initial = r.git_groups(&[])?;
+    assert!(r.work.book.ftp_groups.folders.contains("Firma/Web"));
+    assert!(r.work.book.ssh_groups.folders.contains("Firma/Web"));
+    r.edit_directory(SSH, Action::Rename("Firma".into()), "Ofis")?;
+    assert_eq!(r.git_groups(&[])?["Ofis/Web"], initial["Firma/Web"]);
+    r.edit_directory(super::GIT, Action::Remove("Ofis".into()), "")?;
+    assert!(r.work.book.ftp_groups.folders.contains("Web"));
+    assert_eq!(r.git_groups(&[])?["Web"], initial["Firma/Web"]);
+    Ok(())
 }
 #[test]
 fn folder_commands_keep_accounts_and_restore_after_undo() -> Result<()> {

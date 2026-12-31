@@ -6,7 +6,9 @@ use crate::remote::Remote;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 mod panel;
-pub(in crate::remote) use panel::{Organizer, drag_api, new_root};
+pub(in crate::remote) use panel::{
+    Organizer, drag_api, git_commands, git_folder, git_new, git_root_target, new_root, sort_groups,
+};
 pub(crate) use panel::{drag_account, folder, folder_color, scroll_drag, sort_paths, visible};
 #[cfg(test)]
 mod tests;
@@ -45,6 +47,32 @@ fn valid(g: &str) -> bool {
         && g == clean_group(g)
         && g.split('/')
             .all(|n| !matches!(n, "." | "..") && !n.chars().any(char::is_control))
+}
+impl Remote {
+    pub(in crate::remote) fn git_groups(
+        &mut self,
+        paths: &[String],
+    ) -> Result<BTreeMap<String, String>> {
+        let old = self.work.book.directory.clone();
+        let mut known = old.mapping();
+        for path in paths {
+            if valid(path) {
+                self.work.book.directory.insert(path, &mut known);
+            }
+        }
+        if old != self.work.book.directory && !self.save() {
+            self.work.book.directory = old;
+            return Err(self.message.clone());
+        }
+        Ok(self
+            .work
+            .book
+            .directory
+            .nodes
+            .iter()
+            .map(|(path, n)| (path.clone(), n.id.clone()))
+            .collect())
+    }
 }
 #[derive(Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]

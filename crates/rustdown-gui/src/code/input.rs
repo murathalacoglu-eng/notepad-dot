@@ -121,7 +121,7 @@ pub(crate) fn paint(
         }
     }
     for h in &report.changes {
-        if h.new.end < first || h.new.start > last {
+        if h.old.is_empty() || h.new.end < first || h.new.start > last {
             continue;
         }
         let y = point(byte_to_char(s, h.new.start)).top();
@@ -137,9 +137,7 @@ pub(crate) fn paint(
             egui::pos2(origin.x - 7., y),
             egui::pos2(origin.x - 2., b.max(y + 6.)),
         );
-        let color = if h.old.is_empty() {
-            Color32::from_rgb(49, 177, 112)
-        } else if h.new.is_empty() {
+        let color = if h.new.is_empty() {
             Color32::from_rgb(226, 81, 81)
         } else {
             Color32::from_rgb(69, 157, 225)
@@ -279,7 +277,8 @@ fn snippets(lang: &str) -> &'static [(&'static str, &'static str)] {
             ),
             ("if", "if («condition») {\n    «code»\n}"),
         ],
-        "JavaScript" | "TypeScript" | "TSX" | "Java" | "C#" | "C" | "C++" => &[
+        "JavaScript" | "Google Apps Script" | "TypeScript" | "TSX" | "Java" | "C#" | "C"
+        | "C++" => &[
             ("if", "if («condition») {\n    «code»\n}"),
             (
                 "for",
@@ -367,7 +366,15 @@ impl RustdownApp {
         let lang = super::php::context(self.language(), s, at, report);
         let php = lang == "PHP";
         let variable = php && query.starts_with('$');
-        let scoped = php && member;
+        let service = if lang == "Google Apps Script" && member {
+            s[..r.start].strip_suffix('.').and_then(|prefix| {
+                let name = &prefix[word(prefix, prefix.len())];
+                language::APPS_SERVICES.iter().find(|(svc, _)| *svc == name)
+            })
+        } else {
+            None
+        };
+        let scoped = php && member || service.is_some();
         if !manual
             && (php && super::php::in_literal(s, r.start)
                 || !php
@@ -401,6 +408,14 @@ impl RustdownApp {
         };
         if php {
             super::php::complete(s, &r, &query, &mut add);
+        } else if let Some((service, methods)) = service {
+            for method in methods.split_ascii_whitespace() {
+                add(method, method, service);
+            }
+        } else if lang == "Google Apps Script" && !member {
+            for (name, _) in language::APPS_SERVICES {
+                add(name, name, lang);
+            }
         }
         if !scoped && let Some(list) = self.code.settings.formatting.snippets.get(lang) {
             for (name, body) in list {

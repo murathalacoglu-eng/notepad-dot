@@ -30,7 +30,7 @@ impl Snapshot {
             if tab.connection.is_some()
                 || tab.is_preview_tab()
                 || tab.media.is_some()
-                || (doc.path.is_none() && doc.text.is_empty())
+                || (doc.path.is_none() && doc.text.is_empty() && tab.code.lang.is_none())
             {
                 continue;
             }
@@ -162,6 +162,7 @@ fn portable_session_recovers_changed_and_missing_files_without_touching_them() -
     for name in ["file.txt", "missing.txt"] {
         let mut tab = Tab::default();
         tab.init_document(Some(dir.path().join(name)), "original".into(), None);
+        tab.code.lang = Some("HTML");
         tabs.push(tab);
     }
     assert!(Snapshot::capture(&tabs, 1, 2).is_err());
@@ -173,6 +174,7 @@ fn portable_session_recovers_changed_and_missing_files_without_touching_them() -
     for tab in restored {
         assert!(tab.doc.path.is_none() && tab.doc.dirty);
         assert_eq!(tab.doc.text.as_str(), "original");
+        assert_eq!(tab.code.lang, Some("HTML"));
     }
     assert_eq!(fs::read_to_string(&external)?, "different");
     assert!(!dir.path().join("missing.txt").exists());

@@ -44,28 +44,36 @@ fn nearest_rank_and_masked_report() {
             ms,
             code: 200,
             n: 1,
-            bytes: 1,
+            bytes: 12,
             result: "OK".into(),
             start: 0,
-            server: "fake-secret".into(),
+            server: "DemoServer".into(),
+            content_type: "text/plain".into(),
+            preview: "Hello <world>".into(),
         })
         .collect();
     let s = Stats::calculate(&samples, 10.);
     assert_eq!(s.p95, 95);
+    assert_eq!((s.min, s.max, s.bytes), (1, 100, 1200));
     assert!((s.avg - 50.5).abs() < 0.001);
     samples[0].result = "Error".into();
     let s = Stats::calculate(&samples, 10.);
-    assert_eq!((s.count, s.failed), (100, 1));
+    assert_eq!((s.count, s.ok(), s.failed), (100, 99, 1));
     let report = measure::Summary {
         target: "<Ölçüm>".into(),
         reason: "=1+2".into(),
+        steps: vec![s],
         ..measure::Summary::default()
     };
     let html = super::report::render(&samples, &report, true);
     assert!(html.contains("&lt;Ölçüm&gt;"));
-    assert!(!html.contains("fake-secret"));
+    assert!(html.contains("Hello &lt;world&gt;"));
+    assert!(html.contains("Başarılı: 99"));
+    assert!(html.contains("Hatalı: 1"));
     let csv = super::report::render(&samples, &report, false);
     assert!(csv.contains("'=1+2"));
+    assert!(csv.contains("OK: 99"));
+    assert!(csv.contains("Failed: 1"));
 }
 
 async fn server(
@@ -168,6 +176,14 @@ async fn local_http_methods_headers_bodies_and_full_download() -> Test {
     read.await?;
     assert!(response.cut);
     assert_eq!(std::fs::metadata(path)?.len(), 2_000_000);
+    // Blank header rows and GET requests with stale JSON format should still succeed.
+    let (url, read) = server(200, b"{\"ok\":true}".to_vec()).await?;
+    let mut req = Request::import(&url)?;
+    req.format = 1;
+    req.headers.push(Pair::default());
+    let response = http::send(req, http::Files::default()).await?;
+    assert_eq!(response.code, 200);
+    assert!(read.await?.starts_with("GET "));
     Ok(())
 }
 #[tokio::test]

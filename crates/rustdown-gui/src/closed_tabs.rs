@@ -25,6 +25,7 @@ enum Source {
     },
 }
 struct Entry {
+    language: Option<&'static str>,
     index: usize,
     mode: Mode,
     source: Source,
@@ -78,6 +79,7 @@ impl ClosedTabs {
             }
         };
         self.entries.push(Entry {
+            language: tab.code.lang,
             index,
             mode: tab.mode,
             source,
@@ -153,6 +155,7 @@ impl RustdownApp {
                     t
                 }
             };
+            tab.code.lang = entry.language;
             tab.mode = entry.mode;
             if self.tabs.len() == 1
                 && self.closed_tabs.placeholder == Some(self.tab().id)
@@ -210,6 +213,7 @@ mod tests {
     fn cancelled_close_preserves_history_and_untitled_recovers_in_memory() {
         let mut app = RustdownApp::default();
         let id = app.tab().id;
+        app.tab_mut().code.lang = Some("HTML");
         app.tab_mut().doc.text = Arc::new("Deneme 📝".into());
         app.tab_mut().note_text_changed(false);
         app.request_close_tab(id);
@@ -221,6 +225,7 @@ mod tests {
         app.reopen_closed_tab();
         assert_eq!(app.tabs.len(), 1);
         assert_eq!(app.tab().doc.text.as_str(), "Deneme 📝");
+        assert_eq!(app.language(), "HTML");
         assert!(app.tab().doc.dirty);
         assert!(!app.closed_tabs.available());
     }

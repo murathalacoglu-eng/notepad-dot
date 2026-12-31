@@ -152,7 +152,11 @@ impl Service {
             recv,
             uri,
             version: 0,
-            lang: lang.to_lowercase(),
+            lang: if lang == "Google Apps Script" {
+                "javascript".into()
+            } else {
+                lang.to_lowercase()
+            },
             text: Arc::default(),
             id: 1,
             ready: false,

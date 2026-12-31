@@ -134,6 +134,86 @@ fn report(lang: &'static str, s: &str) -> Report {
     Report::build(source.clone(), source, lang, None)
 }
 #[test]
+fn new_lines_remain_in_diff_without_a_gutter_bar() {
+    let text = "<html>\n</html>";
+    let ctx = egui::Context::default();
+    assert!(crate::ui_style::configure_fonts(&ctx).is_ok());
+    for (base, expect_bar) in [("", false), ("<div>\n</div>", true)] {
+        let report = Report::build(Arc::new(text.into()), Arc::new(base.into()), "HTML", None);
+        assert_eq!(report.changes.len(), 1);
+        let output = ctx.run(crate::diagnostics::diagnostics_raw_input(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let mut value = text.to_owned();
+                let mut edit = egui::TextEdit::multiline(&mut value).show(ui);
+                input::paint(ui, &mut edit, &report, &[], false);
+            });
+        });
+        let has_bar = output.shapes.iter().any(|s| {
+            matches!(&s.shape,
+            egui::Shape::Rect(rect) if rect.fill == Color32::from_rgb(49, 177, 112)
+                || rect.fill == Color32::from_rgb(69, 157, 225))
+        });
+        assert_eq!(has_bar, expect_bar, "{:?}", report.changes);
+    }
+}
+
+#[test]
+fn apps_script_highlights_and_completes_service_calls() {
+    let lang = "Google Apps Script";
+    let source = "function onOpen() { const sayfa = SpreadsheetApp.getActiveSheet(); }";
+    let r = report(lang, source);
+    assert!(r.tree.is_some() && r.errors.is_empty());
+    for (name, kind) in [
+        ("function", Kind::Key),
+        ("SpreadsheetApp", Kind::Name),
+        ("getActiveSheet", Kind::Function),
+    ] {
+        assert!(
+            r.tokens
+                .iter()
+                .any(|t| &source[t.r.clone()] == name && t.kind == kind),
+            "{name}"
+        );
+    }
+    for (prefix, completed) in [
+        ("Spreadsh", "SpreadsheetApp"),
+        (
+            "SpreadsheetApp.getActiveSh",
+            "SpreadsheetApp.getActiveSheet",
+        ),
+        ("GmailApp.sendE", "GmailApp.sendEmail"),
+    ] {
+        let (mut app, ctx) = editor(lang, prefix);
+        app.select_in_editor(&ctx, prefix.len()..prefix.len());
+        app.suggest(&ctx, false);
+        frame(&mut app, &ctx, vec![key(Key::Tab)]);
+        assert_eq!(app.tab().doc.text.as_str(), completed);
+    }
+}
+#[test]
+fn apps_script_paste_respects_markdown_and_explicit_language() {
+    let source = "function onOpen() { SpreadsheetApp.getUi(); }";
+    assert!(!language::apps_script_paste("// SpreadsheetApp.getUi()"));
+    assert!(!language::apps_script_paste(
+        "~~~gs\nSpreadsheetApp.getUi()\n~~~"
+    ));
+    assert!(!language::apps_script_paste(
+        "const text = 'GmailApp.search()';"
+    ));
+    assert!(!language::apps_script_paste("A note\nLogger.log('test');"));
+    assert!(language::apps_script_paste(
+        "// örnek\nconst ss = SpreadsheetApp.getActiveSpreadsheet();"
+    ));
+    for (choice, expected) in [(None, "Google Apps Script"), (Some("Markdown"), "Markdown")] {
+        let (mut app, ctx) = editor("Markdown", "");
+        app.choose_language(choice);
+        app.select_in_editor(&ctx, 0..0);
+        frame(&mut app, &ctx, vec![Event::Paste(source.into())]);
+        assert_eq!(app.tab().doc.text.as_str(), source);
+        assert_eq!(app.language(), expected);
+    }
+}
+#[test]
 fn grammar_and_incremental_repairs() {
     for (lang, source) in [
         ("PHP", "<?php function sum($a, $b) { return $a + $b; }"),
@@ -191,12 +271,67 @@ fn mixed_file_and_lexer_ranges_are_correct() {
     assert!(report("JavaScript", &"x".repeat(70000)).reduced);
 }
 #[test]
+fn reopening_uses_each_files_own_language() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let mut app = RustdownApp::default();
+    for (name, lang) in [
+        ("sayfa.HTML", "HTML"),
+        ("a.htm", "HTML"),
+        ("a.js", "JavaScript"),
+        ("a.css", "CSS"),
+        ("a.php", "PHP"),
+        ("a.gs", "Google Apps Script"),
+        ("a.py", "Python"),
+        ("a.sql", "SQL"),
+        ("a.json", "JSON"),
+        ("a.md", "Markdown"),
+        ("a.txt", "Text"),
+    ] {
+        let path = dir.path().join(name);
+        std::fs::write(&path, "<html>")?;
+        app.open_path(path);
+        assert_eq!(app.language(), lang, "{name}");
+    }
+    let file = dir.path().join("a.txt");
+    app.select_document_language(Some("HTML"));
+    let saved = toml::to_string(&app.code.settings)?;
+    let mut fresh = RustdownApp::default();
+    fresh.code.settings = toml::from_str(&saved)?;
+    fresh.open_path(crate::tab::canonical_path(&file));
+    assert_eq!(fresh.language(), "HTML");
+    assert!(fresh.coding());
+    fresh.open_path(dir.path().join("b.txt"));
+    assert_eq!(fresh.language(), "Text");
+    fresh.open_path(file);
+    fresh.select_document_language(None);
+    assert_eq!(fresh.language(), "Text");
+    assert!(fresh.code.settings.file_languages.is_empty());
+    Ok(())
+}
+
+#[test]
+fn unnamed_html_and_changes_to_a_known_extension() {
+    let mut app = RustdownApp::default();
+    app.tab_mut().doc.text = Arc::new("\u{feff}  <HTML lang=\"tr\">".into());
+    assert_eq!(app.language(), "HTML");
+    app.tab_mut().doc.text = Arc::new("<html-example>".into());
+    assert_eq!(app.language(), "Markdown");
+    app.select_document_language(Some("HTML"));
+    assert_eq!(app.tab().selected_extension(), Some("html"));
+    app.tab_mut().doc.path = Some("script.JS".into());
+    app.tab_mut().adopt_file_extension();
+    assert_eq!(app.language(), "JavaScript");
+}
+
+#[test]
 fn extensions_bare_names_and_unicode() {
     for (path, expected) in [
         (".env.production", "dotenv"),
         ("Dockerfile", "Dockerfile"),
         ("Örnek.PHP", "PHP"),
         ("index.jsx", "JavaScript"),
+        ("İşlem.GS", "Google Apps Script"),
+        ("appsscript.json", "JSON"),
         ("nginx.conf", "Nginx"),
         ("app.tsx", "TSX"),
         ("README", "Text"),

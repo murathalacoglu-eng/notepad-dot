@@ -17,6 +17,7 @@ Windows test grubundaki `new_profile_storage_requires_a_backup_decision` bilinen
 | --- | --- |
 | app_identity.rs | Kurulu ve taşınabilir profil kökü hedefte yeniden bulunur. |
 | preferences.rs | Tercihler, dil, görünüm, kısayollar, Hızlı Erişim, geçmiş, pano ayarları ve panel düzeni tam serileştirilir. |
+| code.rs | Dosya bazında elle seçilen sözdizimi dili `code_settings.file_languages` altında şifreli tercih yedeğine girer. Yerel dosyanın yolu veya uzak hesabın kimliği ve dosya yolu aynıysa seçim yeniden kullanılır. Bu alanı içermeyen eski yedekler hedefteki seçimleri korur. |
 | explorer_ui/navigation.rs | `explorer.places` altında yerel favoriler, sıraları, adları, grupları, sabitleme, görünüm ve arama seçenekleri ile son klasörler şifreli tercih yedeğine girer. Görünüm kaydı olmayan eski yedeklerde hedefteki favoriler ve görünüm korunur. Oturumdaki geri ve ileri adımları, geçici dizin listeleri, kaydırma belleği ve erişim denetimleri taşınmaz. |
 | remote/desktop.rs | FTP, FTPS ve SFTP favori yolları ve sıraları `explorer.places.remote` alanında, adları, grupları ve sabitleme bilgisi `remote_tags` alanında hesap kimliği ve tam uzak yola göre şifreli tercih yedeğine girer. Etiket bölümü olmayan eski arşivlerde mevcut hedef bilgileri korunur. Favori düzenleyicisinde kaydedilmemiş değişiklikler, arama ve sunucu dizin listeleri geçicidir. |
 | about.rs | Yalnız ayar konumunu gösterir. |
@@ -28,19 +29,19 @@ Windows test grubundaki `new_profile_storage_requires_a_backup_decision` bilinen
 | remote/work/viewer/files.rs | VNC dosya görünümü ve uzak açılış klasörü profille taşınır. Bridge izni, kesilen öğeler, geçici kopyalar, çakışma kararları, devam eden işler, aktarılan dosyalar ve oturum günlüğü yedeklenmez. |
 | remote/work/vnc_options.rs | Genel VNC ayarları (`vnc_defaults`) ve önceki bağlantı tercihlerinin kodlama, renk, JPEG, sıkıştırma, CopyRect, başlangıç ölçeği, ekranı kaplama, zil, fare tuşları, imleçler, pano kısıtlaması, salt okunur ve paylaşımlı oturum tercihleri şifreli yedekte taşınır. Eski yedeklerde eksik tercihler varsayılanları kullanır. Fare konumu ve imleç resmi kaydedilmez. |
 | remote/work/sites.rs | Anahtar simgesiyle kaydedilen site girişleri adres, kullanıcı adı ve parolayla şifreli kasada durur. Yedek biçimi 3 bu girişleri taşır. 1 ve 2 sürümleri yüklenirken hedefin site girişleri korunur. Düz metin bağlantı listesine eklenmez. |
-| remote/jobs.rs | Görevler, Git, CMD komutları, DB yedek planları ve çalışma geçmişi taşınır. Harici SQL arşivlerinin silme listesi yeni makinede sıfırlanır. |
+| remote/jobs.rs | Görevler, Git projeleri, ortak klasör kimlikleri, bağımsız indirme ve gönderme zamanları, CMD komutları, DB yedek planları ve çalışma geçmişi taşınır. Zamanlamaların geri açılması seçilmedikçe iki Git yönü de kapalı kalır. Harici SQL arşivlerinin silme listesi yeni makinede sıfırlanır. |
 | remote/jobs/transfer.rs | Şifreli taşıma, bekleyen işlem ve önceki profil. İç içe yedek oluşturulmaz. |
 | remote/recovery.rs | FTP kayıt kurtarma metinleri ve karakter kodlaması taşınır. |
 | remote/server/conflict.rs | Uygulamanın sakladığı aktarım kopyaları taşınır. |
 | remote/ui.rs | Aktarım kopyaları klasörünü açar. |
 | network.rs | Ağ envanteri, tercihler ve geçmiş SQLite anlık kopyasıyla taşınır. |
 | network/insight.rs | Windows bağlantı noktalarını okur. Sistem kaydı taşınmaz. |
-| notes.rs | Notlar birleştirilir. Aynı adlı farklı içerikler ayrı tutulur. |
+| notes.rs | Uzantısız notlar, Markdown, desteklenen metin ve kod notları (örneğin `.gs`, `.html`) tam dosya adlarıyla şifreli yedeğe alınır. Önceki `.md` dosyaları korunur. Geri yüklemede notlar birleştirilir ve aynı adlı farklı içerikler ayrı tutulur. |
 | sheets/model.rs | Sütun başlığı, türü, genişliği ve hücre formülleri tablo verisiyle saklanır. Hücre biçimi için eklenen isteğe bağlı `style` alanı eksikse varsayılan biçim uygulanır. Eski tablo dosyaları açılabilir. |
 | sheets.rs, sheets/store.rs, sheets/access.rs, sheets/protection.rs | `Notes/*.nptab` sürüm 1 ve `Notes/*.table` sürüm 2 SQLite tabloları okuma kilidi altında şifreli notlar bölümüne kopyalanır. Sürüm 2 varsayılanında dosyanın kendi anahtarı vardır. İsteğe bağlı parola modunda anahtar Argon2 ile türetilir ve dosyaya yazılmaz. Sütunlar, satırlar ve sınırlı önceki düzenleme XChaCha20-Poly1305 ile saklanır. Parola değişikliği önceki düzenleme kaydını temizler. Parola profil yedeğine girmez. Kurtarmada kilitli tabloların biçimi ve kayıt yapısı doğrulanır, hücre doğrulaması parolayla açılışta yapılır. Eski tablolar korunur, yeni sürüme ayrı adla kaydedilir. Çakışan içerikler numaralı kopya olur. Dış dizinler profil yedeği dışında kalır. Kasa ve bağlantı alanları yalnızca profil kimliğini içerir. |
 | groups.rs, explorer.rs, remote/work.rs | Notların sanal klasörleri, kapalı dallar ve dosya adı eşleştirmeleri ayarlardaki `explorer.note_groups` içinde saklanır. İçe aktarımda aynı adlı notun yeni dosya adı kullanılır. SSH ve FTP/SFTP klasörleri, kapalı dallar ve hesap kimlikleri kasada `Book.ssh_groups` ve `Book.ftp_groups` alanlarında ayrı tutulur. Üç yapı da şifreli profil yedeğine dahildir. Grup içermeyen eski veriler ana listede açılır. Arama, seçili grup, iletişim kutusu ve sürükleme durumu geçicidir. |
 | tab.rs | Adlandırılmış geçici taslaklar notlar gibi birleştirilir. |
-| session.rs | Ana pencerenin metin sekmeleri ve kaydedilmemiş metinleri taşınır. Medya, geçici önizleme ve büyük dosya gövdeleri dışarıda kalır. |
+| session.rs | Ana pencerenin metin sekmeleri, elle seçilen dilleri ve kaydedilmemiş metinleri taşınır. Eski oturumlarda dil alanı bulunmadığında otomatik algılama kullanılır. Medya, geçici önizleme ve büyük dosya gövdeleri dışarıda kalır. |
 | spell/dictionaries.rs | Kişisel sözlük taşınır. Sistem dil paketleri ayrıca kurulur. |
 | terminal/history.rs | Uygulamanın kalıcı CMD geçmişi yeni hesapta tekrar korunur. |
 | terminal/integration.rs | CMD tercihi isteğe bağlı olarak hedefte yeniden uygulanır. Başka başlangıç komutlarının üzerine yazılmaz. |

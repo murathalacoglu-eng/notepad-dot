@@ -139,11 +139,122 @@ enum Action {
 pub(in crate::remote) fn new_root(ui: &Ui, tab: SidebarTab) {
     send(ui.ctx(), scope(tab), Action::New(String::new()));
 }
+// Git projects live in the jobs store. Folder creation, rename and deletion
+// still go through the same shared directory dialog as connection accounts.
+const GIT: usize = 8;
+pub(in crate::remote) fn git_new(ui: &Ui, parent: &str) {
+    send(ui.ctx(), GIT, Action::New(parent.into()));
+}
+// Keep the root drop target fixed above the scrolling list, only during a drag.
+pub(in crate::remote) fn git_root_target(
+    ui: &mut Ui,
+    directory: &Directory,
+    project_drag: bool,
+    width: f32,
+) -> Option<egui::Response> {
+    let folder_drag = matches!(
+        egui::DragAndDrop::payload::<Payload>(ui.ctx()).as_deref(),
+        Some(Payload::Folder(_))
+    );
+    if !project_drag && !folder_drag {
+        return None;
+    }
+    let target = ui.add_sized(
+        [width, 26.],
+        egui::Button::new("↑ Ana listeye taşı")
+            .truncate()
+            .sense(egui::Sense::hover()),
+    );
+    if folder_drag {
+        drop::target(ui, &target, GIT, "", false, directory);
+    }
+    Some(target)
+}
+pub(in crate::remote) fn git_folder(
+    ui: &mut Ui,
+    directory: &Directory,
+    g: &str,
+    closed: bool,
+    selected: bool,
+    count: usize,
+) -> egui::Response {
+    let node = directory.nodes.get(g);
+    let name = if node.is_some_and(|n| n.favorite) {
+        format!("★  {}", leaf(g))
+    } else {
+        leaf(g).to_owned()
+    };
+    let color = COLORS[usize::from(node.map_or(0, |n| n.color.min(5)))];
+    ui.data_mut(|d| d.insert_temp(Id::new("group-ink"), color));
+    let r = tree::row_detail(
+        ui,
+        tree::Node::Folder(closed),
+        g.matches('/').count(),
+        &name,
+        selected,
+        Some(&count.to_string()),
+    );
+    ui.data_mut(|d| d.remove::<Color32>(Id::new("group-ink")));
+    if r.drag_started() {
+        r.dnd_set_drag_payload(Payload::Folder(g.into()));
+    }
+    if matches!(
+        r.dnd_hover_payload::<Payload>().as_deref(),
+        Some(Payload::Folder(_))
+    ) {
+        drop::target(ui, &r, GIT, g, false, directory);
+    }
+    r
+}
+pub(in crate::remote) fn git_commands(
+    ui: &Ui,
+    directory: &Directory,
+    g: &str,
+    row: &egui::Response,
+) -> bool {
+    let mut add = false;
+    let request = |a| send(ui.ctx(), GIT, a);
+    if crate::explorer_ui::rename_key(row) {
+        request(Action::Rename(g.into()));
+    }
+    if crate::explorer_ui::delete_key(row) {
+        request(Action::Remove(g.into()));
+    }
+    menu::context_menu(row, |ui| {
+        if Symbol::Add.row(ui, "Git projesi ekle") {
+            add = true;
+        }
+        if Symbol::NewFolder.row(ui, "Alt klasör oluştur") {
+            request(Action::New(g.into()));
+        }
+        menu::separator(ui);
+        if Symbol::Rename.key(ui, "Adını değiştir", "F2", true) {
+            request(Action::Rename(g.into()));
+        }
+        let starred = directory.nodes.get(g).is_some_and(|n| n.favorite);
+        if Symbol::Favorite.row(
+            ui,
+            if starred {
+                "Favorilerden kaldır"
+            } else {
+                "Favorilere ekle"
+            },
+        ) {
+            request(Action::Star(g.into()));
+        }
+        menu::separator(ui);
+        if Symbol::Delete.key(ui, "Ortak klasörü kaldır…", "Delete", true) {
+            request(Action::Remove(g.into()));
+        }
+    });
+    add
+}
 fn send(ctx: &Context, i: usize, a: Action) {
     ctx.data_mut(|d| d.insert_temp(Id::new("directory-action"), Some((i, a))));
 }
 #[derive(Default)]
 pub(in crate::remote) struct Organizer {
+    pub(in crate::remote) revision: u64,
     cache: Option<Arc<Index>>,
     group: String,
     last: [Option<u64>; 8],
@@ -166,6 +277,7 @@ impl Organizer {
         self.anchor = None;
     }
     pub(in crate::remote) fn invalidate(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
         self.cache = None;
     }
     pub(in crate::remote) const fn modal(&self) -> bool {
@@ -192,6 +304,9 @@ pub(crate) fn sort_paths(ui: &Ui, paths: &mut Vec<String>) {
                 })
         });
     }
+    sort_groups(d, paths);
+}
+pub(in crate::remote) fn sort_groups(d: &Directory, paths: &mut [String]) {
     paths.sort_by_cached_key(|g| {
         let mut path = String::new();
         g.split('/')

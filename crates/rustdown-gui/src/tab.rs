@@ -265,6 +265,7 @@ impl Tab {
         }
         self.connection.is_none()
             && self.doc.path.is_none()
+            && self.code.lang.is_none()
             && !self.doc.dirty
             && self.doc.text.is_empty()
     }
@@ -453,6 +454,7 @@ impl Tab {
             editor_galley_cache: None,
             formatted_analysis: None,
         };
+        self.refresh_note_key();
         self.nav.invalidate_outline();
         self.clear_side_by_side_scroll_state();
     }
@@ -482,6 +484,7 @@ impl Tab {
         self.doc.disk_rev = disk_revision(&file).ok();
         self.doc.image_uri_scheme = default_image_uri_scheme(Some(&file));
         self.doc.path = Some(file);
+        self.adopt_file_extension();
         self.doc.dirty = false;
         self.doc.base_text = self.doc.text.clone();
         self.error = None;
@@ -523,7 +526,13 @@ impl Tab {
         if !save_as && let Some(path) = self.doc.path.clone() {
             return Some((path, false));
         }
-        markdown_file_dialog().save_file().map(|path| (path, true))
+        let mut dialog = markdown_file_dialog();
+        if self.doc.path.is_none()
+            && let Some(ext) = self.selected_extension()
+        {
+            dialog = dialog.set_file_name(format!("{}.{ext}", tr!("Untitled", "Adsız")));
+        }
+        dialog.save_file().map(|path| (path, true))
     }
 
     /// Save the document (Save As when `save_as` or the tab is Untitled).
@@ -590,6 +599,9 @@ impl Tab {
                 if update_doc_path {
                     self.remote = None;
                     self.doc.path = Some(path.clone());
+                    if !saving_to_current_path {
+                        self.adopt_file_extension();
+                    }
                     self.doc.image_uri_scheme = default_image_uri_scheme(Some(path.as_path()));
                 }
                 self.doc.dirty = false;

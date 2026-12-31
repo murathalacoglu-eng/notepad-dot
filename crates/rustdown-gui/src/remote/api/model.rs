@@ -339,9 +339,10 @@ impl Reply {
         match t.kind {
             0 => t.value.parse() == Ok(self.code),
             1 => t.value.parse::<u64>().is_ok_and(|n| self.ms < n),
-            2 => self.headers.iter().any(|(k, v)| {
-                k.eq_ignore_ascii_case(t.key.trim()) && v.contains(&t.value)
-            }),
+            2 => self
+                .headers
+                .iter()
+                .any(|(k, v)| k.eq_ignore_ascii_case(t.key.trim()) && v.contains(&t.value)),
             _ => self
                 .json
                 .as_ref()

@@ -394,26 +394,27 @@ impl Center {
         self.tab == Some(id)
     }
     pub(crate) fn input(&self, ctx: &Context, id: u64) -> bool {
-        self.active(id)
-            && (ctx.wants_keyboard_input()
-                || ctx.input(|i| {
-                    i.key_pressed(egui::Key::F5)
-                        || i.key_pressed(egui::Key::F9)
-                        || i.modifiers.ctrl
-                            && (i.key_pressed(egui::Key::S) || i.key_pressed(egui::Key::D))
-                }))
-            && !ctx.input(|i| {
-                i.modifiers.ctrl
-                    && [
-                        egui::Key::W,
-                        egui::Key::N,
-                        egui::Key::O,
-                        egui::Key::Tab,
-                        egui::Key::T,
-                    ]
-                    .iter()
-                    .any(|key| i.key_pressed(*key))
-            })
+        self.git_modal()
+            || self.active(id)
+                && (ctx.wants_keyboard_input()
+                    || ctx.input(|i| {
+                        i.key_pressed(egui::Key::F5)
+                            || i.key_pressed(egui::Key::F9)
+                            || i.modifiers.ctrl
+                                && (i.key_pressed(egui::Key::S) || i.key_pressed(egui::Key::D))
+                    }))
+                && !ctx.input(|i| {
+                    i.modifiers.ctrl
+                        && [
+                            egui::Key::W,
+                            egui::Key::N,
+                            egui::Key::O,
+                            egui::Key::Tab,
+                            egui::Key::T,
+                        ]
+                        .iter()
+                        .any(|key| i.key_pressed(*key))
+                })
     }
     fn store(&mut self, plan: Plan) -> bool {
         let result = root().and_then(|dir| {
@@ -631,7 +632,7 @@ impl Center {
         if self.primary
             && !self.broken
             && !self.pending
-            && (self.plan.git.enabled
+            && (self.plan.git.active()
                 || self.plan.sheets().any(|s| s.enabled)
                 || self.plan.batches.iter().any(|b| b.enabled))
         {
@@ -654,7 +655,7 @@ impl Center {
                     } else if let Some(index) = self.plan.batches.iter().position(|b| b.due(at)) {
                         self.run_batch(ctx, index, None, at);
                     } else if self.plan.git.due(at) {
-                        self.download_git(ctx, None, at);
+                        self.scheduled_git(ctx, at);
                     } else {
                         self.queue.pop_front();
                         continue;
@@ -717,12 +718,17 @@ impl RustdownApp {
         if !self.jobs.plan.git.projects.is_empty() && self.jobs.worker.is_none() {
             self.jobs.git.protect(&self.tabs);
         }
+        self.jobs.sync_git_groups(&mut self.remote);
         self.jobs.tick(ctx);
         if let Some(s) = self.jobs.notice.take() {
             self.notify(ctx, &s);
         }
         if !self.jobs.active(self.tab().id) {
+            self.jobs.git_popup(ctx);
             return;
+        }
+        if self.jobs.page != Page::Jobs {
+            self.jobs.git_popup(ctx);
         }
         let modal = self.dialog_open();
         let mut export = false;

@@ -188,9 +188,16 @@ impl Paths {
         let saved = doc.get("explorer").and_then(|v| v.get("places"));
         let keep_local = saved.and_then(|v| v.get("view")).is_none();
         let keep_remote = saved.and_then(|v| v.get("remote_tags")).is_none();
-        if keep_local || keep_remote {
+        let keep_languages = doc
+            .get("code_settings")
+            .and_then(|v| v.get("file_languages"))
+            .is_none();
+        if keep_local || keep_remote || keep_languages {
             let mut restored: UserPreferences = toml::from_str(&incoming.settings).map_err(err)?;
             let current: UserPreferences = toml::from_str(&previous.settings).map_err(err)?;
+            if keep_languages {
+                restored.code_settings.file_languages = current.code_settings.file_languages;
+            }
             let target = &mut restored.explorer.places;
             let old = current.explorer.places;
             if keep_local {
@@ -368,7 +375,7 @@ impl Bundle {
             for batch in &mut self.plan.batches {
                 batch.enabled = false;
             }
-            self.plan.git.enabled = false;
+            self.plan.git.stop_timers();
         }
         for batch in &mut self.plan.batches {
             batch.forget_local_files();
@@ -488,7 +495,8 @@ mod tests {
         let plan = Plan {
             git: serde_json::from_value(serde_json::json!({
                 "enabled":true,
-                "projects":[{"repo":"example/repo","branch":"main","folder":"D:\\example"}]
+                "projects":[{"repo":"example/repo","branch":"main","folder":"D:\\example","group":"Web","group_ids":["demo"],
+                    "tasks":{"download":{"enabled":true,"hour":12},"upload":{"enabled":true,"hour":17}}}]
             }))
             .map_err(err)?,
             first: super::super::Sheet {
@@ -519,6 +527,10 @@ mod tests {
         };
         use crate::explorer_ui::navigation::{Bookmark, Order, View};
         let sample = std::path::PathBuf::from(r"D:\siteler\örnek");
+        prefs
+            .code_settings
+            .file_languages
+            .insert("sample.txt".into(), "HTML".into());
         prefs.explorer.places.favorites.push(sample.clone());
         prefs.explorer.places.view = View {
             details: vec![Bookmark {
@@ -569,6 +581,8 @@ mod tests {
         fs::create_dir_all(&dst).map_err(err)?;
         fs::write(src.join("Özel.md"), "gizli içerik").map_err(err)?;
         fs::write(src.join("Tasarı.md"), "").map_err(err)?;
+        fs::write(src.join("Uzantısız"), "örnek").map_err(err)?;
+        fs::write(src.join("TatilUygula.gs"), "function run() {}").map_err(err)?;
         fs::write(dst.join("Özel.md"), "yerel").map_err(err)?;
         let archive = dir.path().join("transfer.npbackup");
         let pass = "synthetic-test-pass";
@@ -620,7 +634,7 @@ mod tests {
         ] {
             assert!(!String::from_utf8_lossy(&data).contains(secret));
         }
-        assert!(incoming.summary().contains("4 not"));
+        assert!(incoming.summary().contains("6 not"));
         let mut old = serde_json::to_value(&incoming).map_err(err)?;
         for (field, value) in [
             (
@@ -679,6 +693,10 @@ mod tests {
         c.launch()?;
         let restored: UserPreferences =
             toml::from_str(&fs::read_to_string(&c.settings).map_err(err)?).map_err(err)?;
+        assert_eq!(
+            restored.code_settings.file_languages,
+            prefs.code_settings.file_languages
+        );
         assert_eq!(restored.explorer.places, prefs.explorer.places);
         assert_eq!(restored.explorer.note_groups, prefs.explorer.note_groups);
         assert_eq!(
@@ -723,6 +741,10 @@ mod tests {
         assert_eq!(
             upgraded.explorer.places.favorites,
             prefs.explorer.places.favorites
+        );
+        assert_eq!(
+            upgraded.code_settings.file_languages,
+            prefs.code_settings.file_languages
         );
         assert_eq!(upgraded.explorer.places.view, prefs.explorer.places.view);
         assert_eq!(
@@ -791,7 +813,15 @@ mod tests {
         );
         assert_eq!(fs::read(dst.join("Tasarı.md")).map_err(err)?.len(), 0);
         super::notes::merge(&dst, &incoming.notes)?;
-        assert_eq!(fs::read_dir(&dst).map_err(err)?.count(), 5);
+        assert_eq!(fs::read_dir(&dst).map_err(err)?.count(), 7);
+        assert_eq!(
+            fs::read_to_string(dst.join("Uzantısız")).map_err(err)?,
+            "örnek"
+        );
+        assert_eq!(
+            fs::read_to_string(dst.join("TatilUygula.gs")).map_err(err)?,
+            "function run() {}"
+        );
         assert_eq!(fs::read(dst.join("Ornek.table")).map_err(err)?, modern);
         let restored = dst.join("Takip.nptab");
         assert_eq!(table, fs::read(&restored).map_err(err)?);
@@ -826,6 +856,10 @@ mod tests {
         let saved = Plan::load(&b.plan())?;
         assert_eq!(saved.git.projects.len(), 1);
         assert!(!saved.git.enabled);
+        assert!(!saved.git.active());
+        let restored_git = serde_json::to_value(&saved.git).map_err(err)?;
+        assert_eq!(restored_git["projects"][0]["tasks"]["upload"]["hour"], 17);
+        assert_eq!(restored_git["projects"][0]["group_ids"][0], "demo");
         assert!(!saved.first.enabled && saved.items[0].enabled);
         assert!(!saved.extra[0].enabled);
         assert_eq!(saved.first.text, plan.first.text);
@@ -857,6 +891,7 @@ mod tests {
         );
         let rollback: UserPreferences =
             toml::from_str(&fs::read_to_string(&b.settings).map_err(err)?).map_err(err)?;
+        assert!(rollback.code_settings.file_languages.is_empty());
         assert_eq!(rollback.explorer.places.view, View::default());
         assert!(rollback.explorer.places.remote_tags.is_empty());
         assert!(rollback.explorer.places.remote.is_empty());

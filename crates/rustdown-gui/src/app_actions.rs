@@ -279,6 +279,7 @@ impl RustdownApp {
     /// After a save: the active tab's file goes first in Recent files
     /// (a new file gets there this way).
     pub(crate) fn note_saved_file(&mut self) {
+        self.remember_tab_language(self.active);
         if let Some(path) = self.tab().doc.path.clone() {
             self.note_recent_file(&canonical_path(&path));
         }
@@ -421,6 +422,7 @@ impl RustdownApp {
             .and_then(|t| t.sheet.as_ref())
             .is_some_and(|s| s.has_dialog())
             || self.desktop.open
+            || self.jobs.git_modal()
             || self.remote.db.modal()
             || self.terminal.confirming_paste()
             || self.remote.work.modal()

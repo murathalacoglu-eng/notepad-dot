@@ -244,11 +244,20 @@ pub(crate) fn row_detail(
     } else {
         paint
     };
-    let text = paint.layout_no_wrap(
-        label.into(),
-        crate::explorer_ui::tree_font(ui),
-        ui.visuals().text_color(),
-    );
+    let font = crate::explorer_ui::tree_font(ui);
+    let text = if matches!(node, Node::Entry(crate::groups::Kind::Notes, _))
+        || matches!(node, Node::Table) && crate::notes::is_table(std::path::Path::new(label))
+    {
+        crate::explorer_ui::file_label(
+            ui,
+            label,
+            &font,
+            (rect.right() - start - 4.).max(1.),
+            ui.visuals().text_color(),
+        )
+    } else {
+        paint.layout_no_wrap(label.into(), font, ui.visuals().text_color())
+    };
     paint.galley(
         pos2(start, text.size().y.mul_add(-0.5, y)),
         text,

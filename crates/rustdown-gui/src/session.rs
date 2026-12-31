@@ -43,6 +43,7 @@ struct SessionFile {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 struct SessionTab {
+    language: Option<String>,
     codec: String,
     source_codec: String,
     /// The file, if the tab has one.
@@ -74,8 +75,8 @@ fn write_session(dir: &Path, tabs: &[Tab], active: usize) -> std::io::Result<()>
             continue;
         }
         let doc = &tab.doc;
-        // Nothing to bring back from an empty Untitled tab.
-        if doc.path.is_none() && doc.text.is_empty() {
+        // A blank tab with an explicit language is still a working document.
+        if doc.path.is_none() && doc.text.is_empty() && tab.code.lang.is_none() {
             continue;
         }
         if index == active {
@@ -95,6 +96,7 @@ fn write_session(dir: &Path, tabs: &[Tab], active: usize) -> std::io::Result<()>
 fn describe(tab: &Tab, unsaved: Option<String>) -> SessionTab {
     let doc = &tab.doc;
     SessionTab {
+        language: tab.code.lang.map(str::to_owned),
         codec: tab.encoding.label().to_string(),
         source_codec: tab
             .original_encoding
@@ -145,6 +147,10 @@ fn read_session(dir: &Path, default_mode: Mode) -> (Vec<Tab>, usize) {
             .as_deref()
             .and_then(|name| fs::read_to_string(dir.join(name)).ok());
         let mode = Mode::from_str_lossy(&entry.mode).unwrap_or(default_mode);
+        let language = entry
+            .language
+            .as_deref()
+            .and_then(crate::code::registered_language);
         let codec = crate::encoding::Encoding::named(&entry.codec);
         let source = crate::encoding::Encoding::named(&entry.source_codec);
         let Some(mut tab) = restore_tab(entry, unsaved) else {
@@ -157,6 +163,7 @@ fn read_session(dir: &Path, default_mode: Mode) -> (Vec<Tab>, usize) {
             }
             tab.original_encoding = source.filter(|s| tab.doc.dirty || tab.encoding == *s);
         }
+        tab.code.lang = language;
         tab.mode = mode;
         if index == session.active {
             active = tabs.len();
@@ -181,8 +188,9 @@ fn restore_tab(entry: SessionTab, unsaved: Option<String>) -> Option<Tab> {
         tab.doc.line_ending = line_ending;
         tab.init_document(None, text, None);
         tab.doc.base_text = Arc::default();
-        // Never saved: closing the tab asks first.
-        tab.note_text_changed(false);
+        if !tab.doc.text.is_empty() {
+            tab.note_text_changed(false);
+        }
         return Some(tab);
     };
     if unsaved.is_none() && !path.exists() {
@@ -310,6 +318,7 @@ impl RustdownApp {
                 &tab.doc.path,
                 tab.doc.edit_seq,
                 tab.doc.dirty,
+                tab.code.lang,
                 tab.mode,
             )
                 .hash(&mut hasher);
@@ -369,6 +378,34 @@ mod tests {
         let (tabs, _) = read_session(&session, Mode::Edit);
         assert_eq!(tabs.len(), 1);
         assert_eq!(tabs[0].doc.text.as_str(), "updated");
+        Ok(())
+    }
+
+    #[test]
+    fn session_keeps_individual_languages_and_rechecks_automatic_ones() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("sayfa.HTM");
+        fs::write(&file, "plain")?;
+        let mut blank = untitled("");
+        blank.code.lang = Some("HTML");
+        let mut draft = untitled("<div>Örnek</div>");
+        draft.code.lang = Some("HTML");
+        let mut app = RustdownApp::default();
+        let before = app.current_session_signature();
+        app.tab_mut().code.lang = Some("HTML");
+        assert_ne!(before, app.current_session_signature());
+        write_session(
+            dir.path(),
+            &[blank, draft, Tab::from_path(file)?, untitled("# Title")],
+            1,
+        )?;
+        let (tabs, active) = read_session(dir.path(), Mode::Edit);
+        assert_eq!(active, 1);
+        assert_eq!(tabs.len(), 4);
+        assert!(!tabs[0].doc.dirty);
+        assert!(tabs[1].doc.dirty);
+        let langs: Vec<_> = tabs.iter().map(|t| t.syntax(&app.code.settings)).collect();
+        assert_eq!(langs, ["HTML", "HTML", "HTML", "Markdown"]);
         Ok(())
     }
 

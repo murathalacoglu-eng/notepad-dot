@@ -103,7 +103,7 @@ impl RustdownApp {
             },
         );
         if let Some(lang) = choice {
-            self.choose_language(lang);
+            self.select_document_language(lang);
             if !self.mode.uses_editor() {
                 self.mode = crate::Mode::Raw;
             }

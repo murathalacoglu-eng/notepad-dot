@@ -32,7 +32,7 @@ fn weekday(t: DateTime) -> u32 {
     (year + year / 4 - year / 100 + year / 400 + shift + t.day + 6) % 7
 }
 impl Repeat {
-    const fn period(self) -> u32 {
+    pub(super) const fn period(self) -> u32 {
         match self {
             Self::Quarter => 15,
             Self::Half => 30,

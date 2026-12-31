@@ -1591,7 +1591,7 @@ fn note_row(
     out: &mut Vec<ExplorerCommand>,
 ) {
     let path = &entry.path;
-    let title = path.file_stem().unwrap_or_default().to_string_lossy();
+    let title = path.file_name().unwrap_or_default().to_string_lossy();
     #[cfg(windows)]
     let response = ui
         .push_id(path, |ui| {
@@ -1696,14 +1696,17 @@ fn file_list_row(
     let x = center.x + 15.0;
     let top = rect.top() + FILE_LIST_PADDING;
     let folder = path.parent().map_or_else(String::new, folder_display_name);
-    for (text, font, color, y) in [
-        (name, &layout.body, visuals.text_color(), top),
-        (folder, &layout.small, visuals.weak_text_color(), top + line),
-    ] {
-        let mut job = LayoutJob::simple_singleline(text, font.clone(), color);
-        job.wrap = TextWrapping::truncate_at_width((highlight.right() - x - 4.0).max(1.0));
-        painter.galley(Pos2::new(x, y), painter.layout_job(job), color);
-    }
+    let width = (highlight.right() - x - 4.0).max(1.0);
+    let name = file_label(ui, &name, &layout.body, width, visuals.text_color());
+    painter.galley(Pos2::new(x, top), name, visuals.text_color());
+    let mut job =
+        LayoutJob::simple_singleline(folder, layout.small.clone(), visuals.weak_text_color());
+    job.wrap = TextWrapping::truncate_at_width(width);
+    painter.galley(
+        Pos2::new(x, top + line),
+        painter.layout_job(job),
+        visuals.weak_text_color(),
+    );
     file_click(&response, path, out, true);
     if track_row_focus(&response) && rename_key(&response) {
         out.push(ExplorerCommand::FileAction(
@@ -1725,6 +1728,74 @@ fn file_list_row(
         }
     });
     response.on_hover_text(display_path(path));
+}
+
+/// Reserve the real suffix before shortening the stem. Keep compound
+/// suffixes such as .gs.md together when they fit.
+pub(crate) fn fit_filename<'a>(
+    painter: &Painter,
+    name: &'a str,
+    font: &FontId,
+    width: f32,
+) -> std::borrow::Cow<'a, str> {
+    use unicode_segmentation::UnicodeSegmentation as _;
+    let Some((stem, ext)) = name
+        .rsplit_once('.')
+        .filter(|(s, e)| !s.is_empty() && !e.is_empty())
+    else {
+        return name.into();
+    };
+    let measure = |s: &str| painter.layout_no_wrap(s.to_owned(), font.clone(), Color32::WHITE);
+    let full = measure(name);
+    if full.size().x <= width {
+        return name.into();
+    }
+    let mut tail = format!("….{ext}");
+    if let Some((_, second)) = stem.rsplit_once('.')
+        && !second.is_empty()
+        && second.len() <= 8
+        && second.chars().all(char::is_alphanumeric)
+    {
+        let compound = format!("….{second}.{ext}");
+        if measure(&compound).size().x + font.size <= width {
+            tail = compound;
+        }
+    }
+    let room = width - measure(&tail).size().x - 1.;
+    if room < 0. {
+        return format!(".{ext}").into();
+    }
+    let take = full.rows.first().map_or(0, |row| {
+        row.glyphs.iter().take_while(|g| g.max_x() <= room).count()
+    });
+    let limit = stem.char_indices().nth(take).map_or(stem.len(), |(i, _)| i);
+    let end = stem
+        .grapheme_indices(true)
+        .map(|(i, g)| i + g.len())
+        .take_while(|&i| i <= limit)
+        .last()
+        .unwrap_or(0);
+    format!("{}{tail}", &stem[..end]).into()
+}
+
+pub(crate) fn file_label(
+    ui: &egui::Ui,
+    name: &str,
+    font: &FontId,
+    width: f32,
+    color: Color32,
+) -> std::sync::Arc<egui::Galley> {
+    let text = fit_filename(ui.painter(), name, font, width);
+    let mut job = LayoutJob::default();
+    let split = text.rfind('.').unwrap_or(text.len());
+    job.append(&text[..split], 0., TextFormat::simple(font.clone(), color));
+    job.append(
+        &text[split..],
+        0.,
+        TextFormat::simple(font.clone(), ui.visuals().hyperlink_color),
+    );
+    job.wrap = TextWrapping::truncate_at_width(width);
+    ui.painter().layout_job(job)
 }
 
 fn match_range(text: &str, query: &str) -> Option<std::ops::Range<usize>> {
@@ -1852,6 +1923,38 @@ pub(crate) fn paint_row(
         RowKind::Empty => (tr!("No matching files.", "Eşleşen dosya yok."), weak, true),
         RowKind::Error(message) => (message.as_str(), visuals.error_fg_color, false),
     };
+    let width = (highlight.right() - 4.0 - x).max(0.0);
+    let galley = if matches!(row.kind, RowKind::File { .. })
+        && row.path.file_name().is_some_and(|n| n == text)
+    {
+        if query.is_empty() {
+            file_label(ui, text, font, width, color)
+        } else {
+            let displayed = fit_filename(painter, text, font, width);
+            row_label(ui, &displayed, query, font, color, italics, width)
+        }
+    } else {
+        row_label(ui, text, query, font, color, italics, width)
+    };
+    let elided = galley.elided || galley.text() != text;
+    painter.galley(
+        Pos2::new(x, center_y - galley.size().y / 2.0),
+        galley,
+        color,
+    );
+    (response, elided)
+}
+
+fn row_label(
+    ui: &egui::Ui,
+    text: &str,
+    query: &str,
+    font: &FontId,
+    color: Color32,
+    italics: bool,
+    width: f32,
+) -> std::sync::Arc<egui::Galley> {
+    let visuals = ui.visuals();
     let mut job = LayoutJob::default();
     let fmt = TextFormat {
         font_id: font.clone(),
@@ -1873,16 +1976,8 @@ pub(crate) fn paint_row(
     } else {
         job.append(text, 0., fmt);
     }
-    job.wrap = TextWrapping::truncate_at_width((highlight.right() - 4.0 - x).max(0.0));
-    let galley = ui.painter().layout_job(job);
-    let elided = galley.elided;
-    painter.galley(
-        Pos2::new(x, center_y - galley.size().y / 2.0),
-        galley,
-        color,
-    );
-
-    (response, elided)
+    job.wrap = TextWrapping::truncate_at_width(width);
+    ui.painter().layout_job(job)
 }
 
 pub(crate) fn row_focused(ctx: &egui::Context) -> bool {
@@ -2011,6 +2106,29 @@ fn rename_input(ui: &mut egui::Ui, name: &mut String, focus: bool, file: bool) -
 #[cfg(test)]
 mod sidebar_layout_tests {
     use super::sidebar_limit;
+
+    #[test]
+    fn filenames_preserve_suffixes_in_narrow_panels() {
+        let ctx = egui::Context::default();
+        assert!(crate::ui_style::configure_fonts(&ctx).is_ok());
+        let _ = ctx.run(crate::diagnostics::diagnostics_raw_input(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let font = super::tree_font(ui);
+                for suffix in [".gs.md", ".html", ".tar.gz", ".GS", ".js"] {
+                    let name = format!("İstanbul_uzun_dosya_adı_🌍_Türkçe{suffix}");
+                    let g = super::file_label(ui, &name, &font, 116., ui.visuals().text_color());
+                    assert!(
+                        g.text().contains('…') && g.text().ends_with(suffix),
+                        "{}",
+                        g.text()
+                    );
+                    assert!(!g.elided);
+                }
+                let short = "TatilUygula.gs.md";
+                assert_eq!(super::fit_filename(ui.painter(), short, &font, 290.), short);
+            });
+        });
+    }
     #[cfg(windows)]
     #[test]
     fn notes_header_buttons_share_size_and_center() {

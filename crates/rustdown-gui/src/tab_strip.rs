@@ -178,7 +178,8 @@ impl RustdownApp {
         });
         if confirm && !cancel {
             let id = *id;
-            if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) {
+            if let Some(index) = self.tabs.iter().position(|tab| tab.id == id) {
+                let tab = &mut self.tabs[index];
                 if let Err(err) = tab.name_draft(name) {
                     tab.error = Some(tr_format!(
                         [err],
@@ -187,6 +188,10 @@ impl RustdownApp {
                     ));
                     field.request_focus();
                     return;
+                }
+                if tab.code.lang.is_some() {
+                    self.remember_tab_language(index);
+                    self.save_preferences();
                 }
                 self.focus_editor = true;
             }
@@ -314,6 +319,12 @@ fn tab_button(
     );
     #[cfg(not(windows))]
     let (text, icon_width) = (tab_label(tab), 0.);
+    let available = (max_title_width(width) - icon_width).max(1.);
+    let text = if tab.doc.path.is_some() && tab.remote.is_none() && tab.connection.is_none() {
+        crate::explorer_ui::fit_filename(ui.painter(), &text, &font, available).into_owned()
+    } else {
+        text
+    };
     let label = egui::RichText::new(text).font(font);
     let galley = egui::WidgetText::from(if tab.is_preview_tab() {
         label.italics()
@@ -323,7 +334,7 @@ fn tab_button(
     .into_galley(
         ui,
         Some(TextWrapMode::Truncate),
-        (max_title_width(width) - icon_width).max(1.),
+        available,
         egui::TextStyle::Button,
     );
     // Senses drags too, so a drag that starts on a tab does not move the

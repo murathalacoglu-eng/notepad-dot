@@ -29,6 +29,7 @@ enum Action {
     Cmd,
     Tab,
     Git,
+    GitTask,
     Edit(usize),
     Delete(usize),
     Run(usize, Option<usize>),
@@ -67,6 +68,10 @@ impl Center {
                         action = Some(Action::New);
                         ui.close();
                     }
+                    if !self.plan.git.projects.is_empty() && ui.button("Git görevi").clicked() {
+                        action = Some(Action::GitTask);
+                        ui.close();
+                    }
                     if ui.button("Git projesi").clicked() {
                         action = Some(Action::Git);
                         ui.close();
@@ -88,9 +93,10 @@ impl Center {
     fn task_action(&mut self, a: Action, ui: &Ui) {
         self.git.shown = false;
         match a {
+            Action::GitTask => self.new_git_task(ui),
             Action::Git => {
                 self.dashboard.console = false;
-                self.new_project();
+                self.new_project(ui);
             }
             Action::New | Action::Edit(_) => {
                 let index = if let Action::Edit(i) = a {

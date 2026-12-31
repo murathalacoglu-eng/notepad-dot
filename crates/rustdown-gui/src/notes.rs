@@ -1,4 +1,4 @@
-//! Persistent Markdown notes share the document editor, never the temp draft folder.
+//! Persistent text and code notes share the document editor, never the temp draft folder.
 use std::{
     fs,
     io::{self, Read as _},
@@ -28,17 +28,30 @@ pub(crate) fn is_table(path: &Path) -> bool {
         })
 }
 pub(crate) fn supported(path: &Path) -> bool {
-    crate::is_markdown_path(path) || is_table(path)
+    if crate::is_markdown_path(path) || is_table(path) {
+        return true;
+    }
+    let Some(ext) = path.extension() else {
+        return path
+            .file_name()
+            .is_some_and(|name| !name.to_string_lossy().starts_with('.'));
+    };
+    // Keep the note archive restricted to editor documents, never command
+    // files, registry imports, binary databases or Windows shortcuts.
+    !["cmd", "bat", "reg", "sqlite", "vbs", "ps1", "psm1", "psd1"]
+        .iter()
+        .any(|x| ext.eq_ignore_ascii_case(x))
+        && crate::is_text_path(path)
 }
 
 pub(crate) fn contains(path: &Path) -> bool {
     let Some(parent) = path.parent() else {
         return false;
     };
-    supported(path)
-        && parent
-            .file_name()
-            .is_some_and(|s| s.eq_ignore_ascii_case("Notes"))
+    parent
+        .file_name()
+        .is_some_and(|s| s.eq_ignore_ascii_case("Notes"))
+        && supported(path)
         && directory().is_ok_and(|dir| {
             parent == dir
                 || crate::explorer_fs::display_path(parent)
@@ -61,7 +74,13 @@ fn only_the_real_notes_directory_is_excluded_from_history() -> io::Result<()> {
     assert!(contains(&note.canonicalize()?));
     assert!(contains(&dir.join("..").join("Notes").join("example.md")));
     assert!(!contains(&unrelated.join("example.md")));
-    assert!(!contains(&dir.join("example.txt")));
+    assert!(contains(&dir.join("example.txt")));
+    assert!(contains(&dir.join("TatilUygula.gs")));
+    assert!(contains(&dir.join("sayfa.html")));
+    assert!(contains(&dir.join("Toplantı")));
+    assert!(!contains(&dir.join("setup.exe")));
+    assert!(!contains(&dir.join("task.cmd")));
+    assert!(note.extension().is_none());
     Ok(())
 }
 
@@ -77,7 +96,7 @@ pub(crate) fn create() -> io::Result<PathBuf> {
     fs::create_dir_all(&dir)?;
     let t = crate::edit_ops::now_local();
     let title = format!(
-        "{} {:04}-{:02}-{:02} {:02}.{:02}",
+        "{} {:04}-{:02}-{:02} {:02}-{:02}",
         tr!("Note", "Not"),
         t.year,
         t.month,
@@ -87,9 +106,9 @@ pub(crate) fn create() -> io::Result<PathBuf> {
     );
     for n in 1..=u32::MAX {
         let file = dir.join(if n == 1 {
-            format!("{title}.md")
+            title.clone()
         } else {
-            format!("{title} ({n}).md")
+            format!("{title} ({n})")
         });
         match fs::File::create_new(&file) {
             Ok(_) => return Ok(file),
@@ -161,7 +180,7 @@ pub(crate) fn scan(dir: &Path, previous: &[Entry]) -> io::Result<Vec<Entry>> {
         };
         let search = fold(&format!(
             "{}\n{preview}",
-            path.file_stem().unwrap_or_default().to_string_lossy()
+            path.file_name().unwrap_or_default().to_string_lossy()
         ));
         list.push(Entry {
             path,

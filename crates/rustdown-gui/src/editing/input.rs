@@ -138,6 +138,11 @@ impl RustdownApp {
         }) else {
             return;
         };
+        if let Event::Paste(value) = &event
+            && !self.desk.plain
+        {
+            self.detect_pasted_script(value);
+        }
         let prefs = self.desk.prefs;
         let tab = self.tab();
         let text = tab.doc.text.clone();

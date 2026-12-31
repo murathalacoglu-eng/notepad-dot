@@ -5,10 +5,11 @@ pub(super) const LANGS: &[(&str, &str)] = &[
     ("PHP", "php php3 php4 php5 php7 php8 phtml phps inc"),
     ("SQL", "sql mysql psql sqlite ddl"),
     ("JavaScript", "js cjs mjs jsx"),
+    ("Google Apps Script", "gs"),
     ("TypeScript", "ts cts mts"),
     ("TSX", "tsx"),
     ("Python", "py pyw pyi"),
-    ("HTML", "html htm xhtml"),
+    ("HTML", "html htm xhtml shtml shtm"),
     ("CSS", "css"),
     ("XML", "xml svg xsl xslt xsd rss csproj config"),
     ("JSON", "json ipynb geojson"),
@@ -72,11 +73,144 @@ pub(super) fn key(path: &Path) -> String {
         _ => name.rsplit('.').next().unwrap_or_default().to_owned(),
     }
 }
-pub(super) fn detect(key: &str, text: &str) -> &'static str {
-    if let Some((lang, _)) = LANGS
+// Only direct service calls are known here. Methods on returned objects
+// depend on their type and use the normal completion path.
+pub(super) const APPS_SERVICES: &[(&str, &str)] = &[
+    (
+        "SpreadsheetApp",
+        "getActiveSpreadsheet getActiveSheet getActive getActiveRange getUi openById openByUrl create flush",
+    ),
+    (
+        "GmailApp",
+        "sendEmail search getInboxThreads getThreadById getMessageById createDraft getUserLabels",
+    ),
+    (
+        "DriveApp",
+        "getFileById getFolderById getFiles getFolders createFile createFolder getRootFolder searchFiles",
+    ),
+    (
+        "DocumentApp",
+        "getActiveDocument getUi openById openByUrl create",
+    ),
+    (
+        "CalendarApp",
+        "getDefaultCalendar getCalendarById getCalendarsByName getEvents createEvent",
+    ),
+    ("FormApp", "getActiveForm getUi openById openByUrl create"),
+    (
+        "SlidesApp",
+        "getActivePresentation getUi openById openByUrl create",
+    ),
+    ("MailApp", "sendEmail getRemainingDailyQuota"),
+    (
+        "ScriptApp",
+        "newTrigger getProjectTriggers deleteTrigger getScriptId getService",
+    ),
+    (
+        "HtmlService",
+        "createHtmlOutput createHtmlOutputFromFile createTemplate createTemplateFromFile",
+    ),
+    ("ContentService", "createTextOutput"),
+    ("UrlFetchApp", "fetch fetchAll getRequest"),
+    (
+        "PropertiesService",
+        "getScriptProperties getUserProperties getDocumentProperties",
+    ),
+    (
+        "CacheService",
+        "getScriptCache getUserCache getDocumentCache",
+    ),
+    ("LockService", "getScriptLock getUserLock getDocumentLock"),
+    (
+        "Utilities",
+        "formatDate parseDate getUuid newBlob sleep base64Encode base64Decode parseCsv",
+    ),
+    ("Logger", "log getLog clear"),
+    (
+        "Session",
+        "getActiveUser getEffectiveUser getScriptTimeZone getActiveUserLocale",
+    ),
+    ("LanguageApp", "translate"),
+    (
+        "XmlService",
+        "parse createDocument createElement getPrettyFormat",
+    ),
+];
+
+pub(super) fn apps_script_paste(text: &str) -> bool {
+    let head = text[..text.floor_char_boundary(text.len().min(4096))]
+        .trim_start_matches('\u{feff}')
+        .trim_start();
+    if head.contains("```") || head.contains("~~~") {
+        return false;
+    }
+    let Some(first) = head
+        .lines()
+        .map(str::trim_start)
+        .find(|line| !line.is_empty() && !line.starts_with(['/', '*']))
+    else {
+        return false;
+    };
+    if !matches!(
+        first.split_ascii_whitespace().next(),
+        Some("function" | "async" | "const" | "let" | "var" | "return")
+    ) && !APPS_SERVICES
+        .iter()
+        .any(|(svc, _)| first.strip_prefix(svc).is_some_and(|s| s.starts_with('.')))
+    {
+        return false;
+    }
+    // Require a direct method call, not just a service name in prose.
+    head.lines().any(|line| {
+        let line = line.trim_start();
+        let expr = if line.starts_with("function ") {
+            line.split_once('{')
+                .map_or("", |(_, body)| body.trim_start())
+        } else {
+            line
+        };
+        let expr =
+            if expr.starts_with("const ") || expr.starts_with("var ") || expr.starts_with("let ") {
+                expr.split_once('=').map_or("", |(_, rhs)| rhs.trim_start())
+            } else {
+                expr.strip_prefix("return ").unwrap_or(expr)
+            };
+        let Some((receiver, call)) = expr.split_once('.') else {
+            return false;
+        };
+        let Some((method, _)) = call.split_once('(') else {
+            return false;
+        };
+        APPS_SERVICES.iter().any(|(name, methods)| {
+            *name == receiver
+                && methods
+                    .split_ascii_whitespace()
+                    .any(|m| m == method.trim_end())
+        })
+    })
+}
+
+pub(super) fn by_key(key: &str) -> Option<&'static str> {
+    LANGS
         .iter()
         .find(|(_, ext)| ext.split_ascii_whitespace().any(|x| x == key))
-    {
+        .map(|&(name, _)| name)
+}
+
+pub(super) fn html_document(text: &str) -> bool {
+    let head = text[..text.floor_char_boundary(text.len().min(512))]
+        .trim_start_matches('\u{feff}')
+        .trim_start();
+    head.get(..14)
+        .is_some_and(|s| s.eq_ignore_ascii_case("<!doctype html"))
+        || (head
+            .get(..5)
+            .is_some_and(|s| s.eq_ignore_ascii_case("<html"))
+            && head[5..].starts_with(|c: char| c == '>' || c.is_ascii_whitespace()))
+}
+
+pub(super) fn detect(key: &str, text: &str) -> &'static str {
+    if let Some(lang) = by_key(key) {
         return lang;
     }
     let head = text[..text.floor_char_boundary(text.len().min(512))]
@@ -100,9 +234,11 @@ pub(super) fn detect(key: &str, text: &str) -> &'static str {
     }
     if head.starts_with("<?php") {
         "PHP"
+    } else if key.is_empty() && apps_script_paste(text) {
+        "Google Apps Script"
     } else if head.starts_with("<?xml") {
         "XML"
-    } else if head.to_ascii_lowercase().starts_with("<!doctype html") {
+    } else if html_document(head) {
         "HTML"
     } else {
         "Text"
@@ -114,7 +250,7 @@ pub(super) fn grammar(lang: &str) -> Option<tree_sitter::Language> {
             "PHP" => tree_sitter_php::LANGUAGE_PHP,
             "SQL" => tree_sitter_sequel::LANGUAGE,
             "Python" => tree_sitter_python::LANGUAGE,
-            "JavaScript" => tree_sitter_javascript::LANGUAGE,
+            "JavaScript" | "Google Apps Script" => tree_sitter_javascript::LANGUAGE,
             "TypeScript" => tree_sitter_typescript::LANGUAGE_TYPESCRIPT,
             "TSX" => tree_sitter_typescript::LANGUAGE_TSX,
             "HTML" => tree_sitter_html::LANGUAGE,

@@ -947,7 +947,8 @@ impl RustdownApp {
             }
             return;
         }
-        if !crate::notes::supported(&path)
+        if !crate::notes::is_table(&path)
+            && !crate::is_markdown_path(&path)
             && !viewer_file(&path)
             && let Err(message) = check_text_file(&path)
         {
@@ -1723,11 +1724,14 @@ impl RustdownApp {
                     ui.label(display_path(&prompt.path));
                 }
                 if rename {
-                    enter = explorer_ui::name_input(
-                        ui,
-                        &mut prompt.name,
-                        std::mem::take(&mut prompt.focus),
-                    );
+                    let input = if crate::notes::contains(&prompt.path)
+                        && !crate::notes::is_table(&prompt.path)
+                    {
+                        explorer_ui::label_input
+                    } else {
+                        explorer_ui::name_input
+                    };
+                    enter = input(ui, &mut prompt.name, std::mem::take(&mut prompt.focus));
                 } else if prompt.path.is_dir() {
                     ui.colored_label(
                         ui.visuals().warn_fg_color,
@@ -1783,8 +1787,10 @@ impl RustdownApp {
                         },
                     );
                 }
-            } else if !crate::is_markdown_path(Path::new(&name)) {
-                name.push_str(".md");
+            } else if prompt.action == FileAction::Rename
+                && crate::notes::is_table(Path::new(&name))
+            {
+                return Err(tr!("Invalid file name", "Geçersiz dosya adı").into());
             }
             if prompt.action == FileAction::Rename && !crate::notes::valid_name(&name) {
                 return Err(tr!("Invalid file name", "Geçersiz dosya adı").into());
@@ -1845,8 +1851,11 @@ impl RustdownApp {
                 tab.doc.path = Some(if suffix.as_os_str().is_empty() {
                     dest.clone()
                 } else {
-                    dest.join(suffix)
+                    dest.join(&suffix)
                 });
+                if suffix.as_os_str().is_empty() {
+                    tab.renamed_document(path, &mut self.code.settings);
+                }
                 tab.doc.image_uri_scheme = crate::default_image_uri_scheme(tab.doc.path.as_deref());
                 tab.reset_disk_sync_state();
             } else {
@@ -1982,13 +1991,61 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn code_note_rename_retains_exact_name_group_content_and_language()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = crate::notes::directory()?;
+        fs::create_dir_all(&folder)?;
+        let old = folder.join("TatilUygula.gs.md");
+        let script = "function onOpen() { SpreadsheetApp.getUi(); }";
+        fs::write(&old, script)?;
+        let outside = tempfile::tempdir()?;
+        let mut app = RustdownApp::default();
+        app.open_path(outside.path().join("TatilUygula.gs.md"));
+        assert_eq!(app.language(), "Markdown");
+        app.explorer.note_groups = toml::from_str("folders = ['Alden']")?;
+        app.explorer
+            .note_groups
+            .assign("TatilUygula.gs.md", "Alden");
+        app.open_path(old);
+        assert_eq!(app.language(), "Google Apps Script");
+        for (name, lang) in [
+            ("TatilUygula.gs", "Google Apps Script"),
+            ("Örnek.html", "HTML"),
+            ("Belge.md", "Markdown"),
+            ("Belge", "Text"),
+        ] {
+            let path = app.tab().doc.path.clone().ok_or("missing note")?;
+            app.apply_file_action(&FilePrompt {
+                path: path.clone(),
+                name: name.into(),
+                action: FileAction::Rename,
+                error: String::new(),
+                focus: false,
+            })?;
+            assert!(!path.exists());
+            assert!(app.tab().is_note());
+            assert_eq!(app.tab().title(), name);
+            assert_eq!(app.language(), lang);
+            assert_eq!(app.explorer.note_groups.group(name), "Alden");
+            assert_eq!(fs::read_to_string(folder.join(name))?, script);
+            let list = crate::notes::scan(&folder, &[])?;
+            assert!(list.iter().any(|item| item.key() == name));
+            app.request_close_tab(app.tab().id);
+            app.open_path(folder.join(name));
+            assert_eq!(app.language(), lang);
+        }
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn keyboard_note_delete_enter_and_escape_keep_the_note()
     -> Result<(), Box<dyn std::error::Error>> {
         use crate::test_harness::{Harness, SCREEN, find_text};
         use egui::{Event, Key, Modifiers};
         let path = crate::notes::create()?;
         let name = path
-            .file_stem()
+            .file_name()
             .and_then(|s| s.to_str())
             .ok_or("note name")?;
         let mut h = Harness::with_sidebars();
@@ -2024,7 +2081,14 @@ mod tests {
         for key in [Key::Escape, Key::Enter] {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
             let pos = loop {
-                if let Some(rect) = find_text(&h.settle(&mut app), name) {
+                // The tab now has exactly the same filename as the notes row.
+                let mut output = h.settle(&mut app);
+                if let Some(header) = find_text(&output, SidebarPage::Notes.title()) {
+                    output
+                        .shapes
+                        .retain(|s| s.shape.visual_bounding_rect().center().y > header.bottom());
+                }
+                if let Some(rect) = find_text(&output, name) {
                     break rect.center();
                 }
                 if std::time::Instant::now() >= deadline {
@@ -2140,11 +2204,11 @@ mod tests {
             })?;
             assert_eq!(
                 restored.tab().doc.path.as_ref(),
-                Some(&dir.join("Toplantı.md"))
+                Some(&dir.join("Toplantı"))
             );
-            assert_eq!(fs::read_to_string(dir.join("Toplantı.md"))?, "İzmir çiçek");
+            assert_eq!(fs::read_to_string(dir.join("Toplantı"))?, "İzmir çiçek");
             assert_eq!(
-                restored.explorer.note_groups.group("Toplantı.md"),
+                restored.explorer.note_groups.group("Toplantı"),
                 "Ofis/Belgeler"
             );
         }
