@@ -255,14 +255,22 @@ impl Window {
         self.frame(vec![])
     }
     fn wait(&mut self) -> Result<()> {
-        for _ in 0..200 {
+        // Background SQLite workers may be descheduled on a busy CI runner.
+        // Wait for completion against a wall-clock deadline, not a frame count.
+        let start = std::time::Instant::now();
+        loop {
             self.frame(vec![]);
-            if self.app.remote.db.busy_count() == 0 {
+            let busy = self.app.remote.db.busy_count();
+            if busy == 0 {
                 return Ok(());
+            }
+            if start.elapsed() >= Duration::from_secs(10) {
+                return Err(format!(
+                    "Database test timed out after 10s with {busy} operations pending"
+                ));
             }
             std::thread::sleep(Duration::from_millis(4));
         }
-        Err("timeout".into())
     }
     fn label(&mut self, label: &str) -> Result<Pos2> {
         let output = self.settle();
