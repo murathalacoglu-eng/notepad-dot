@@ -454,7 +454,7 @@ impl Tab {
             editor_galley_cache: None,
             formatted_analysis: None,
         };
-        self.refresh_note_key();
+        self.refresh_language_keys();
         self.nav.invalidate_outline();
         self.clear_side_by_side_scroll_state();
     }

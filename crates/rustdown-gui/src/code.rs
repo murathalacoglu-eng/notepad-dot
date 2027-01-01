@@ -45,6 +45,7 @@ pub(crate) struct Local {
     pub(crate) chunks: crate::editor::Chunks,
     pub(crate) lang: Option<&'static str>,
     legacy_note_key: Option<String>,
+    resolved_language_key: Option<String>,
     pub(crate) report: Option<Arc<Report>>,
     fields: Vec<Span>,
     field: usize,
@@ -93,7 +94,10 @@ impl Tab {
         if let Some(o) = &self.remote {
             return Some(format!("remote:{}:{}", o.account, o.path));
         }
-        self.doc.path.as_deref().map(Self::local_language_key)
+        self.code
+            .resolved_language_key
+            .clone()
+            .or_else(|| self.doc.path.as_deref().map(Self::local_language_key))
     }
 
     fn local_language_key(path: &Path) -> String {
@@ -104,9 +108,18 @@ impl Tab {
         name
     }
 
-    // Older Notes appended ".md" even when the user typed a code suffix.
-    // Keep the actual path for saving, backups and display.
-    pub(crate) fn refresh_note_key(&mut self) {
+    pub(crate) fn refresh_language_keys(&mut self) {
+        // Resolve short Windows names (RUNNER~1) and relative paths once, never
+        // during painting. Preserve the original path for display and saving.
+        self.code.resolved_language_key = self.doc.path.as_deref().and_then(|path| {
+            let alias = !path.is_absolute()
+                || path
+                    .components()
+                    .any(|c| c == std::path::Component::ParentDir)
+                || (cfg!(windows) && path.as_os_str().as_encoded_bytes().contains(&b'~'));
+            alias.then(|| Self::local_language_key(&crate::tab::canonical_path(path)))
+        });
+        // Older Notes appended ".md" even when the user typed a code suffix.
         self.code.legacy_note_key = self
             .doc
             .path
@@ -123,10 +136,18 @@ impl Tab {
         let Some(new) = self.doc.path.as_deref() else {
             return;
         };
-        let old_key = Self::local_language_key(old);
-        let new_key = Self::local_language_key(new);
+        let same_extension = language::key(old) == language::key(new);
+        let old_key = self
+            .code
+            .resolved_language_key
+            .take()
+            .unwrap_or_else(|| Self::local_language_key(old));
+        self.refresh_language_keys();
+        let Some(new_key) = self.language_file_key() else {
+            return;
+        };
         let previous = settings.file_languages.remove(&old_key);
-        if language::key(old) == language::key(new) {
+        if same_extension {
             if let Some(choice) = previous {
                 settings.file_languages.insert(new_key, choice);
             }
@@ -134,7 +155,6 @@ impl Tab {
             settings.file_languages.remove(&new_key);
             self.code.lang = None;
         }
-        self.refresh_note_key();
         self.code.report = None;
         self.code.chunks = crate::editor::Chunks::default();
         self.local.folds.clear();
@@ -148,7 +168,7 @@ impl Tab {
     }
 
     pub(crate) fn adopt_file_extension(&mut self) {
-        self.refresh_note_key();
+        self.refresh_language_keys();
         if self.code.lang.is_some() && language::by_key(&self.key()).is_some() {
             self.code.lang = None;
             self.code.report = None;

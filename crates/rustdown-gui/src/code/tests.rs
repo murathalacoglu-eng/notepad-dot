@@ -310,6 +310,31 @@ fn reopening_uses_each_files_own_language() -> Result<(), Box<dyn std::error::Er
 }
 
 #[test]
+fn language_choice_follows_the_file_between_alias_and_full_path()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let folder = dir.path().join("folder");
+    std::fs::create_dir(&folder)?;
+    let file = dir.path().join("template.txt");
+    std::fs::write(&file, "content")?;
+    let alias = folder.join("..").join("template.txt");
+    for (source, dest) in [(&alias, &file), (&file, &alias)] {
+        let mut app = RustdownApp::default();
+        app.open_path(source.clone());
+        app.select_document_language(Some("HTML"));
+        let mut fresh = RustdownApp::default();
+        fresh.code.settings = app.code.settings;
+        fresh.open_path(dest.clone());
+        assert_eq!(fresh.language(), "HTML");
+        assert_eq!(fresh.tab().doc.path.as_ref(), Some(dest));
+        fresh.select_document_language(None);
+        assert_eq!(fresh.language(), "Text");
+        assert!(fresh.code.settings.file_languages.is_empty());
+    }
+    Ok(())
+}
+
+#[test]
 fn unnamed_html_and_changes_to_a_known_extension() {
     let mut app = RustdownApp::default();
     app.tab_mut().doc.text = Arc::new("\u{feff}  <HTML lang=\"tr\">".into());
